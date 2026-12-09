@@ -1,0 +1,13 @@
+server:
+  address: 127.0.0.1
+  port: 8080
+
+spring:
+  datasource:
+    url: jdbc:mysql://127.0.0.1:${MASIL_DB_PORT:13306}/masil
+    username: masil
+    password: ${MASIL_DB_PASSWORD:masil-local-only}
+  flyway:
+    baseline-on-migrate: true
+    baseline-version: '0'
+    locations: classpath:db/migration,classpath:db/local
