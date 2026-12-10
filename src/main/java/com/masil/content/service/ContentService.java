@@ -2,6 +2,9 @@ package com.masil.content.service;
 
 import java.util.List;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -16,6 +19,8 @@ import com.masil.content.dto.TourDetailResponse;
 
 @Service
 public class ContentService {
+    private static final Logger LOG = LoggerFactory.getLogger(ContentService.class);
+
     private final ContentDao contents;
     private final TourApiClient tourApi;
 
@@ -39,8 +44,16 @@ public class ContentService {
             return new TourDetailResponse(place, place.overview(), false);
         }
         return tourApi.overview(id).map(overview -> {
-            contents.cacheTourOverview(id, overview);
+            cacheOverview(id, overview);
             return new TourDetailResponse(place, overview, false);
         }).orElseGet(() -> new TourDetailResponse(place, null, true));
+    }
+
+    private void cacheOverview(long id, String overview) {
+        try {
+            contents.cacheTourOverview(id, overview);
+        } catch (DataAccessException ex) {
+            LOG.warn("Tour overview cache failed for {} ({})", id, ex.getClass().getSimpleName());
+        }
     }
 }
