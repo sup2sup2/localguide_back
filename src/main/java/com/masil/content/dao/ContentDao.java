@@ -1,4 +1,4 @@
-package com.masil.contents;
+package com.masil.content.dao;
 
 import java.util.List;
 import java.util.Optional;
@@ -7,8 +7,14 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.masil.content.dto.ContentItem;
+import com.masil.content.dto.ContentPageResponse;
+import com.masil.content.dto.ContentSearchCondition;
+import com.masil.content.dto.RegionResponse;
+import com.masil.content.dto.TourDetail;
+
 @Repository
-class ContentRepository {
+public class ContentDao {
     private static final String VISIBLE_CONTENT = """
             SELECT content_id AS id, 'tour' AS source, title, region_name, district_name,
                    address, content_type, image_url, NULL AS like_count, created_at
@@ -30,12 +36,12 @@ class ContentRepository {
 
     private final JdbcClient jdbc;
 
-    ContentRepository(JdbcClient jdbc) {
+    public ContentDao(JdbcClient jdbc) {
         this.jdbc = jdbc;
     }
 
     @Transactional(readOnly = true)
-    ContentPage findVisible(ContentQuery query) {
+    public ContentPageResponse findVisible(ContentSearchCondition query) {
         String order = switch (query.sort()) {
             case "name" -> "title ASC, source ASC, id DESC";
             case "likes" -> "like_count DESC, created_at DESC, source ASC, id DESC";
@@ -45,16 +51,16 @@ class ContentRepository {
                 SELECT id AS content_id, source, title, region_name, district_name, address,
                        content_type, image_url, like_count
                 """ + FILTERED_CONTENT + " ORDER BY " + order + " LIMIT :size OFFSET :offset", query)
-                .param("size", ContentQuery.PAGE_SIZE)
-                .param("offset", (query.page() - 1L) * ContentQuery.PAGE_SIZE)
+                .param("size", ContentSearchCondition.PAGE_SIZE)
+                .param("offset", (query.page() - 1L) * ContentSearchCondition.PAGE_SIZE)
                 .query(ContentItem.class)
                 .list();
         long total = filtered("SELECT COUNT(*) " + FILTERED_CONTENT, query).query(Long.class).single();
-        return new ContentPage(items, query.page(), ContentQuery.PAGE_SIZE, total,
-                Math.ceilDiv(total, ContentQuery.PAGE_SIZE));
+        return new ContentPageResponse(items, query.page(), ContentSearchCondition.PAGE_SIZE, total,
+                Math.ceilDiv(total, ContentSearchCondition.PAGE_SIZE));
     }
 
-    private JdbcClient.StatementSpec filtered(String sql, ContentQuery query) {
+    private JdbcClient.StatementSpec filtered(String sql, ContentSearchCondition query) {
         String keyword = query.keyword() == null ? null : "%" + query.keyword()
                 .replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
         return jdbc.sql(sql)
@@ -65,14 +71,14 @@ class ContentRepository {
                 .param("keyword", keyword);
     }
 
-    List<Region> regions() {
+    public List<RegionResponse> regions() {
         return jdbc.sql("SELECT DISTINCT region_name, district_name FROM (" + VISIBLE_CONTENT
                         + ") AS content ORDER BY region_name, district_name")
-                .query(Region.class)
+                .query(RegionResponse.class)
                 .list();
     }
 
-    Optional<TourDetail> tourDetail(long id) {
+    public Optional<TourDetail> tourDetail(long id) {
         return jdbc.sql("""
                 SELECT p.content_id, p.title, p.region_name, p.district_name, p.address,
                        p.content_type, p.image_url, d.overview
@@ -84,7 +90,7 @@ class ContentRepository {
                 .optional();
     }
 
-    void cacheTourOverview(long id, String overview) {
+    public void cacheTourOverview(long id, String overview) {
         jdbc.sql("""
                 INSERT INTO tour_place_detail (content_id, overview)
                 SELECT content_id, :overview FROM tour_place WHERE content_id = :id AND visible = TRUE
@@ -93,10 +99,4 @@ class ContentRepository {
                 .param("id", id).param("overview", overview).update();
     }
 
-    record ContentItem(long contentId, String source, String title, String regionName, String districtName,
-                       String address, int contentType, String imageUrl, Integer likeCount) {}
-    record ContentPage(List<ContentItem> items, int page, int size, long totalElements, long totalPages) {}
-    record Region(String regionName, String districtName) {}
-    record TourDetail(long contentId, String title, String regionName, String districtName, String address,
-                      int contentType, String imageUrl, String overview) {}
 }

@@ -1,4 +1,4 @@
-package com.masil.members;
+package com.masil.member.controller;
 
 import java.util.List;
 
@@ -16,38 +16,47 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.masil.auth.controller.AuthController;
+import com.masil.member.dao.MemberDao;
+import com.masil.member.domain.Member;
+import com.masil.member.dto.MemberPostResponse;
+import com.masil.member.dto.NicknameRequest;
+import com.masil.member.dto.ProfileResponse;
+import com.masil.member.dto.WithdrawalPreviewResponse;
+import com.masil.member.service.MemberService;
+
 @RestController
 @RequestMapping("/api/members/me")
 class MemberController {
     private final MemberService service;
-    private final MemberStore members;
+    private final MemberDao members;
 
-    MemberController(MemberService service, MemberStore members) {
+    MemberController(MemberService service, MemberDao members) {
         this.service = service;
         this.members = members;
     }
 
     @GetMapping
-    Profile profile(@AuthenticationPrincipal Jwt jwt) {
+    ProfileResponse profile(@AuthenticationPrincipal Jwt jwt) {
         return toProfile(members.find(id(jwt))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED)));
     }
 
     @GetMapping("/recommendations")
-    List<MemberStore.MemberPost> recommendations(@AuthenticationPrincipal Jwt jwt) {
+    List<MemberPostResponse> recommendations(@AuthenticationPrincipal Jwt jwt) {
         return members.posts(id(jwt));
     }
 
     @PatchMapping("/nickname")
-    Profile nickname(@AuthenticationPrincipal Jwt jwt, @RequestBody Nickname request) {
+    ProfileResponse nickname(@AuthenticationPrincipal Jwt jwt, @RequestBody NicknameRequest request) {
         return toProfile(service.changeNickname(id(jwt), request.nickname()));
     }
 
     @GetMapping("/withdrawal-preview")
-    WithdrawalPreview withdrawalPreview(@AuthenticationPrincipal Jwt jwt) {
+    WithdrawalPreviewResponse withdrawalPreview(@AuthenticationPrincipal Jwt jwt) {
         long id = id(jwt);
         var counts = members.withdrawalCounts(id);
-        return new WithdrawalPreview(Long.toString(id), counts.recommendations(), 0, 0, 0, 0, 0,
+        return new WithdrawalPreviewResponse(Long.toString(id), counts.recommendations(), 0, 0, 0, 0, 0,
                 counts.refreshTokens(), 0, false);
     }
 
@@ -62,13 +71,7 @@ class MemberController {
         return Long.parseLong(jwt.getSubject());
     }
 
-    private static Profile toProfile(MemberStore.Member member) {
-        return new Profile(Long.toString(member.id()), member.nickname(), member.provider(), "UNVERIFIED");
+    private static ProfileResponse toProfile(Member member) {
+        return new ProfileResponse(Long.toString(member.id()), member.nickname(), member.provider(), "UNVERIFIED");
     }
-
-    record Nickname(String nickname) {}
-    record Profile(String memberId, String nickname, String provider, String localVerificationStatus) {}
-    record WithdrawalPreview(String memberId, long recommendations, long guidePosts, long applications, long courses,
-                             long comments, long likes, long refreshTokens, long localVerifications,
-                             boolean hasActiveGuidePosts) {}
 }

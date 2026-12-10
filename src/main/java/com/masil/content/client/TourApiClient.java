@@ -1,4 +1,4 @@
-package com.masil.contents;
+package com.masil.content.client;
 
 import java.net.http.HttpClient;
 import java.time.Duration;
@@ -14,11 +14,11 @@ import org.springframework.web.client.RestClientException;
 import tools.jackson.databind.JsonNode;
 
 @Component
-class TourApi {
+public class TourApiClient {
     private final RestClient client;
     private final String key;
 
-    TourApi(@Value("${masil.tour-api.key}") String key) {
+    public TourApiClient(@Value("${masil.tour-api.key}") String key) {
         this.key = key;
         HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(http);
@@ -27,7 +27,7 @@ class TourApi {
                 .baseUrl("https://apis.data.go.kr/B551011/KorService2").build();
     }
 
-    Optional<String> overview(long id) {
+    public Optional<String> overview(long id) {
         if (key.isBlank() || id < 1) {
             return Optional.empty();
         }

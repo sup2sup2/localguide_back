@@ -1,14 +1,9 @@
-package com.masil.members;
+package com.masil.global.config;
 
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.List;
-import java.util.Map;
 
-import jakarta.servlet.http.HttpServletResponse;
-
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -18,7 +13,6 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
-import org.springframework.security.oauth2.client.authentication.OAuth2AuthenticationToken;
 import org.springframework.security.oauth2.client.web.HttpSessionOAuth2AuthorizedClientRepository;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.oauth2.core.OAuth2Error;
@@ -26,10 +20,13 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.context.NullSecurityContextRepository;
 
+import com.masil.auth.oauth.OAuthProviders;
+import com.masil.auth.service.OAuthLoginSuccessHandler;
+import com.masil.global.security.JwtTokens;
+import com.masil.member.dao.MemberDao;
+
 @Configuration(proxyBeanMethods = false)
 class SecurityConfig {
-    private static final Logger LOG = LoggerFactory.getLogger(SecurityConfig.class);
-
     @Bean
     JwtTokens jwtTokens(@Value("${masil.auth.jwt-secret}") String secret, OAuthProviders providers) {
         if (!secret.isBlank()) {
@@ -45,7 +42,7 @@ class SecurityConfig {
 
     @Bean
     @Order(1)
-    SecurityFilterChain apiSecurity(HttpSecurity http, JwtTokens tokens, MemberStore members) throws Exception {
+    SecurityFilterChain apiSecurity(HttpSecurity http, JwtTokens tokens, MemberDao members) throws Exception {
         return http.securityMatcher("/api/**")
                 // Access uses bearer headers. Cookie endpoints verify the request Origin separately.
                 .csrf(AbstractHttpConfigurer::disable)
@@ -74,7 +71,7 @@ class SecurityConfig {
 
     @Bean
     SecurityFilterChain loginSecurity(HttpSecurity http, OAuthProviders providers,
-                                      MemberService members, SessionService sessions) throws Exception {
+                                      OAuthLoginSuccessHandler successHandler) throws Exception {
         http.securityContext(context -> context.securityContextRepository(new NullSecurityContextRepository()))
                 .authorizeHttpRequests(requests -> requests
                         .requestMatchers("/oauth2/authorization/*", "/login/oauth2/code/*", "/error").permitAll()
@@ -82,44 +79,9 @@ class SecurityConfig {
         if (!providers.ids().isEmpty()) {
             http.oauth2Login(login -> login.loginPage("/login").clientRegistrationRepository(providers)
                     .authorizedClientRepository(new HttpSessionOAuth2AuthorizedClientRepository())
-                    .failureHandler((request, response, failure) -> redirect(response, "/login?error=oauth"))
-                    .successHandler((request, response, auth) -> {
-                        try {
-                            OAuth2AuthenticationToken oauth = (OAuth2AuthenticationToken) auth;
-                            String provider = oauth.getAuthorizedClientRegistrationId();
-                            var member = members.signIn(provider, oauth.getPrincipal().getName(),
-                                    profileName(provider, oauth.getPrincipal().getAttributes()));
-                            AuthController.setRefreshCookie(response, sessions.start(member.id()));
-                            redirect(response, "/?login=success");
-                        } catch (RuntimeException ex) {
-                            LOG.warn("Social sign-in did not finish ({})", ex.getClass().getSimpleName());
-                            redirect(response, "/login?error=oauth");
-                        } finally {
-                            var session = request.getSession(false);
-                            if (session != null) {
-                                session.invalidate();
-                            }
-                        }
-                    }));
+                    .failureHandler((request, response, failure) -> OAuthLoginSuccessHandler.redirect(response, "/login?error=oauth"))
+                    .successHandler(successHandler));
         }
         return http.build();
-    }
-
-    private static void redirect(HttpServletResponse response, String location) {
-        response.setStatus(HttpServletResponse.SC_SEE_OTHER);
-        response.setHeader("Location", location);
-        response.setHeader("Cache-Control", "no-store");
-    }
-
-    private static String profileName(String provider, Map<String, Object> attributes) {
-        if ("kakao".equals(provider)) {
-            if (attributes.get("kakao_account") instanceof Map<?, ?> account
-                    && account.get("profile") instanceof Map<?, ?> profile
-                    && profile.get("nickname") instanceof String nickname) {
-                return nickname;
-            }
-            return null;
-        }
-        return attributes.get("name") instanceof String name ? name : null;
     }
 }

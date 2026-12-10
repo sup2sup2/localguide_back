@@ -1,4 +1,4 @@
-package com.masil.members;
+package com.masil;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -33,6 +33,10 @@ import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
 import org.springframework.test.context.ActiveProfiles;
 
+import com.masil.auth.oauth.OAuthProviders;
+import com.masil.auth.service.AuthService;
+import com.masil.member.service.MemberService;
+
 import tools.jackson.databind.ObjectMapper;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties =
@@ -54,7 +58,7 @@ class RequiredFeaturesTest {
     MemberService members;
 
     @Autowired
-    SessionService sessions;
+    AuthService sessions;
 
     private final HttpClient browser = HttpClient.newBuilder().cookieHandler(new CookieManager()).build();
 
@@ -163,7 +167,7 @@ class RequiredFeaturesTest {
         @Primary
         OAuthProviders stubRegistrations(StubProvider stub) {
             return new OAuthProviders("", "", "", "") {
-                @Override List<String> ids() { return List.of("kakao"); }
+                @Override public List<String> ids() { return List.of("kakao"); }
                 @Override public Iterator<ClientRegistration> iterator() { return List.of(stub.registration).iterator(); }
                 @Override public ClientRegistration findByRegistrationId(String id) {
                     return "kakao".equals(id) ? stub.registration : null;

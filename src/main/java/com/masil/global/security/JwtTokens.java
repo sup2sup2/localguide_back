@@ -1,4 +1,4 @@
-package com.masil.members;
+package com.masil.global.security;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -20,15 +20,15 @@ import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 
-final class JwtTokens {
-    static final Duration ACCESS_TTL = Duration.ofHours(1);
-    static final Duration REFRESH_TTL = Duration.ofDays(14);
+public final class JwtTokens {
+    public static final Duration ACCESS_TTL = Duration.ofHours(1);
+    public static final Duration REFRESH_TTL = Duration.ofDays(14);
     private static final String ISSUER = "masil";
     private static final String TOKEN_USE = "token_use";
     private final JwtEncoder encoder;
     private final SecretKey key;
 
-    JwtTokens(String base64Secret) {
+    public JwtTokens(String base64Secret) {
         byte[] bytes = Base64.getDecoder().decode(base64Secret);
         if (bytes.length < 32) {
             throw new IllegalArgumentException("MASIL_JWT_SECRET must contain at least 32 Base64-encoded bytes.");
@@ -37,7 +37,7 @@ final class JwtTokens {
         encoder = NimbusJwtEncoder.withSecretKey(key).algorithm(MacAlgorithm.HS256).build();
     }
 
-    NimbusJwtDecoder decoder(String tokenUse) {
+    public NimbusJwtDecoder decoder(String tokenUse) {
         NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(key).macAlgorithm(MacAlgorithm.HS256).build();
         decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
                 JwtValidators.createDefaultWithIssuer(ISSUER),
@@ -45,11 +45,11 @@ final class JwtTokens {
         return decoder;
     }
 
-    Jwt access(long memberId, Instant now) {
+    public Jwt access(long memberId, Instant now) {
         return encode(memberId, "access", null, now, ACCESS_TTL);
     }
 
-    Jwt refresh(long memberId, String sessionId, Instant now) {
+    public Jwt refresh(long memberId, String sessionId, Instant now) {
         return encode(memberId, "refresh", sessionId, now, REFRESH_TTL);
     }
 

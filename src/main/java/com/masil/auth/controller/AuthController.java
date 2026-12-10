@@ -1,4 +1,4 @@
-package com.masil.members;
+package com.masil.auth.controller;
 
 import java.time.Duration;
 import java.util.List;
@@ -18,13 +18,18 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.util.UriComponentsBuilder;
 
+import com.masil.auth.dto.AccessTokenResponse;
+import com.masil.auth.oauth.OAuthProviders;
+import com.masil.auth.service.AuthService;
+import com.masil.global.security.JwtTokens;
+
 @RestController
-class AuthController {
+public class AuthController {
     private static final String REFRESH_COOKIE = "masil_refresh";
-    private final SessionService sessions;
+    private final AuthService sessions;
     private final OAuthProviders providers;
 
-    AuthController(SessionService sessions, OAuthProviders providers) {
+    AuthController(AuthService sessions, OAuthProviders providers) {
         this.sessions = sessions;
         this.providers = providers;
     }
@@ -35,13 +40,13 @@ class AuthController {
     }
 
     @PostMapping("/api/auth/refresh")
-    Access refresh(@CookieValue(name = REFRESH_COOKIE, required = false) String cookie,
+    AccessTokenResponse refresh(@CookieValue(name = REFRESH_COOKIE, required = false) String cookie,
                    HttpServletRequest request, HttpServletResponse response) {
         requireSameOrigin(request);
         response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
         var session = sessions.rotate(cookie);
         setRefreshCookie(response, session.refreshToken());
-        return new Access(session.memberId(), session.accessToken());
+        return new AccessTokenResponse(session.memberId(), session.accessToken());
     }
 
     @PostMapping("/api/auth/logout")
@@ -54,11 +59,11 @@ class AuthController {
         clearRefreshCookie(response);
     }
 
-    static void setRefreshCookie(HttpServletResponse response, String token) {
+    public static void setRefreshCookie(HttpServletResponse response, String token) {
         writeRefreshCookie(response, token, JwtTokens.REFRESH_TTL);
     }
 
-    static void clearRefreshCookie(HttpServletResponse response) {
+    public static void clearRefreshCookie(HttpServletResponse response) {
         writeRefreshCookie(response, "", Duration.ZERO);
     }
 
@@ -76,6 +81,4 @@ class AuthController {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         }
     }
-
-    record Access(String memberId, String accessToken) {}
 }

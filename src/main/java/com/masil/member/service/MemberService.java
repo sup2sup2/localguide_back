@@ -1,4 +1,4 @@
-package com.masil.members;
+package com.masil.member.service;
 
 import java.util.regex.Pattern;
 
@@ -8,17 +8,20 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.masil.member.dao.MemberDao;
+import com.masil.member.domain.Member;
+
 @Service
-class MemberService {
+public class MemberService {
     private static final Pattern NICKNAME = Pattern.compile("[\\p{IsHangul}A-Za-z0-9]{2,12}");
     private static final Pattern NON_NICKNAME = Pattern.compile("[^\\p{IsHangul}A-Za-z0-9]");
-    private final MemberStore members;
+    private final MemberDao members;
 
-    MemberService(MemberStore members) {
+    public MemberService(MemberDao members) {
         this.members = members;
     }
 
-    MemberStore.Member signIn(String provider, String providerId, String profileName) {
+    public Member signIn(String provider, String providerId, String profileName) {
         if (providerId == null || providerId.isBlank() || providerId.length() > 191) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
         }
@@ -48,7 +51,7 @@ class MemberService {
     }
 
     @Transactional
-    MemberStore.Member changeNickname(long id, String nickname) {
+    public Member changeNickname(long id, String nickname) {
         var current = members.lock(id).orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
         if (current.nickname().equals(nickname)) {
             return current;
@@ -65,7 +68,7 @@ class MemberService {
     }
 
     @Transactional
-    void withdraw(long id) {
+    public void withdraw(long id) {
         if (members.delete(id) != 1) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
         }

@@ -1,4 +1,4 @@
-package com.masil.members;
+package com.masil.auth.oauth;
 
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -13,10 +13,10 @@ import org.springframework.security.oauth2.core.ClientAuthenticationMethod;
 import org.springframework.stereotype.Component;
 
 @Component
-class OAuthProviders implements ClientRegistrationRepository, Iterable<ClientRegistration> {
+public class OAuthProviders implements ClientRegistrationRepository, Iterable<ClientRegistration> {
     private final List<ClientRegistration> registrations;
 
-    OAuthProviders(@Value("${masil.auth.kakao-client-id}") String kakaoId,
+    public OAuthProviders(@Value("${masil.auth.kakao-client-id}") String kakaoId,
                    @Value("${masil.auth.kakao-client-secret}") String kakaoSecret,
                    @Value("${masil.auth.google-client-id}") String googleId,
                    @Value("${masil.auth.google-client-secret}") String googleSecret) {
@@ -40,7 +40,7 @@ class OAuthProviders implements ClientRegistrationRepository, Iterable<ClientReg
         registrations = List.copyOf(configured);
     }
 
-    List<String> ids() {
+    public List<String> ids() {
         return registrations.stream().map(ClientRegistration::getRegistrationId).toList();
     }
 

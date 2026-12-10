@@ -1,18 +1,18 @@
-package com.masil.contents;
+package com.masil.content.dto;
 
 import java.util.Set;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
-record ContentQuery(int page, int size, String source, String sort, String region, String district,
-                    Integer type, String keyword) {
-    static final int PAGE_SIZE = 12;
+public record ContentSearchCondition(int page, int size, String source, String sort, String region, String district,
+                                    Integer type, String keyword) {
+    public static final int PAGE_SIZE = 12;
     private static final Set<String> SOURCES = Set.of("all", "tour", "local");
     private static final Set<String> SORTS = Set.of("latest", "name", "likes");
     private static final Set<Integer> TYPES = Set.of(12, 14, 15, 25, 28, 32, 38, 39);
 
-    ContentQuery {
+    public ContentSearchCondition {
         region = clean(region);
         district = clean(district);
         keyword = clean(keyword);
