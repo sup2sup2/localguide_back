@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.masil.content.dao.ContentDao">
+    <resultMap id="itemMap" type="com.masil.content.dto.ContentItem">
+        <constructor>
+            <idArg column="content_id" name="contentId" javaType="_long"/>
+            <arg column="source" name="source" javaType="string"/>
+            <arg column="title" name="title" javaType="string"/>
+            <arg column="region_name" name="regionName" javaType="string"/>
+            <arg column="district_name" name="districtName" javaType="string"/>
+            <arg column="address" name="address" javaType="string"/>
+            <arg column="content_type" name="contentType" javaType="_int"/>
+            <arg column="image_url" name="imageUrl" javaType="string"/>
+            <arg column="like_count" name="likeCount" javaType="java.lang.Integer"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="regionMap" type="com.masil.content.dto.RegionResponse">
+        <constructor>
+            <arg column="region_name" name="regionName" javaType="string"/>
+            <arg column="district_name" name="districtName" javaType="string"/>
+        </constructor>
+    </resultMap>
+
+    <resultMap id="tourDetailMap" type="com.masil.content.dto.TourDetail">
+        <constructor>
+            <idArg column="content_id" name="contentId" javaType="_long"/>
+            <arg column="title" name="title" javaType="string"/>
+            <arg column="region_name" name="regionName" javaType="string"/>
+            <arg column="district_name" name="districtName" javaType="string"/>
+            <arg column="address" name="address" javaType="string"/>
+            <arg column="content_type" name="contentType" javaType="_int"/>
+            <arg column="image_url" name="imageUrl" javaType="string"/>
+            <arg column="overview" name="overview" javaType="string"/>
+        </constructor>
+    </resultMap>
+
+    <sql id="visibleContent">
+        SELECT content_id AS id, 'tour' AS source, title, region_name, district_name,
+               address, content_type, image_url, NULL AS like_count, created_at
+        FROM tour_place WHERE visible = TRUE
+        UNION ALL
+        SELECT id, 'local', title, region_name, district_name, address, content_type,
+               image_url, like_count, created_at
+        FROM local_post WHERE visible = TRUE
+    </sql>
+
+    <sql id="filteredContent">
+        FROM (<include refid="visibleContent"/>) AS content
+        WHERE (#{source} = 'all' OR source = #{source})
+        <if test="region != null">AND region_name = #{region}</if>
+        <if test="district != null">AND district_name = #{district}</if>
+        <if test="type != null">AND content_type = #{type}</if>
+        <if test="keyword != null">
+            AND (title LIKE #{keyword} ESCAPE '!' OR address LIKE #{keyword} ESCAPE '!')
+        </if>
+    </sql>
+
+    <select id="findVisible" resultMap="itemMap">
+        SELECT id AS content_id, source, title, region_name, district_name, address,
+               content_type, image_url, like_count
+        <include refid="filteredContent"/>
+        <choose>
+            <when test="sort == 'name'">ORDER BY title ASC, source ASC, id DESC</when>
+            <when test="sort == 'likes'">ORDER BY like_count DESC, created_at DESC, source ASC, id DESC</when>
+            <otherwise>ORDER BY created_at DESC, source ASC, id DESC</otherwise>
+        </choose>
+        LIMIT #{size} OFFSET #{offset}
+    </select>
+
+    <select id="countVisible" resultType="long">
+        SELECT COUNT(*)
+        <include refid="filteredContent"/>
+    </select>
+
+    <select id="regions" resultMap="regionMap">
+        SELECT DISTINCT region_name, district_name FROM (<include refid="visibleContent"/>) AS content
+        ORDER BY region_name, district_name
+    </select>
+
+    <select id="tourDetail" resultMap="tourDetailMap">
+        SELECT p.content_id, p.title, p.region_name, p.district_name, p.address,
+               p.content_type, p.image_url, d.overview
+        FROM tour_place p LEFT JOIN tour_place_detail d ON d.content_id = p.content_id
+        WHERE p.content_id = #{id} AND p.visible = TRUE
+    </select>
+
+    <insert id="cacheTourOverview">
+        INSERT INTO tour_place_detail (content_id, overview)
+        SELECT content_id, #{overview} FROM tour_place WHERE content_id = #{id} AND visible = TRUE
+        ON DUPLICATE KEY UPDATE content_id = tour_place_detail.content_id
+    </insert>
+</mapper>
