@@ -83,6 +83,36 @@ $env:MASIL_RUN_MYSQL_TESTS = 'true'
 
 개발 DB를 건드리지 않도록 `MASIL_DB_PORT`를 설정하지 않으면 통합 테스트는 실행되지 않습니다. 통합 테스트는 목록 필터·페이지 범위와 숨김 항목, 모의 OAuth 가입, JWT 갱신·재사용 감지·로그아웃·탈퇴, 프록시 헤더 기준 Origin 검사를 확인합니다. 끝나면 `docker stop masil-backend-test-db`로 테스트 컨테이너를 종료합니다.
 
+## 에러 응답
+
+모든 `/api/**` 오류 응답은 `application/json; charset=UTF-8`로 아래 형식을 사용합니다. HTTP 상태 코드는 `status`와 같습니다.
+
+```json
+{ "status": 400, "code": "INVALID_PAGE_REQUEST", "message": "목록 조회 조건을 확인해 주세요." }
+```
+
+| code | status | 발생 상황 |
+| --- | --- | --- |
+| `INVALID_REQUEST` | 400 | 파라미터 타입 오류, 필수 값 누락, 읽을 수 없는 요청 본문 |
+| `INVALID_PAGE_REQUEST` | 400 | 목록 조회의 page·size·source·sort·type·지역 조건 오류 |
+| `KEYWORD_TOO_LONG` | 400 | 지역·검색어가 100자 초과 |
+| `INVALID_NICKNAME` | 400 | 닉네임이 한글·영문·숫자 2~12자 형식이 아님 |
+| `UNAUTHORIZED` | 401 | 액세스 토큰이 없거나 유효하지 않음, 회원 없음 |
+| `INVALID_REFRESH_TOKEN` | 401 | 리프레시 쿠키가 없거나 유효하지 않음 |
+| `REFRESH_TOKEN_REUSED` | 401 | 이미 사용된 리프레시 토큰 재사용, 해당 세션 폐기 |
+| `FORBIDDEN` | 403 | 권한 없음 |
+| `INVALID_ORIGIN` | 403 | 쿠키 엔드포인트의 Origin 불일치 |
+| `PLACE_NOT_FOUND` | 404 | 없거나 비공개인 장소 |
+| `NOT_FOUND` | 404 | 존재하지 않는 경로 |
+| `METHOD_NOT_ALLOWED` | 405 | 지원하지 않는 HTTP 메서드 |
+| `NOT_ACCEPTABLE` | 406 | 요청한 Accept 형식을 제공할 수 없음 |
+| `PAYLOAD_TOO_LARGE` | 413 | 요청 본문(멀티파트 업로드)이 허용 크기 초과 |
+| `UNSUPPORTED_MEDIA_TYPE` | 415 | 지원하지 않는 요청 본문 Content-Type |
+| `MEMBER_MISMATCH` | 409 | 로그아웃 `X-Masil-Member`와 토큰의 회원이 다름 |
+| `DUPLICATE_NICKNAME` | 409 | 이미 사용 중인 닉네임 |
+| `NICKNAME_GENERATION_FAILED` | 409 | 가입 시 사용 가능한 닉네임을 만들지 못함 |
+| `INTERNAL_ERROR` | 500 | 처리되지 않은 서버 오류 |
+
 ## 커밋 메시지
 
 `타입: 작업 내용 요약` 형식을 사용합니다. 예를 들면 `feat: 관광지 목록 조회 구현`, `fix: 구군 필터 수정`, `docs: 백엔드 실행 방법 정리`입니다.

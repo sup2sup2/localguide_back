@@ -3,27 +3,26 @@ package com.masil.member.service;
 import java.util.regex.Pattern;
 
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
+import com.masil.global.exception.BusinessException;
+import com.masil.global.exception.ErrorCode;
 import com.masil.member.dao.MemberDao;
 import com.masil.member.domain.Member;
 
+import lombok.RequiredArgsConstructor;
+
 @Service
+@RequiredArgsConstructor
 public class MemberService {
     private static final Pattern NICKNAME = Pattern.compile("[\\p{IsHangul}A-Za-z0-9]{2,12}");
     private static final Pattern NON_NICKNAME = Pattern.compile("[^\\p{IsHangul}A-Za-z0-9]");
     private final MemberDao members;
 
-    public MemberService(MemberDao members) {
-        this.members = members;
-    }
-
     public Member signIn(String provider, String providerId, String profileName) {
         if (providerId == null || providerId.isBlank() || providerId.length() > 191) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+            throw new BusinessException(ErrorCode.UNAUTHORIZED);
         }
         var existing = members.forProvider(provider, providerId);
         if (existing.isPresent()) {
@@ -47,22 +46,22 @@ public class MemberService {
                 }
             }
         }
-        throw new ResponseStatusException(HttpStatus.CONFLICT, "사용 가능한 닉네임을 만들지 못했습니다.");
+        throw new BusinessException(ErrorCode.NICKNAME_GENERATION_FAILED);
     }
 
     @Transactional
     public Member changeNickname(long id, String nickname) {
-        var current = members.lock(id).orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
+        var current = members.lock(id).orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHORIZED));
         if (current.nickname().equals(nickname)) {
             return current;
         }
         if (nickname == null || !NICKNAME.matcher(nickname).matches()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "닉네임은 한글·영문·숫자 2~12자로 입력해 주세요.");
+            throw new BusinessException(ErrorCode.INVALID_NICKNAME);
         }
         try {
             members.rename(id, nickname);
         } catch (DuplicateKeyException ex) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 사용 중인 닉네임입니다.");
+            throw new BusinessException(ErrorCode.DUPLICATE_NICKNAME);
         }
         return members.find(id).orElseThrow();
     }
@@ -70,7 +69,7 @@ public class MemberService {
     @Transactional
     public void withdraw(long id) {
         if (members.delete(id) != 1) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+            throw new BusinessException(ErrorCode.UNAUTHORIZED);
         }
     }
 }

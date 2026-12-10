@@ -2,8 +2,8 @@ package com.masil.content.dto;
 
 import java.util.Set;
 
-import org.springframework.http.HttpStatus;
-import org.springframework.web.server.ResponseStatusException;
+import com.masil.global.exception.BusinessException;
+import com.masil.global.exception.ErrorCode;
 
 public record ContentSearchCondition(int page, int size, String source, String sort, String region, String district,
                                     Integer type, String keyword) {
@@ -19,10 +19,10 @@ public record ContentSearchCondition(int page, int size, String source, String s
         keyword = clean(keyword);
         if (page < 1 || page > MAX_PAGE || size < 1 || size > MAX_SIZE || !SOURCES.contains(source) || !SORTS.contains(sort)
                 || (type != null && !TYPES.contains(type)) || (district != null && region == null)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "목록 조회 조건을 확인해 주세요.");
+            throw new BusinessException(ErrorCode.INVALID_PAGE_REQUEST);
         }
         if (tooLong(region) || tooLong(district) || tooLong(keyword)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "지역과 검색어는 100자까지 입력할 수 있습니다.");
+            throw new BusinessException(ErrorCode.KEYWORD_TOO_LONG);
         }
     }
 

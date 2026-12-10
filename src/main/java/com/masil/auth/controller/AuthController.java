@@ -13,25 +13,23 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.util.UriComponentsBuilder;
 
 import com.masil.auth.dto.AccessTokenResponse;
 import com.masil.auth.oauth.OAuthProviders;
 import com.masil.auth.service.AuthService;
 import com.masil.auth.support.RefreshTokenCookie;
+import com.masil.global.exception.BusinessException;
+import com.masil.global.exception.ErrorCode;
+
+import lombok.RequiredArgsConstructor;
 
 @RestController
+@RequiredArgsConstructor
 public class AuthController {
     private final AuthService sessions;
     private final OAuthProviders providers;
     private final RefreshTokenCookie refreshCookie;
-
-    AuthController(AuthService sessions, OAuthProviders providers, RefreshTokenCookie refreshCookie) {
-        this.sessions = sessions;
-        this.providers = providers;
-        this.refreshCookie = refreshCookie;
-    }
 
     @GetMapping("/api/auth/providers")
     List<String> providers() {
@@ -64,7 +62,7 @@ public class AuthController {
         String origin = UriComponentsBuilder.newInstance().scheme(request.getScheme())
                 .host(request.getServerName()).port(defaultPort ? -1 : request.getServerPort()).build().toUriString();
         if (!origin.equals(request.getHeader(HttpHeaders.ORIGIN))) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+            throw new BusinessException(ErrorCode.INVALID_ORIGIN);
         }
     }
 }

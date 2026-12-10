@@ -5,20 +5,18 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.Optional;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
+import lombok.extern.slf4j.Slf4j;
 import tools.jackson.databind.JsonNode;
 
+@Slf4j
 @Component
 public class TourApiClient {
-    private static final Logger LOG = LoggerFactory.getLogger(TourApiClient.class);
-
     private final RestClient client;
     private final String key;
 
@@ -50,7 +48,7 @@ public class TourApiClient {
             return overview.isBlank() ? Optional.empty() : Optional.of(overview);
         } catch (RestClientException ex) {
             // The exception message can contain the request URL with the service key, so log only the type.
-            LOG.warn("TourAPI overview request failed for {} ({})", id, ex.getClass().getSimpleName());
+            log.warn("TourAPI overview request failed for {} ({})", id, ex.getClass().getSimpleName());
             return Optional.empty();
         }
     }

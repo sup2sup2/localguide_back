@@ -86,12 +86,20 @@ class RequiredFeaturesTest {
             assertThat(small.path("items").size()).isLessThanOrEqualTo(5);
             assertThat(json.readTree(get("/api/contents").body()).path("size").asInt()).isEqualTo(12);
             assertThat(get("/api/contents?size=50").statusCode()).isEqualTo(200);
-            assertThat(get("/api/contents?size=51").statusCode()).isEqualTo(400);
+            var tooLarge = get("/api/contents?size=51");
+            assertThat(tooLarge.statusCode()).isEqualTo(400);
+            assertThat(tooLarge.headers().firstValue("content-type").orElseThrow()).containsIgnoringCase("application/json")
+                    .containsIgnoringCase("charset=utf-8");
+            assertError(tooLarge, 400, "INVALID_PAGE_REQUEST");
+            assertError(get("/api/contents?size=abc"), 400, "INVALID_REQUEST");
             assertThat(get("/api/contents?size=0").statusCode()).isEqualTo(400);
             assertThat(get("/api/contents?page=1000").statusCode()).isEqualTo(200);
             assertThat(get("/api/contents?page=1001").statusCode()).isEqualTo(400);
             assertThat(get("/api/regions").body()).contains("테스트구");
             assertThat(get("/api/places/-1003").statusCode()).isEqualTo(404);
+            assertError(get("/api/places/-1003"), 404, "PLACE_NOT_FOUND");
+            assertError(get("/api/contents/unknown-route"), 401, "UNAUTHORIZED");
+            assertError(send("POST", "/api/contents", null, null, null, null), 401, "UNAUTHORIZED");
             assertThat(get("/api/places/-1").body()).contains("개발용 샘플");
         } finally {
             jdbc.sql("DELETE FROM tour_place WHERE content_id IN (-1001, -1002, -1003)").update();
@@ -113,6 +121,8 @@ class RequiredFeaturesTest {
         String original = setCookie.split(";", 2)[0];
         var wrongOrigin = send("POST", "/api/auth/refresh", original, null, "http://example.invalid", null);
         assertThat(wrongOrigin.statusCode()).isEqualTo(403);
+        assertError(wrongOrigin, 403, "INVALID_ORIGIN");
+        assertError(send("POST", "/api/auth/refresh", null, null, origin(), null), 401, "INVALID_REFRESH_TOKEN");
         assertThat(behindProxy("https://masil.example").statusCode()).isEqualTo(401);
         assertThat(behindProxy("https://other.example").statusCode()).isEqualTo(403);
         assertThat(behindProxy(origin()).statusCode()).isEqualTo(403);
@@ -125,26 +135,48 @@ class RequiredFeaturesTest {
         long memberId = Long.parseLong(session.path("memberId").asString());
         String otherDevice = "masil_refresh=" + sessions.start(memberId);
         // Reusing the rotated-out token revokes its whole session, including the token issued by the rotation.
-        assertThat(send("POST", "/api/auth/refresh", original, null, origin(), null).statusCode()).isEqualTo(401);
+        var reused = send("POST", "/api/auth/refresh", original, null, origin(), null);
+        assertThat(reused.statusCode()).isEqualTo(401);
+        assertError(reused, 401, "REFRESH_TOKEN_REUSED");
         assertThat(send("POST", "/api/auth/refresh", refreshed, null, origin(), null).statusCode()).isEqualTo(401);
         assertThat(send("GET", "/api/members/me", null, refreshed.substring(refreshed.indexOf('=') + 1),
                 null, null).statusCode()).isEqualTo(401);
+        // Unauthenticated and invalid-token requests get the JSON body and keep the Bearer challenge header.
+        var anonymous = send("GET", "/api/members/me", null, null, null, null);
+        assertError(anonymous, 401, "UNAUTHORIZED");
+        assertThat(anonymous.headers().firstValue("www-authenticate").orElseThrow()).startsWith("Bearer");
+        var badToken = send("GET", "/api/members/me", null, "not-a-jwt", null, null);
+        assertError(badToken, 401, "UNAUTHORIZED");
+        assertThat(badToken.headers().firstValue("www-authenticate").orElseThrow()).contains("invalid_token");
         var otherRotation = send("POST", "/api/auth/refresh", otherDevice, null, origin(), null);
         assertThat(otherRotation.statusCode()).isEqualTo(200);
         String otherRefresh = otherRotation.headers().firstValue("set-cookie").orElseThrow().split(";", 2)[0];
 
         assertThat(send("GET", "/api/members/me", null, access, null, null).body()).contains("새회원", "kakao");
-        assertThat(send("GET", "/api/admin/users", null, access, null, null).statusCode()).isEqualTo(403);
+        assertError(send("GET", "/api/admin/users", null, access, null, null), 403, "FORBIDDEN");
+        assertError(send("PATCH", "/api/members/me/nickname", null, access, null, "not json"), 400, "INVALID_REQUEST");
+        assertError(send("GET", "/api/no-such-route", null, access, null, null), 404, "NOT_FOUND");
+        assertError(send("PUT", "/api/members/me/nickname", null, access, null, null), 405, "METHOD_NOT_ALLOWED");
         var separateAccount = members.signIn("google", UUID.randomUUID().toString(), "새회원");
         assertThat(separateAccount.nickname()).isEqualTo("새회원#1");
-        assertThat(send("PATCH", "/api/members/me/nickname", null, access, null,
-                "{\"nickname\":\"잘못된 이름\"}").statusCode()).isEqualTo(400);
+        var invalidNickname = send("PATCH", "/api/members/me/nickname", null, access, null,
+                "{\"nickname\":\"잘못된 이름\"}");
+        assertThat(invalidNickname.statusCode()).isEqualTo(400);
+        assertError(invalidNickname, 400, "INVALID_NICKNAME");
+        members.changeNickname(separateAccount.id(), "중복회원");
+        var duplicate = send("PATCH", "/api/members/me/nickname", null, access, null, "{\"nickname\":\"중복회원\"}");
+        assertThat(duplicate.statusCode()).isEqualTo(409);
+        assertError(duplicate, 409, "DUPLICATE_NICKNAME");
         assertThat(send("PATCH", "/api/members/me/nickname", null, access, null,
                 "{\"nickname\":\"변경된회원\"}").body()).contains("변경된회원");
         assertThat(send("GET", "/api/members/me/withdrawal-preview", null, access, null, null).body())
                 .contains("\"refreshTokens\":1");
 
         String relogin = "masil_refresh=" + sessions.start(memberId);
+        var mismatch = browser.send(HttpRequest.newBuilder(URI.create(origin() + "/api/auth/logout"))
+                .POST(HttpRequest.BodyPublishers.noBody()).header("Cookie", relogin).header("Origin", origin())
+                .header("X-Masil-Member", "0").build(), HttpResponse.BodyHandlers.ofString());
+        assertError(mismatch, 409, "MEMBER_MISMATCH");
         assertThat(send("POST", "/api/auth/logout", relogin, null, origin(), null).statusCode()).isEqualTo(204);
         assertThat(send("POST", "/api/auth/refresh", relogin, null, origin(), null).statusCode()).isEqualTo(401);
         var laterRotation = send("POST", "/api/auth/refresh", otherRefresh, null, origin(), null);
@@ -155,6 +187,14 @@ class RequiredFeaturesTest {
         assertThat(send("GET", "/api/members/me", null, access, null, null).statusCode()).isEqualTo(401);
         assertThat(send("POST", "/api/auth/refresh", laterRefresh, null, origin(), null).statusCode()).isEqualTo(401);
         members.withdraw(separateAccount.id());
+    }
+
+    private void assertError(HttpResponse<String> response, int status, String code) throws Exception {
+        assertThat(response.statusCode()).isEqualTo(status);
+        var body = json.readTree(response.body());
+        assertThat(body.path("status").asInt()).isEqualTo(status);
+        assertThat(body.path("code").asString()).isEqualTo(code);
+        assertThat(body.path("message").asString()).isNotBlank();
     }
 
     private HttpResponse<String> behindProxy(String origin) throws Exception {

@@ -8,25 +8,24 @@ import java.time.Instant;
 import java.util.HexFormat;
 import java.util.UUID;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.http.HttpStatus;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
 import com.masil.auth.dao.RefreshTokenDao;
 import com.masil.auth.dto.Session;
+import com.masil.global.exception.BusinessException;
+import com.masil.global.exception.ErrorCode;
 import com.masil.global.security.JwtTokens;
 import com.masil.member.dao.MemberDao;
 
+import lombok.extern.slf4j.Slf4j;
+
+@Slf4j
 @Service
 public class AuthService {
-    private static final Logger LOG = LoggerFactory.getLogger(AuthService.class);
-
     private final RefreshTokenDao refreshTokens;
     private final MemberDao members;
     private final JwtTokens tokens;
@@ -57,7 +56,7 @@ public class AuthService {
         if (removed != 1) {
             // A validly signed token without a row was already rotated or logged out: revoke the whole session.
             refreshTokens.deleteBySession(memberId, sessionId);
-            LOG.warn("Refresh token reuse detected for member {}; session revoked", memberId);
+            log.warn("Refresh token reuse detected for member {}; session revoked", memberId);
             throw new RefreshTokenReusedException();
         }
         Instant now = Instant.now();
@@ -70,11 +69,12 @@ public class AuthService {
         Jwt jwt;
         try {
             jwt = decodeRefresh(refreshToken);
-        } catch (ResponseStatusException ex) {
+        } catch (BusinessException ex) {
+            // decodeRefresh only fails with INVALID_REFRESH_TOKEN; logging out without a valid token is a no-op.
             return;
         }
         if (expectedMemberId != null && !expectedMemberId.equals(jwt.getSubject())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT);
+            throw new BusinessException(ErrorCode.MEMBER_MISMATCH);
         }
         long memberId = Long.parseLong(jwt.getSubject());
         if (members.lock(memberId).isPresent()) {
@@ -83,17 +83,17 @@ public class AuthService {
     }
 
     private void lockMember(long memberId) {
-        members.lock(memberId).orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
+        members.lock(memberId).orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHORIZED));
     }
 
     private Jwt decodeRefresh(String token) {
         if (token == null || token.isBlank()) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+            throw new BusinessException(ErrorCode.INVALID_REFRESH_TOKEN);
         }
         try {
             return refreshDecoder.decode(token);
         } catch (JwtException ex) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+            throw new BusinessException(ErrorCode.INVALID_REFRESH_TOKEN);
         }
     }
 
@@ -112,9 +112,9 @@ public class AuthService {
         }
     }
 
-    static final class RefreshTokenReusedException extends ResponseStatusException {
+    static final class RefreshTokenReusedException extends BusinessException {
         RefreshTokenReusedException() {
-            super(HttpStatus.UNAUTHORIZED);
+            super(ErrorCode.REFRESH_TOKEN_REUSED);
         }
     }
 }

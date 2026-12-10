@@ -17,14 +17,22 @@ import org.springframework.security.oauth2.client.web.HttpSessionOAuth2Authorize
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.security.oauth2.server.resource.web.BearerTokenAuthenticationEntryPoint;
+import org.springframework.security.oauth2.server.resource.web.access.BearerTokenAccessDeniedHandler;
+import org.springframework.security.web.AuthenticationEntryPoint;
+import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.context.NullSecurityContextRepository;
 
 import com.masil.auth.oauth.OAuthProviders;
 import com.masil.auth.service.OAuthLoginSuccessHandler;
+import com.masil.global.exception.ErrorCode;
+import com.masil.global.exception.ErrorResponseWriter;
 import com.masil.global.security.JwtTokens;
 import com.masil.global.web.Redirects;
 import com.masil.member.dao.MemberDao;
+
+import tools.jackson.databind.ObjectMapper;
 
 @Configuration(proxyBeanMethods = false)
 class SecurityConfig {
@@ -43,7 +51,19 @@ class SecurityConfig {
 
     @Bean
     @Order(1)
-    SecurityFilterChain apiSecurity(HttpSecurity http, JwtTokens tokens, MemberDao members) throws Exception {
+    SecurityFilterChain apiSecurity(HttpSecurity http, JwtTokens tokens, MemberDao members, ObjectMapper json)
+            throws Exception {
+        // Bearer handlers keep the WWW-Authenticate header semantics; the JSON body is written on top of them.
+        var bearerEntryPoint = new BearerTokenAuthenticationEntryPoint();
+        var bearerDenied = new BearerTokenAccessDeniedHandler();
+        AuthenticationEntryPoint entryPoint = (request, response, ex) -> {
+            bearerEntryPoint.commence(request, response, ex);
+            ErrorResponseWriter.write(response, json, ErrorCode.UNAUTHORIZED);
+        };
+        AccessDeniedHandler denied = (request, response, ex) -> {
+            bearerDenied.handle(request, response, ex);
+            ErrorResponseWriter.write(response, json, ErrorCode.FORBIDDEN);
+        };
         return http.securityMatcher("/api/**")
                 // Access uses bearer headers. Cookie endpoints verify the request Origin separately.
                 .csrf(AbstractHttpConfigurer::disable)
@@ -54,7 +74,10 @@ class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/auth/refresh", "/api/auth/logout").permitAll()
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")
                         .anyRequest().hasAnyRole("USER", "ADMIN"))
-                .oauth2ResourceServer(resource -> resource.jwt(jwt -> jwt.decoder(tokens.decoder("access"))
+                .exceptionHandling(handling -> handling.authenticationEntryPoint(entryPoint)
+                        .accessDeniedHandler(denied))
+                .oauth2ResourceServer(resource -> resource.authenticationEntryPoint(entryPoint)
+                        .accessDeniedHandler(denied).jwt(jwt -> jwt.decoder(tokens.decoder("access"))
                         .jwtAuthenticationConverter(token -> {
                             long id;
                             try {

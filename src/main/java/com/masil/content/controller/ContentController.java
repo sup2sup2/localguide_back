@@ -13,13 +13,12 @@ import com.masil.content.dto.RegionResponse;
 import com.masil.content.dto.TourDetailResponse;
 import com.masil.content.service.ContentService;
 
+import lombok.RequiredArgsConstructor;
+
 @RestController
+@RequiredArgsConstructor
 class ContentController {
     private final ContentService service;
-
-    ContentController(ContentService service) {
-        this.service = service;
-    }
 
     @GetMapping("/api/contents")
     ContentPageResponse list(@RequestParam(defaultValue = "1") int page,
