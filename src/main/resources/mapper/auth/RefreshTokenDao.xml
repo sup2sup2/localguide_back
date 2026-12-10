@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.masil.auth.dao.RefreshTokenDao">
+    <delete id="deleteExpired">
+        DELETE FROM refresh_token WHERE member_id = #{memberId} AND expires_at &lt;= CURRENT_TIMESTAMP
+    </delete>
+
+    <delete id="deleteActiveByHash">
+        DELETE FROM refresh_token
+        WHERE token_hash = #{tokenHash} AND member_id = #{memberId} AND expires_at &gt; CURRENT_TIMESTAMP
+    </delete>
+
+    <delete id="deleteBySession">
+        DELETE FROM refresh_token WHERE member_id = #{memberId} AND session_id = #{sessionId}
+    </delete>
+
+    <insert id="insert">
+        INSERT INTO refresh_token (token_hash, session_id, member_id, expires_at)
+        VALUES (#{tokenHash}, #{sessionId}, #{memberId}, #{expiresAt})
+    </insert>
+</mapper>

@@ -7,10 +7,12 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.masil.content.client.TourApiClient;
 import com.masil.content.dao.ContentDao;
+import com.masil.content.dto.ContentItem;
 import com.masil.content.dto.ContentPageResponse;
 import com.masil.content.dto.ContentSearchCondition;
 import com.masil.content.dto.RegionResponse;
@@ -29,8 +31,15 @@ public class ContentService {
         this.tourApi = tourApi;
     }
 
-    public ContentPageResponse list(ContentSearchCondition condition) {
-        return contents.findVisible(condition);
+    @Transactional(readOnly = true)
+    public ContentPageResponse list(ContentSearchCondition query) {
+        int pageSize = ContentSearchCondition.PAGE_SIZE;
+        String keyword = query.keyword() == null ? null : "%" + query.keyword()
+                .replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
+        List<ContentItem> items = contents.findVisible(query.source(), query.sort(), query.region(),
+                query.district(), query.type(), keyword, pageSize, (query.page() - 1L) * pageSize);
+        long total = contents.countVisible(query.source(), query.region(), query.district(), query.type(), keyword);
+        return new ContentPageResponse(items, query.page(), pageSize, total, Math.ceilDiv(total, pageSize));
     }
 
     public List<RegionResponse> regions() {
