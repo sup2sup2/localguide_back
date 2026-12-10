@@ -76,7 +76,7 @@ $env:MASIL_RUN_MYSQL_TESTS = 'true'
 .\mvnw.cmd verify
 ```
 
-통합 테스트는 목록 필터와 숨김 항목, 모의 OAuth 가입, JWT 갱신·로그아웃·탈퇴를 확인합니다. 끝나면 `docker stop masil-backend-test-db`로 테스트 컨테이너를 종료합니다.
+개발 DB를 건드리지 않도록 `MASIL_DB_PORT`를 설정하지 않으면 통합 테스트는 실행되지 않습니다. 통합 테스트는 목록 필터와 숨김 항목, 모의 OAuth 가입, JWT 갱신·로그아웃·탈퇴를 확인합니다. 끝나면 `docker stop masil-backend-test-db`로 테스트 컨테이너를 종료합니다.
 
 ## 커밋 메시지
 

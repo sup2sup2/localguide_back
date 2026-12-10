@@ -44,6 +44,8 @@ import tools.jackson.databind.ObjectMapper;
 @ActiveProfiles("local")
 @Import(RequiredFeaturesTest.StubConfiguration.class)
 @EnabledIfEnvironmentVariable(named = "MASIL_RUN_MYSQL_TESTS", matches = "true")
+// Without an explicit port the local profile falls back to the development DB, which these tests write to.
+@EnabledIfEnvironmentVariable(named = "MASIL_DB_PORT", matches = "\\d+")
 class RequiredFeaturesTest {
     @LocalServerPort
     int port;
