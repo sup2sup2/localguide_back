@@ -13,7 +13,8 @@ import org.springframework.security.oauth2.client.authentication.OAuth2Authentic
 import org.springframework.security.web.authentication.AuthenticationSuccessHandler;
 import org.springframework.stereotype.Component;
 
-import com.masil.auth.controller.AuthController;
+import com.masil.auth.support.RefreshTokenCookie;
+import com.masil.global.web.Redirects;
 import com.masil.member.service.MemberService;
 
 @Component
@@ -22,10 +23,12 @@ public class OAuthLoginSuccessHandler implements AuthenticationSuccessHandler {
 
     private final MemberService members;
     private final AuthService sessions;
+    private final RefreshTokenCookie refreshCookie;
 
-    public OAuthLoginSuccessHandler(MemberService members, AuthService sessions) {
+    public OAuthLoginSuccessHandler(MemberService members, AuthService sessions, RefreshTokenCookie refreshCookie) {
         this.members = members;
         this.sessions = sessions;
+        this.refreshCookie = refreshCookie;
     }
 
     @Override
@@ -36,23 +39,17 @@ public class OAuthLoginSuccessHandler implements AuthenticationSuccessHandler {
             String provider = oauth.getAuthorizedClientRegistrationId();
             var member = members.signIn(provider, oauth.getPrincipal().getName(),
                     profileName(provider, oauth.getPrincipal().getAttributes()));
-            AuthController.setRefreshCookie(response, sessions.start(member.id()));
-            redirect(response, "/?login=success");
+            refreshCookie.set(response, sessions.start(member.id()));
+            Redirects.seeOther(response, "/?login=success");
         } catch (RuntimeException ex) {
             LOG.warn("Social sign-in did not finish ({})", ex.getClass().getSimpleName());
-            redirect(response, "/login?error=oauth");
+            Redirects.seeOther(response, "/login?error=oauth");
         } finally {
             var session = request.getSession(false);
             if (session != null) {
                 session.invalidate();
             }
         }
-    }
-
-    public static void redirect(HttpServletResponse response, String location) {
-        response.setStatus(HttpServletResponse.SC_SEE_OTHER);
-        response.setHeader("Location", location);
-        response.setHeader("Cache-Control", "no-store");
     }
 
     private static String profileName(String provider, Map<String, Object> attributes) {

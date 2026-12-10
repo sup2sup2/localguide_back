@@ -2,6 +2,11 @@ spring:
   application:
     name: masil
 
+server:
+  # Behind a reverse proxy on an internal address, Tomcat's RemoteIpValve applies
+  # X-Forwarded-Proto/Host/Port so the Origin check and OAuth redirect_uri see the public URL.
+  forward-headers-strategy: native
+
 mybatis:
   mapper-locations: classpath:mapper/**/*.xml
   configuration:

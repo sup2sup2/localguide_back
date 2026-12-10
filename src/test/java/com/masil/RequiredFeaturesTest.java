@@ -81,6 +81,15 @@ class RequiredFeaturesTest {
             assertThat(items.path(0).path("contentId").asLong()).isEqualTo(-1001);
             assertThat(get("/api/contents?source=local&sort=likes").body()).contains("골목 끝 작은 식탁");
             assertThat(get("/api/contents?type=99").statusCode()).isEqualTo(400);
+            var small = json.readTree(get("/api/contents?size=5").body());
+            assertThat(small.path("size").asInt()).isEqualTo(5);
+            assertThat(small.path("items").size()).isLessThanOrEqualTo(5);
+            assertThat(json.readTree(get("/api/contents").body()).path("size").asInt()).isEqualTo(12);
+            assertThat(get("/api/contents?size=50").statusCode()).isEqualTo(200);
+            assertThat(get("/api/contents?size=51").statusCode()).isEqualTo(400);
+            assertThat(get("/api/contents?size=0").statusCode()).isEqualTo(400);
+            assertThat(get("/api/contents?page=1000").statusCode()).isEqualTo(200);
+            assertThat(get("/api/contents?page=1001").statusCode()).isEqualTo(400);
             assertThat(get("/api/regions").body()).contains("테스트구");
             assertThat(get("/api/places/-1003").statusCode()).isEqualTo(404);
             assertThat(get("/api/places/-1").body()).contains("개발용 샘플");
@@ -104,6 +113,9 @@ class RequiredFeaturesTest {
         String original = setCookie.split(";", 2)[0];
         var wrongOrigin = send("POST", "/api/auth/refresh", original, null, "http://example.invalid", null);
         assertThat(wrongOrigin.statusCode()).isEqualTo(403);
+        assertThat(behindProxy("https://masil.example").statusCode()).isEqualTo(401);
+        assertThat(behindProxy("https://other.example").statusCode()).isEqualTo(403);
+        assertThat(behindProxy(origin()).statusCode()).isEqualTo(403);
 
         var rotation = send("POST", "/api/auth/refresh", original, null, origin(), null);
         assertThat(rotation.statusCode()).isEqualTo(200);
@@ -111,9 +123,15 @@ class RequiredFeaturesTest {
         var session = json.readTree(rotation.body());
         String access = session.path("accessToken").asString();
         long memberId = Long.parseLong(session.path("memberId").asString());
+        String otherDevice = "masil_refresh=" + sessions.start(memberId);
+        // Reusing the rotated-out token revokes its whole session, including the token issued by the rotation.
         assertThat(send("POST", "/api/auth/refresh", original, null, origin(), null).statusCode()).isEqualTo(401);
+        assertThat(send("POST", "/api/auth/refresh", refreshed, null, origin(), null).statusCode()).isEqualTo(401);
         assertThat(send("GET", "/api/members/me", null, refreshed.substring(refreshed.indexOf('=') + 1),
                 null, null).statusCode()).isEqualTo(401);
+        var otherRotation = send("POST", "/api/auth/refresh", otherDevice, null, origin(), null);
+        assertThat(otherRotation.statusCode()).isEqualTo(200);
+        String otherRefresh = otherRotation.headers().firstValue("set-cookie").orElseThrow().split(";", 2)[0];
 
         assertThat(send("GET", "/api/members/me", null, access, null, null).body()).contains("새회원", "kakao");
         assertThat(send("GET", "/api/admin/users", null, access, null, null).statusCode()).isEqualTo(403);
@@ -126,17 +144,25 @@ class RequiredFeaturesTest {
         assertThat(send("GET", "/api/members/me/withdrawal-preview", null, access, null, null).body())
                 .contains("\"refreshTokens\":1");
 
-        String otherDevice = "masil_refresh=" + sessions.start(memberId);
-        assertThat(send("POST", "/api/auth/logout", refreshed, null, origin(), null).statusCode()).isEqualTo(204);
-        assertThat(send("POST", "/api/auth/refresh", refreshed, null, origin(), null).statusCode()).isEqualTo(401);
-        var otherRotation = send("POST", "/api/auth/refresh", otherDevice, null, origin(), null);
-        assertThat(otherRotation.statusCode()).isEqualTo(200);
-        String otherRefresh = otherRotation.headers().firstValue("set-cookie").orElseThrow().split(";", 2)[0];
+        String relogin = "masil_refresh=" + sessions.start(memberId);
+        assertThat(send("POST", "/api/auth/logout", relogin, null, origin(), null).statusCode()).isEqualTo(204);
+        assertThat(send("POST", "/api/auth/refresh", relogin, null, origin(), null).statusCode()).isEqualTo(401);
+        var laterRotation = send("POST", "/api/auth/refresh", otherRefresh, null, origin(), null);
+        assertThat(laterRotation.statusCode()).isEqualTo(200);
+        String laterRefresh = laterRotation.headers().firstValue("set-cookie").orElseThrow().split(";", 2)[0];
 
         assertThat(send("DELETE", "/api/members/me", null, access, null, null).statusCode()).isEqualTo(204);
         assertThat(send("GET", "/api/members/me", null, access, null, null).statusCode()).isEqualTo(401);
-        assertThat(send("POST", "/api/auth/refresh", otherRefresh, null, origin(), null).statusCode()).isEqualTo(401);
+        assertThat(send("POST", "/api/auth/refresh", laterRefresh, null, origin(), null).statusCode()).isEqualTo(401);
         members.withdraw(separateAccount.id());
+    }
+
+    private HttpResponse<String> behindProxy(String origin) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create(origin() + "/api/auth/refresh"))
+                .POST(HttpRequest.BodyPublishers.noBody())
+                .header("X-Forwarded-Proto", "https").header("X-Forwarded-Host", "masil.example")
+                .header("X-Forwarded-Port", "443").header("Origin", origin);
+        return browser.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
 
     private HttpResponse<String> get(String path) throws Exception {

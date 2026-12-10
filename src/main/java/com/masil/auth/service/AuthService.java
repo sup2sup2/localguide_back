@@ -8,6 +8,8 @@ import java.time.Instant;
 import java.util.HexFormat;
 import java.util.UUID;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
@@ -23,6 +25,8 @@ import com.masil.member.dao.MemberDao;
 
 @Service
 public class AuthService {
+    private static final Logger LOG = LoggerFactory.getLogger(AuthService.class);
+
     private final RefreshTokenDao refreshTokens;
     private final MemberDao members;
     private final JwtTokens tokens;
@@ -42,17 +46,22 @@ public class AuthService {
         return issueRefresh(memberId, UUID.randomUUID().toString(), Instant.now());
     }
 
-    @Transactional
+    // The session revocation below must commit even though the request ends with 401.
+    @Transactional(noRollbackFor = RefreshTokenReusedException.class)
     public Session rotate(String refreshToken) {
         Jwt jwt = decodeRefresh(refreshToken);
         long memberId = Long.parseLong(jwt.getSubject());
+        String sessionId = jwt.getClaimAsString("sid");
         lockMember(memberId);
         int removed = refreshTokens.deleteActiveByHash(hash(refreshToken), memberId);
         if (removed != 1) {
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+            // A validly signed token without a row was already rotated or logged out: revoke the whole session.
+            refreshTokens.deleteBySession(memberId, sessionId);
+            LOG.warn("Refresh token reuse detected for member {}; session revoked", memberId);
+            throw new RefreshTokenReusedException();
         }
         Instant now = Instant.now();
-        String rotated = issueRefresh(memberId, jwt.getClaimAsString("sid"), now);
+        String rotated = issueRefresh(memberId, sessionId, now);
         return new Session(Long.toString(memberId), tokens.access(memberId, now).getTokenValue(), rotated);
     }
 
@@ -100,6 +109,12 @@ public class AuthService {
                     .digest(token.getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException ex) {
             throw new IllegalStateException(ex);
+        }
+    }
+
+    static final class RefreshTokenReusedException extends ResponseStatusException {
+        RefreshTokenReusedException() {
+            super(HttpStatus.UNAUTHORIZED);
         }
     }
 }

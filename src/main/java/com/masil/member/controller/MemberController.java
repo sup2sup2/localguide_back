@@ -16,7 +16,7 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
-import com.masil.auth.controller.AuthController;
+import com.masil.auth.support.RefreshTokenCookie;
 import com.masil.member.dao.MemberDao;
 import com.masil.member.domain.Member;
 import com.masil.member.dto.MemberPostResponse;
@@ -30,10 +30,12 @@ import com.masil.member.service.MemberService;
 class MemberController {
     private final MemberService service;
     private final MemberDao members;
+    private final RefreshTokenCookie refreshCookie;
 
-    MemberController(MemberService service, MemberDao members) {
+    MemberController(MemberService service, MemberDao members, RefreshTokenCookie refreshCookie) {
         this.service = service;
         this.members = members;
+        this.refreshCookie = refreshCookie;
     }
 
     @GetMapping
@@ -64,7 +66,7 @@ class MemberController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void withdraw(@AuthenticationPrincipal Jwt jwt, HttpServletResponse response) {
         service.withdraw(id(jwt));
-        AuthController.clearRefreshCookie(response);
+        refreshCookie.clear(response);
     }
 
     private static long id(Jwt jwt) {

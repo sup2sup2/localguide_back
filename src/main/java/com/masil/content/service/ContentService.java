@@ -33,7 +33,7 @@ public class ContentService {
 
     @Transactional(readOnly = true)
     public ContentPageResponse list(ContentSearchCondition query) {
-        int pageSize = ContentSearchCondition.PAGE_SIZE;
+        int pageSize = query.size();
         String keyword = query.keyword() == null ? null : "%" + query.keyword()
                 .replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
         List<ContentItem> items = contents.findVisible(query.source(), query.sort(), query.region(),

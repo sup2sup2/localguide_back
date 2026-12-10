@@ -23,6 +23,7 @@ import org.springframework.security.web.context.NullSecurityContextRepository;
 import com.masil.auth.oauth.OAuthProviders;
 import com.masil.auth.service.OAuthLoginSuccessHandler;
 import com.masil.global.security.JwtTokens;
+import com.masil.global.web.Redirects;
 import com.masil.member.dao.MemberDao;
 
 @Configuration(proxyBeanMethods = false)
@@ -79,7 +80,7 @@ class SecurityConfig {
         if (!providers.ids().isEmpty()) {
             http.oauth2Login(login -> login.loginPage("/login").clientRegistrationRepository(providers)
                     .authorizedClientRepository(new HttpSessionOAuth2AuthorizedClientRepository())
-                    .failureHandler((request, response, failure) -> OAuthLoginSuccessHandler.redirect(response, "/login?error=oauth"))
+                    .failureHandler((request, response, failure) -> Redirects.seeOther(response, "/login?error=oauth"))
                     .successHandler(successHandler));
         }
         return http.build();
