@@ -45,16 +45,16 @@ public final class JwtTokens {
         return decoder;
     }
 
-    public Jwt access(long memberId, Instant now) {
-        return encode(memberId, "access", null, now, ACCESS_TTL);
+    public Jwt access(long userId, Instant now) {
+        return encode(userId, "access", null, now, ACCESS_TTL);
     }
 
-    public Jwt refresh(long memberId, String sessionId, Instant now) {
-        return encode(memberId, "refresh", sessionId, now, REFRESH_TTL);
+    public Jwt refresh(long userId, String sessionId, Instant now) {
+        return encode(userId, "refresh", sessionId, now, REFRESH_TTL);
     }
 
-    private Jwt encode(long memberId, String use, String sessionId, Instant now, Duration ttl) {
-        var claims = JwtClaimsSet.builder().issuer(ISSUER).subject(Long.toString(memberId))
+    private Jwt encode(long userId, String use, String sessionId, Instant now, Duration ttl) {
+        var claims = JwtClaimsSet.builder().issuer(ISSUER).subject(Long.toString(userId))
                 .issuedAt(now).expiresAt(now.plus(ttl)).id(UUID.randomUUID().toString()).claim(TOKEN_USE, use);
         if (sessionId != null) {
             claims.claim("sid", sessionId);

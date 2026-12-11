@@ -30,7 +30,7 @@ import com.masil.global.exception.ErrorCode;
 import com.masil.global.exception.ErrorResponseWriter;
 import com.masil.global.security.JwtTokens;
 import com.masil.global.web.Redirects;
-import com.masil.member.dao.MemberDao;
+import com.masil.user.dao.UserDao;
 
 import tools.jackson.databind.ObjectMapper;
 
@@ -51,7 +51,7 @@ class SecurityConfig {
 
     @Bean
     @Order(1)
-    SecurityFilterChain apiSecurity(HttpSecurity http, JwtTokens tokens, MemberDao members, ObjectMapper json)
+    SecurityFilterChain apiSecurity(HttpSecurity http, JwtTokens tokens, UserDao users, ObjectMapper json)
             throws Exception {
         // Bearer handlers keep the WWW-Authenticate header semantics; the JSON body is written on top of them.
         var bearerEntryPoint = new BearerTokenAuthenticationEntryPoint();
@@ -69,10 +69,11 @@ class SecurityConfig {
                 .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(requests -> requests
-                        .requestMatchers(HttpMethod.GET, "/api/health", "/api/health/**", "/api/contents",
-                                "/api/regions", "/api/places/*", "/api/auth/providers").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/auth/refresh", "/api/auth/logout").permitAll()
-                        .requestMatchers("/api/admin/**").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/api/health", "/api/health/**", "/api/v1/contents",
+                                "/api/v1/tour-spots/*", "/api/v1/regions/sido", "/api/v1/regions/sigungu",
+                                "/api/v1/auth/providers").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/auth/refresh", "/api/v1/auth/logout").permitAll()
+                        .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")
                         .anyRequest().hasAnyRole("USER", "ADMIN"))
                 .exceptionHandling(handling -> handling.authenticationEntryPoint(entryPoint)
                         .accessDeniedHandler(denied))
@@ -85,10 +86,10 @@ class SecurityConfig {
                             } catch (NumberFormatException ex) {
                                 throw new OAuth2AuthenticationException(new OAuth2Error("invalid_token"));
                             }
-                            var member = members.find(id).orElseThrow(() ->
+                            var user = users.findById(id).orElseThrow(() ->
                                     new OAuth2AuthenticationException(new OAuth2Error("invalid_token")));
                             return new JwtAuthenticationToken(token,
-                                    List.of(new SimpleGrantedAuthority("ROLE_" + member.role())));
+                                    List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole())));
                         })))
                 .build();
     }
