@@ -1,44 +1,34 @@
 package com.masil.content.controller;
 
-import java.util.List;
-
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.masil.content.dto.ContentPageResponse;
 import com.masil.content.dto.ContentSearchCondition;
-import com.masil.content.dto.RegionResponse;
-import com.masil.content.dto.TourDetailResponse;
 import com.masil.content.service.ContentService;
+import com.masil.global.web.ApiResponse;
 
 import lombok.RequiredArgsConstructor;
 
 @RestController
+@RequestMapping("/api/v1/contents")
 @RequiredArgsConstructor
-class ContentController {
-    private final ContentService service;
+public class ContentController {
+    private final ContentService contentService;
 
-    @GetMapping("/api/contents")
-    ContentPageResponse list(@RequestParam(defaultValue = "1") int page,
-                             @RequestParam(defaultValue = "12") int size,
-                             @RequestParam(defaultValue = "all") String source,
-                             @RequestParam(defaultValue = "latest") String sort,
-                             @RequestParam(required = false) String region,
-                             @RequestParam(required = false) String district,
-                             @RequestParam(required = false) Integer type,
-                             @RequestParam(required = false) String keyword) {
-        return service.list(new ContentSearchCondition(page, size, source, sort, region, district, type, keyword));
-    }
-
-    @GetMapping("/api/regions")
-    List<RegionResponse> regions() {
-        return service.regions();
-    }
-
-    @GetMapping("/api/places/{id}")
-    TourDetailResponse detail(@PathVariable long id) {
-        return service.detail(id);
+    @GetMapping
+    public ApiResponse<ContentPageResponse> getContents(@RequestParam(defaultValue = "ALL") String source,
+                                                        @RequestParam(required = false) String sidoCode,
+                                                        @RequestParam(required = false) String sigunguCode,
+                                                        @RequestParam(required = false) Integer contentTypeId,
+                                                        @RequestParam(required = false) String keyword,
+                                                        @RequestParam(defaultValue = "latest") String sort,
+                                                        @RequestParam(defaultValue = "1") int page,
+                                                        @RequestParam(required = false) Integer size) {
+        var condition = ContentSearchCondition.of(source, sidoCode, sigunguCode, contentTypeId, keyword, sort,
+                page, size);
+        return ApiResponse.ok(contentService.getContents(condition));
     }
 }

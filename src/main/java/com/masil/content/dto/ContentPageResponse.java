@@ -2,4 +2,15 @@ package com.masil.content.dto;
 
 import java.util.List;
 
-public record ContentPageResponse(List<ContentItem> items, int page, int size, long totalElements, long totalPages) {}
+import lombok.AllArgsConstructor;
+import lombok.Getter;
+
+@Getter
+@AllArgsConstructor
+public class ContentPageResponse {
+    private List<ContentItem> content;
+    private int page;
+    private int size;
+    private long totalElements;
+    private long totalPages;
+}

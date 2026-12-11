@@ -29,13 +29,14 @@ public class TourApiClient {
                 .baseUrl("https://apis.data.go.kr/B551011/KorService2").build();
     }
 
-    public Optional<String> overview(long id) {
-        if (key.isBlank() || id < 1) {
+    /** contentId는 TourAPI contentId입니다. 숫자가 아니면(개발용 샘플 등) 호출하지 않습니다. */
+    public Optional<String> overview(String contentId) {
+        if (key.isBlank() || contentId == null || !contentId.matches("[1-9]\\d{0,19}")) {
             return Optional.empty();
         }
         try {
             JsonNode result = client.get().uri(uri -> uri.path("/detailCommon2")
-                            .queryParam("serviceKey", "{key}").queryParam("contentId", id)
+                            .queryParam("serviceKey", "{key}").queryParam("contentId", contentId)
                             .queryParam("MobileOS", "ETC").queryParam("MobileApp", "Masil")
                             .queryParam("_type", "json").build(Map.of("key", key)))
                     .retrieve().body(JsonNode.class);
@@ -48,7 +49,7 @@ public class TourApiClient {
             return overview.isBlank() ? Optional.empty() : Optional.of(overview);
         } catch (RestClientException ex) {
             // The exception message can contain the request URL with the service key, so log only the type.
-            log.warn("TourAPI overview request failed for {} ({})", id, ex.getClass().getSimpleName());
+            log.warn("TourAPI overview request failed for {} ({})", contentId, ex.getClass().getSimpleName());
             return Optional.empty();
         }
     }

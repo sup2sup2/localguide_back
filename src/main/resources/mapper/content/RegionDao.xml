@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.masil.content.dao.RegionDao">
+    <select id="findSidos" resultType="com.masil.content.dto.SidoResponse">
+        SELECT sido_code, sido_name FROM regions WHERE level = 1 ORDER BY sido_code
+    </select>
+
+    <select id="findSigungus" resultType="com.masil.content.dto.SigunguResponse">
+        SELECT sigungu_code, sigungu_name FROM regions
+        WHERE level = 2 AND sido_code = #{sidoCode}
+        ORDER BY sigungu_code
+    </select>
+
+    <select id="existsSido" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM regions WHERE level = 1 AND region_code = #{sidoCode})
+    </select>
+
+    <select id="existsSigungu" resultType="boolean">
+        SELECT EXISTS (
+            SELECT 1 FROM regions WHERE level = 2 AND region_code = #{sigunguCode} AND sido_code = #{sidoCode}
+        )
+    </select>
+</mapper>
