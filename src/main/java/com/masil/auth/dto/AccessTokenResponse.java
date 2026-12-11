@@ -1,3 +1,11 @@
 package com.masil.auth.dto;
 
-public record AccessTokenResponse(String memberId, String accessToken) {}
+import lombok.AllArgsConstructor;
+import lombok.Getter;
+
+@Getter
+@AllArgsConstructor
+public class AccessTokenResponse {
+    private String userId;
+    private String accessToken;
+}
