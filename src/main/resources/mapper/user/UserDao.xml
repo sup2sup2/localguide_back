@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.masil.user.dao.UserDao">
+    <sql id="selectUser">
+        SELECT user_id, provider, provider_user_id, nickname, role,
+               terms_agreed_at, privacy_agreed_at, created_at, updated_at
+        FROM users
+    </sql>
+
+    <select id="findById" resultType="com.masil.user.domain.User">
+        <include refid="selectUser"/> WHERE user_id = #{userId}
+    </select>
+
+    <select id="findByIdForUpdate" resultType="com.masil.user.domain.User">
+        <include refid="selectUser"/> WHERE user_id = #{userId} FOR UPDATE
+    </select>
+
+    <select id="findByProvider" resultType="com.masil.user.domain.User">
+        <include refid="selectUser"/> WHERE provider = #{provider} AND provider_user_id = #{providerUserId}
+    </select>
+
+    <!-- 가입 동의 화면(F105)이 생기기 전까지는 소셜 로그인 완료 시각을 동의 시각으로 기록합니다. -->
+    <insert id="insert">
+        INSERT INTO users (provider, provider_user_id, nickname, terms_agreed_at, privacy_agreed_at)
+        VALUES (#{provider}, #{providerUserId}, #{nickname}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+    </insert>
+
+    <update id="updateNickname">
+        UPDATE users SET nickname = #{nickname} WHERE user_id = #{userId}
+    </update>
+
+    <select id="existsNicknameOfOtherUser" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM users WHERE nickname = #{nickname} AND user_id &lt;&gt; #{userId})
+    </select>
+
+    <delete id="deleteById">
+        DELETE FROM users WHERE user_id = #{userId}
+    </delete>
+
+    <select id="findMyPosts" resultType="com.masil.user.dto.MyPostResponse">
+        SELECT CAST(post_id AS CHAR) AS post_id, title, is_hidden AS hidden, created_at
+        FROM local_posts
+        WHERE user_id = #{userId}
+        ORDER BY created_at DESC, post_id DESC
+    </select>
+
+    <select id="countWithdrawalTargets" resultType="com.masil.user.dto.WithdrawalCounts">
+        SELECT (SELECT COUNT(*) FROM local_posts WHERE user_id = #{userId}) AS local_posts,
+               (SELECT COUNT(*) FROM refresh_tokens WHERE user_id = #{userId}) AS refresh_tokens
+    </select>
+</mapper>
