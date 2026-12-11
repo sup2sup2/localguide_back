@@ -3,7 +3,7 @@
 API·코드를 만들거나 고치기 전, MR을 준비할 때 봅니다. 꼭 지킬 규칙은 AGENTS.md에 있고, 이 문서에는 세부 규칙과 절차를 둡니다.
 
 ## API 규격 (AGENTS.md › 핵심 코드 규칙)
-API는 기획서 "9. API 엔드포인트"를 따릅니다. 엔드포인트별 경로·권한·파라미터는 기획서를 기준으로 하고, 여기에는 모든 API에 공통인 규칙만 둡니다.
+엔드포인트별 경로·권한·파라미터는 기능 문서(`docs/features/<기능>.md`)의 "API" 표를 따르고, 여기에는 모든 API에 공통인 규칙만 둡니다.
 
 - 기본 경로는 `/api/v1`입니다. Refresh Token 쿠키의 Path도 `/api/v1/auth`입니다.
 - 인증은 `Authorization: Bearer {accessToken}` 헤더로 받습니다. Refresh Token은 `HttpOnly · Secure · SameSite=Lax` 쿠키로만 주고받습니다.
@@ -17,14 +17,14 @@ API는 기획서 "9. API 엔드포인트"를 따릅니다. 엔드포인트별 �
 - 페이징
   - `page`는 1부터 시작합니다.
   - 응답 `data`는 `content`, `page`, `size`, `totalElements`, `totalPages`를 담습니다.
-  - 메인 통합 목록(`GET /api/v1/contents`)은 12건 고정입니다. `size`는 생략하거나 `12`만 허용하고, 다른 값은 `400`입니다. 다른 목록의 `size`는 기획서의 각 API 설명을 따릅니다.
-- 쿼리 값은 기획서 표기를 그대로 씁니다. 예: `source`는 `ALL`·`TOUR`·`LOCAL`, `sort`는 `latest`·`title`·`likes`
+  - 메인 통합 목록(`GET /api/v1/contents`)은 12건 고정입니다. `size`는 생략하거나 `12`만 허용하고, 다른 값은 `400`입니다. 다른 목록의 `size`는 기능 문서의 각 API 설명을 따릅니다.
+- 쿼리 값은 기능 문서의 표기를 그대로 씁니다. 예: `source`는 `ALL`·`TOUR`·`LOCAL`, `sort`는 `latest`·`title`·`likes`
 - 지역 필터는 이름이 아니라 코드로 받습니다. `sidoCode`(2자리), `sigunguCode`(5자리 전체 코드)를 쓰고, 목록은 `/regions/sido`, `/regions/sigungu`로 나눕니다.
-- 경로·필드 이름은 기획서와 같게 씁니다(예: `/users/me`, `/tour-spots/{spotId}`, `spotId`). 기획서와 다르게 만들어야 하면 먼저 알립니다.
+- 경로·필드 이름은 기능 문서와 같게 씁니다(예: `/users/me`, `/tour-spots/{spotId}`, `spotId`). 기능 문서와 다르게 만들어야 하면 먼저 알립니다.
 - 응답의 ID는 문자열로 내보냅니다(`Long.toString(id)`). 프런트(JavaScript)에서 큰 숫자의 정밀도가 깨지지 않게 하려는 것입니다.
 
 ## DB 이름 (AGENTS.md › 핵심 코드 규칙)
-- 테이블·컬럼 이름은 기획서 "6. DB 설계 (ERD)"를 따릅니다. 테이블은 복수형 snake_case(`users`, `tour_spots`, `local_posts`, `refresh_tokens`, `regions` …), PK는 `<단수형>_id`(`user_id`, `spot_id` …)입니다.
+- 테이블·컬럼 이름은 `docs/database.md`를 따릅니다. 테이블은 복수형 snake_case(`users`, `tour_spots`, `local_posts`, `refresh_tokens`, `regions` …), PK는 `<단수형>_id`(`user_id`, `spot_id` …)입니다.
 - 회원은 `user`로 부릅니다. 패키지 `com.masil.user`, 테이블 `users`, API `/api/v1/users`를 씁니다.
 - 스키마 변경은 Flyway 마이그레이션으로만 합니다. 기획서의 `schema.sql`은 쓰지 않습니다.
 

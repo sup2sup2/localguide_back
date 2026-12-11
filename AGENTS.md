@@ -9,6 +9,9 @@
 | 무엇을 찾을 때 | 문서 | 에이전트가 읽는 때 |
 | --- | --- | --- |
 | 꼭 지킬 규칙 (명령·완료 기준·Git·협업·금지) | 이 파일 | 항상 |
+| 기능별 요구사항·정책·관련 화면·API | `docs/features/<기능>.md` (auth, users, contents, local-verification, courses, local-posts, guide-recruits, chat-files, admin) | 기능을 만들거나 고치기 전에 해당 파일을 먼저 읽습니다 |
+| 테이블 구조·ERD | `docs/database.md` | 마이그레이션·매퍼·엔티티를 만들거나 고치기 전 |
+| 서비스 개요, 사용자 권한, 기능 목록·우선순위, 일정 | `docs/product.md` | 기능 ID·우선순위·마감일을 확인할 때 |
 | 실행·테스트·STS 세팅, 겪었던 문제 | `docs/development.md` | 환경을 세팅할 때, 실행·테스트가 실패할 때 |
 | API 규격, 코드 작성 규칙, 협업 절차 (담당 기능·MR·마이그레이션 번호·에러 코드 추가) | `docs/conventions.md` | API·클래스·SQL·마이그레이션·에러 코드를 만들거나 고치기 전, MR을 준비할 때 |
 | 로컬 DB 실행, 구현 상태, API 주의 사항, 에러 코드 표 | `README.md` | 처음 세팅할 때, API 동작이나 에러 코드를 확인할 때 |
@@ -55,8 +58,8 @@ pom.xml이 있는 폴더에서 PowerShell로 실행합니다. 나머지 명령�
 - DAO는 MyBatis `@Mapper` 인터페이스, SQL은 `resources/mapper/<도메인>/<Dao이름>.xml`에 둡니다. JdbcTemplate·어노테이션 SQL은 쓰지 않습니다.
 - 의존성 주입은 Lombok `@RequiredArgsConstructor`, 로그는 `@Slf4j`를 씁니다.
 - DTO·엔티티는 Lombok 어노테이션을 붙인 class로 만듭니다. `record`는 쓰지 않습니다. 어노테이션 조합은 `docs/conventions.md` "DTO·엔티티"를 따릅니다.
-- API는 기획서 규격을 따릅니다. 경로는 `/api/v1/...`, 응답은 공통 형식 `{ success, code, message, data }`입니다. 자세한 규격은 `docs/conventions.md` "API 규격"에 있습니다.
-- 회원은 `user`로 부르고(패키지 `user`, 테이블 `users`, API `/users`), 테이블 이름은 기획서 ERD를 따릅니다.
+- API는 기능 문서(`docs/features/`)의 API 표를 따릅니다. 경로는 `/api/v1/...`, 응답은 공통 형식 `{ success, code, message, data }`입니다. 자세한 규격은 `docs/conventions.md` "API 규격"에 있습니다.
+- 회원은 `user`로 부르고(패키지 `user`, 테이블 `users`, API `/users`), 테이블 이름은 `docs/database.md`를 따릅니다.
 - 오류는 `throw new BusinessException(ErrorCode.XXX)`로 던집니다. 응답은 `GlobalExceptionHandler`가 만듭니다. `ResponseStatusException`을 쓰거나 try-catch로 오류 응답을 직접 만들지 않습니다.
 
 ## 금지·주의
