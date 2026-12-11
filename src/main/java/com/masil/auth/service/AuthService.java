@@ -19,7 +19,7 @@ import com.masil.auth.dto.Session;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
 import com.masil.global.security.JwtTokens;
-import com.masil.member.dao.MemberDao;
+import com.masil.user.dao.UserDao;
 
 import lombok.extern.slf4j.Slf4j;
 
@@ -27,45 +27,45 @@ import lombok.extern.slf4j.Slf4j;
 @Service
 public class AuthService {
     private final RefreshTokenDao refreshTokens;
-    private final MemberDao members;
+    private final UserDao users;
     private final JwtTokens tokens;
     private final JwtDecoder refreshDecoder;
 
-    public AuthService(RefreshTokenDao refreshTokens, MemberDao members, JwtTokens tokens) {
+    public AuthService(RefreshTokenDao refreshTokens, UserDao users, JwtTokens tokens) {
         this.refreshTokens = refreshTokens;
-        this.members = members;
+        this.users = users;
         this.tokens = tokens;
         refreshDecoder = tokens.decoder("refresh");
     }
 
     @Transactional
-    public String start(long memberId) {
-        lockMember(memberId);
-        refreshTokens.deleteExpired(memberId);
-        return issueRefresh(memberId, UUID.randomUUID().toString(), Instant.now());
+    public String start(long userId) {
+        lockUser(userId);
+        refreshTokens.deleteExpired(userId);
+        return issueRefresh(userId, UUID.randomUUID().toString(), Instant.now());
     }
 
     // The session revocation below must commit even though the request ends with 401.
     @Transactional(noRollbackFor = RefreshTokenReusedException.class)
     public Session rotate(String refreshToken) {
         Jwt jwt = decodeRefresh(refreshToken);
-        long memberId = Long.parseLong(jwt.getSubject());
+        long userId = Long.parseLong(jwt.getSubject());
         String sessionId = jwt.getClaimAsString("sid");
-        lockMember(memberId);
-        int removed = refreshTokens.deleteActiveByHash(hash(refreshToken), memberId);
+        lockUser(userId);
+        int removed = refreshTokens.deleteActiveByHash(hash(refreshToken), userId);
         if (removed != 1) {
             // A validly signed token without a row was already rotated or logged out: revoke the whole session.
-            refreshTokens.deleteBySession(memberId, sessionId);
-            log.warn("Refresh token reuse detected for member {}; session revoked", memberId);
+            refreshTokens.deleteBySession(userId, sessionId);
+            log.warn("Refresh token reuse detected for user {}; session revoked", userId);
             throw new RefreshTokenReusedException();
         }
         Instant now = Instant.now();
-        String rotated = issueRefresh(memberId, sessionId, now);
-        return new Session(Long.toString(memberId), tokens.access(memberId, now).getTokenValue(), rotated);
+        String rotated = issueRefresh(userId, sessionId, now);
+        return new Session(Long.toString(userId), tokens.access(userId, now).getTokenValue(), rotated);
     }
 
     @Transactional
-    public void logout(String refreshToken, String expectedMemberId) {
+    public void logout(String refreshToken, String expectedUserId) {
         Jwt jwt;
         try {
             jwt = decodeRefresh(refreshToken);
@@ -73,17 +73,17 @@ public class AuthService {
             // decodeRefresh only fails with INVALID_REFRESH_TOKEN; logging out without a valid token is a no-op.
             return;
         }
-        if (expectedMemberId != null && !expectedMemberId.equals(jwt.getSubject())) {
+        if (expectedUserId != null && !expectedUserId.equals(jwt.getSubject())) {
             throw new BusinessException(ErrorCode.MEMBER_MISMATCH);
         }
-        long memberId = Long.parseLong(jwt.getSubject());
-        if (members.lock(memberId).isPresent()) {
-            refreshTokens.deleteBySession(memberId, jwt.getClaimAsString("sid"));
+        long userId = Long.parseLong(jwt.getSubject());
+        if (users.findByIdForUpdate(userId).isPresent()) {
+            refreshTokens.deleteBySession(userId, jwt.getClaimAsString("sid"));
         }
     }
 
-    private void lockMember(long memberId) {
-        members.lock(memberId).orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHORIZED));
+    private void lockUser(long userId) {
+        users.findByIdForUpdate(userId).orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHORIZED));
     }
 
     private Jwt decodeRefresh(String token) {
@@ -97,9 +97,9 @@ public class AuthService {
         }
     }
 
-    private String issueRefresh(long memberId, String sessionId, Instant now) {
-        Jwt jwt = tokens.refresh(memberId, sessionId, now);
-        refreshTokens.insert(hash(jwt.getTokenValue()), sessionId, memberId, Timestamp.from(jwt.getExpiresAt()));
+    private String issueRefresh(long userId, String sessionId, Instant now) {
+        Jwt jwt = tokens.refresh(userId, sessionId, now);
+        refreshTokens.insert(hash(jwt.getTokenValue()), sessionId, userId, Timestamp.from(jwt.getExpiresAt()));
         return jwt.getTokenValue();
     }
 

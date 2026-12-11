@@ -6,9 +6,9 @@ Masil의 관광 정보·현지인 추천 조회와 회원 API를 제공하는 Sp
 
 | 기능 | 현재 확인할 수 있는 범위 |
 | --- | --- |
-| F101 관광 정보·추천 조회 | 공개 목록(`size` 1~50, 기본 12건, `page` 1~1000), 최신순·이름순·좋아요순, 관광지 상세 조회와 설명 캐시 |
-| F102 검색·필터 | 출처, 시·도와 구·군, 콘텐츠 유형 8종, 제목·주소 키워드 검색 |
-| F103 회원 관리 | 소셜 로그인 후 가입, 닉네임 변경, 탈퇴 전 삭제 건수 조회, 회원·추천 글·로그인 세션 삭제 |
+| F101 관광 정보·추천 조회 | 통합 목록(12건 고정, `page` 1~1000), 최신순·이름순·좋아요순, 관광지 상세 조회와 설명 캐시 |
+| F102 검색·필터 | 출처(`ALL`·`TOUR`·`LOCAL`), 법정동 시/도·시/군/구 코드, 콘텐츠 유형 8종, 제목·주소 키워드 검색 |
+| F103 회원 관리 | 소셜 로그인 후 가입, 닉네임 중복 확인·변경, 탈퇴 전 삭제 건수 조회, 회원·추천 글·로그인 세션 삭제 |
 | F104 마이페이지 API | 내 정보와 내 추천 콘텐츠 조회. 현지인 인증과 그 밖의 활동 목록은 각 기능과 연동 예정 |
 | F105 로그인 작업본 | 카카오·구글 OAuth 진입과 콜백, JWT 발급·갱신·로그아웃. 모의 OAuth로 검증했으며 실제 제공자 연동과 팀 인증 규약 합의가 필요함 |
 
@@ -43,21 +43,24 @@ $env:SPRING_PROFILES_ACTIVE = 'local'
 | 확인할 API | 설명 |
 | --- | --- |
 | [`GET /api/health`](http://127.0.0.1:8080/api/health) | `UP` 반환 시 백엔드와 MySQL 연결 확인 |
-| [`GET /api/contents?source=all&sort=latest&page=1`](http://127.0.0.1:8080/api/contents?source=all&sort=latest&page=1) | 통합 목록과 페이지 정보 |
-| [`GET /api/regions`](http://127.0.0.1:8080/api/regions) | 공개 콘텐츠의 시·도, 구·군 목록 |
-| [`GET /api/places/-1`](http://127.0.0.1:8080/api/places/-1) | 개발용 관광지 샘플의 상세 정보 |
+| [`GET /api/v1/contents?source=ALL&sort=latest&page=1`](http://127.0.0.1:8080/api/v1/contents?source=ALL&sort=latest&page=1) | 통합 목록과 페이지 정보 |
+| [`GET /api/v1/regions/sido`](http://127.0.0.1:8080/api/v1/regions/sido) | 법정동 시/도 목록 |
+| [`GET /api/v1/regions/sigungu?sidoCode=11`](http://127.0.0.1:8080/api/v1/regions/sigungu?sidoCode=11) | 선택한 시/도의 시/군/구 목록 |
+| [`GET /api/v1/tour-spots/-1`](http://127.0.0.1:8080/api/v1/tour-spots/-1) | 개발용 관광지 샘플의 상세 정보 |
 
-- 목록의 `size`는 1~50(기본 12), `page`는 1~1000이며 범위를 벗어나면 400을 반환합니다. 응답의 `size`는 실제 적용된 페이지 크기입니다.
-- 회원 탈퇴(`DELETE /api/members/me`)는 회원의 추천 글과 로그인 세션(refresh token)을 함께 삭제합니다. 삭제 건수는 `GET /api/members/me/withdrawal-preview`로 미리 확인합니다.
-- `POST /api/auth/refresh`는 한 번에 하나만 보내야 합니다. 여러 탭을 포함해 갱신 요청을 직렬화하지 않으면 동시 갱신이 refresh token 재사용으로 판정되어 해당 로그인 세션 전체가 폐기되고 401이 반환됩니다.
+- 모든 `/api/v1/**` 응답은 `{ "success", "code", "message", "data" }` 형식입니다. 성공하면 `success: true`, `code: "OK"`이고 결과는 `data`에 있습니다. 응답의 ID는 문자열입니다.
+- 목록의 `size`는 생략하거나 `12`만 허용하고, `page`는 1~1000입니다. 범위를 벗어나거나 지역 마스터에 없는 `sidoCode`·`sigunguCode`, 서로 다른 지역 조합을 보내면 400을 반환합니다.
+- 회원 API는 `/api/v1/users/me`(내 정보), `/api/v1/users/check-nickname`(닉네임 확인), `/api/v1/users/me/nickname`(변경), `/api/v1/users/me/posts`(내 추천 글)입니다.
+- 회원 탈퇴(`DELETE /api/v1/users/me`)는 회원의 추천 글과 로그인 세션(refresh token)을 함께 삭제합니다. 삭제 건수는 `GET /api/v1/users/me/withdrawal-preview`로 미리 확인합니다. (기능 문서에는 없는 보조 API입니다.)
+- `POST /api/v1/auth/refresh`는 한 번에 하나만 보내야 합니다. 여러 탭을 포함해 갱신 요청을 직렬화하지 않으면 동시 갱신이 refresh token 재사용으로 판정되어 해당 로그인 세션 전체가 폐기되고 401이 반환됩니다.
 - 리버스 프록시 뒤에서 실행할 때는 프록시가 내부 주소(사설 대역·루프백)에서 접속하고 `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port`를 보내야 합니다. 프록시는 클라이언트가 보낸 같은 이름의 헤더를 지우고 자기 값으로 덮어써야 합니다. 이 값으로 refresh·logout의 Origin 검사와 OAuth `redirect_uri`가 공개 주소를 기준으로 동작합니다.
 
 ## 외부 연동과 남은 작업
 
 - **TourAPI** — 캐시되지 않은 실제 관광지 설명을 조회하려면 `TOUR_API_KEY`에 공공데이터포털 디코딩 키를 설정합니다. 목록에 실제 데이터를 넣는 초기 적재와 동기화 배치(F1001)는 별도 작업입니다.
 - **소셜 로그인** — 카카오는 `KAKAO_CLIENT_ID`와 `KAKAO_CLIENT_SECRET`, 구글은 `GOOGLE_CLIENT_ID`와 `GOOGLE_CLIENT_SECRET`을 실행 환경에 설정합니다. 제공자를 켜려면 무작위 32바이트 이상을 Base64로 인코딩한 `MASIL_JWT_SECRET`이 필요합니다. 기존 Vue 프록시를 쓰는 경우 제공자 콘솔에 `http://localhost:5173/login/oauth2/code/kakao` 또는 `http://localhost:5173/login/oauth2/code/google`을 등록합니다. 회원·토큰 스키마, 콜백 주소, 쿠키 규칙은 로그인 담당 브랜치와 맞춰야 합니다.
-- **회원·마이페이지** — 추천 목록의 현재 경로는 `GET /api/members/me/recommendations`이고 기능명세서의 경로는 `GET /api/local-posts/me`입니다. 경로를 합의하고, 현지인 인증 상태와 나머지 활동 목록을 각 기능 API에 연결해야 합니다. 탈퇴 시 진행 중 모집 취소와 채팅 데이터 보존은 관련 기능과 연동해야 합니다.
-- **지역 데이터·DB 변경** — 이전 `tour_place` 데이터의 `district_name`을 채워야 구·군 필터에 포함됩니다. 로컬 샘플이 Flyway `V3`를 사용하므로 팀 공용 마이그레이션에 새 버전을 붙일 때 로컬 이력과 함께 확인합니다.
+- **회원·마이페이지** — 현지인 인증 상태와 나머지 활동 목록(코스·모집 글·참여 신청)을 각 기능 API에 연결해야 합니다. 탈퇴 시 진행 중 모집 취소와 채팅 데이터 보존은 관련 기능과 연동해야 합니다.
+- **지역 데이터·DB 변경** — `V4`가 기존 테이블을 `docs/database.md`의 이름(`users`, `refresh_tokens`, `tour_spots`, `local_posts`, `regions`)으로 바꿉니다. `regions`에는 공공데이터포털 '국토교통부_전국 법정동'(2026-07-29 파일) 기준 시/도 16개와 시/군/구 256개가 들어 있습니다. 2026-06-30 광주광역시·전라남도 통합으로 두 지역은 `12`(전남광주통합특별시)입니다. 구가 있는 시(수원시 등)는 구 단위(`수원시 장안구`)로만 고릅니다. 이전 데이터는 지역 이름으로 시/군/구에 연결하고, 찾지 못하면 시/도에 연결합니다. 로컬 샘플은 `db/local/R__local_samples.sql`(반복 실행 마이그레이션)에 있습니다.
 
 ## 백엔드 검증
 
@@ -85,17 +88,17 @@ $env:MASIL_RUN_MYSQL_TESTS = 'true'
 
 ## 에러 응답
 
-모든 `/api/**` 오류 응답은 `application/json; charset=UTF-8`로 아래 형식을 사용합니다. HTTP 상태 코드는 `status`와 같습니다.
+모든 `/api/**` 오류 응답은 `application/json; charset=UTF-8`로 공통 응답 형식을 사용합니다. HTTP 상태 코드는 아래 표의 `status`와 같습니다.
 
 ```json
-{ "status": 400, "code": "INVALID_PAGE_REQUEST", "message": "목록 조회 조건을 확인해 주세요." }
+{ "success": false, "code": "INVALID_PAGE_REQUEST", "message": "목록 조회 조건을 확인해 주세요.", "data": null }
 ```
 
 | code | status | 발생 상황 |
 | --- | --- | --- |
 | `INVALID_REQUEST` | 400 | 파라미터 타입 오류, 필수 값 누락, 읽을 수 없는 요청 본문 |
-| `INVALID_PAGE_REQUEST` | 400 | 목록 조회의 page·size·source·sort·type·지역 조건 오류 |
-| `KEYWORD_TOO_LONG` | 400 | 지역·검색어가 100자 초과 |
+| `INVALID_PAGE_REQUEST` | 400 | 목록 조회의 page·size·source·sort·contentTypeId·지역 코드 조건 오류 |
+| `KEYWORD_TOO_LONG` | 400 | 검색어가 100자 초과 |
 | `INVALID_NICKNAME` | 400 | 닉네임이 한글·영문·숫자 2~12자 형식이 아님 |
 | `UNAUTHORIZED` | 401 | 액세스 토큰이 없거나 유효하지 않음, 회원 없음 |
 | `INVALID_REFRESH_TOKEN` | 401 | 리프레시 쿠키가 없거나 유효하지 않음 |

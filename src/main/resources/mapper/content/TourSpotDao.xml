@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.masil.content.dao.TourSpotDao">
+    <select id="findVisibleDetail" resultType="com.masil.content.dto.TourSpotDetail">
+        SELECT s.spot_id, s.content_id, s.content_type_id, s.region_code,
+               CONCAT_WS(' ', r.sido_name, r.sigungu_name) AS region_name, s.title, s.addr1, s.addr2,
+               s.mapx, s.mapy, s.first_image, s.overview, s.tel, s.homepage
+        FROM tour_spots s
+        JOIN regions r ON r.region_code = s.region_code
+        WHERE s.spot_id = #{spotId} AND s.show_flag = 1
+    </select>
+
+    <update id="updateOverviewIfEmpty">
+        UPDATE tour_spots SET overview = #{overview}
+        WHERE spot_id = #{spotId} AND show_flag = 1 AND overview IS NULL
+    </update>
+</mapper>

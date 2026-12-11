@@ -7,6 +7,7 @@ import java.net.CookieManager;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.URLDecoder;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -35,8 +36,9 @@ import org.springframework.test.context.ActiveProfiles;
 
 import com.masil.auth.oauth.OAuthProviders;
 import com.masil.auth.service.AuthService;
-import com.masil.member.service.MemberService;
+import com.masil.user.service.UserService;
 
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties =
@@ -57,7 +59,7 @@ class RequiredFeaturesTest {
     ObjectMapper json;
 
     @Autowired
-    MemberService members;
+    UserService users;
 
     @Autowired
     AuthService sessions;
@@ -67,42 +69,65 @@ class RequiredFeaturesTest {
     @Test
     void publicCatalogAppliesCombinedFiltersAndDoesNotExposeHiddenPlaces() throws Exception {
         jdbc.sql("""
-                INSERT INTO tour_place (content_id, title, region_name, district_name, content_type, visible)
-                VALUES (-1001, '산책 100%_코스', '필수기능 테스트시', '테스트구', 12, TRUE),
-                       (-1002, '산책 100XY코스', '필수기능 테스트시', '테스트구', 12, TRUE),
-                       (-1003, '비공개 코스', '필수기능 테스트시', '테스트구', 12, FALSE)
-                ON DUPLICATE KEY UPDATE content_id = tour_place.content_id
+                INSERT INTO regions (region_code, sido_code, sido_name, sigungu_code, sigungu_name, level)
+                VALUES ('99', '99', '필수기능 테스트시', NULL, NULL, 1),
+                       ('99110', '99', '필수기능 테스트시', '99110', '테스트구', 2)
+                ON DUPLICATE KEY UPDATE region_code = regions.region_code
+                """).update();
+        jdbc.sql("""
+                INSERT INTO tour_spots (spot_id, content_id, content_type_id, region_code, title, show_flag, synced_at)
+                VALUES (-1001, '-1001', 12, '99110', '산책 100%_코스', 1, CURRENT_TIMESTAMP),
+                       (-1002, '-1002', 12, '99110', '산책 100XY코스', 1, CURRENT_TIMESTAMP),
+                       (-1003, '-1003', 12, '99110', '비공개 코스', 0, CURRENT_TIMESTAMP)
+                ON DUPLICATE KEY UPDATE spot_id = tour_spots.spot_id
                 """).update();
         try {
-            var matching = get("/api/contents?source=tour&type=12&keyword=100%25_&sort=name");
+            var matching = get("/api/v1/contents?source=TOUR&contentTypeId=12&keyword=100%25_&sort=title"
+                    + "&sidoCode=99&sigunguCode=99110");
             assertThat(matching.statusCode()).isEqualTo(200);
-            var items = json.readTree(matching.body()).path("items");
-            assertThat(items.size()).isEqualTo(1);
-            assertThat(items.path(0).path("contentId").asLong()).isEqualTo(-1001);
-            assertThat(get("/api/contents?source=local&sort=likes").body()).contains("골목 끝 작은 식탁");
-            assertThat(get("/api/contents?type=99").statusCode()).isEqualTo(400);
-            var small = json.readTree(get("/api/contents?size=5").body());
-            assertThat(small.path("size").asInt()).isEqualTo(5);
-            assertThat(small.path("items").size()).isLessThanOrEqualTo(5);
-            assertThat(json.readTree(get("/api/contents").body()).path("size").asInt()).isEqualTo(12);
-            assertThat(get("/api/contents?size=50").statusCode()).isEqualTo(200);
-            var tooLarge = get("/api/contents?size=51");
-            assertThat(tooLarge.statusCode()).isEqualTo(400);
-            assertThat(tooLarge.headers().firstValue("content-type").orElseThrow()).containsIgnoringCase("application/json")
-                    .containsIgnoringCase("charset=utf-8");
-            assertError(tooLarge, 400, "INVALID_PAGE_REQUEST");
-            assertError(get("/api/contents?size=abc"), 400, "INVALID_REQUEST");
-            assertThat(get("/api/contents?size=0").statusCode()).isEqualTo(400);
-            assertThat(get("/api/contents?page=1000").statusCode()).isEqualTo(200);
-            assertThat(get("/api/contents?page=1001").statusCode()).isEqualTo(400);
-            assertThat(get("/api/regions").body()).contains("테스트구");
-            assertThat(get("/api/places/-1003").statusCode()).isEqualTo(404);
-            assertError(get("/api/places/-1003"), 404, "PLACE_NOT_FOUND");
-            assertError(get("/api/contents/unknown-route"), 401, "UNAUTHORIZED");
-            assertError(send("POST", "/api/contents", null, null, null, null), 401, "UNAUTHORIZED");
-            assertThat(get("/api/places/-1").body()).contains("개발용 샘플");
+            var page = data(matching);
+            assertThat(page.path("content").size()).isEqualTo(1);
+            assertThat(page.path("content").path(0).path("id").asString()).isEqualTo("-1001");
+            assertThat(page.path("content").path(0).path("source").asString()).isEqualTo("TOUR");
+            assertThat(page.path("content").path(0).path("regionName").asString()).isEqualTo("필수기능 테스트시 테스트구");
+            assertThat(page.path("totalElements").asLong()).isEqualTo(1);
+            assertThat(data(get("/api/v1/contents?sidoCode=99")).path("totalElements").asLong()).isEqualTo(2);
+
+            assertThat(get("/api/v1/contents?source=LOCAL&sort=likes").body()).contains("골목 끝 작은 식탁");
+            var all = json.readTree(get("/api/v1/contents").body());
+            assertThat(all.path("success").asBoolean()).isTrue();
+            assertThat(all.path("code").asString()).isEqualTo("OK");
+            assertThat(all.path("data").path("size").asInt()).isEqualTo(12);
+            assertThat(get("/api/v1/contents?size=12").statusCode()).isEqualTo(200);
+
+            var wrongSize = get("/api/v1/contents?size=5");
+            assertThat(wrongSize.headers().firstValue("content-type").orElseThrow())
+                    .containsIgnoringCase("application/json").containsIgnoringCase("charset=utf-8");
+            assertError(wrongSize, 400, "INVALID_PAGE_REQUEST");
+            assertError(get("/api/v1/contents?contentTypeId=99"), 400, "INVALID_PAGE_REQUEST");
+            assertError(get("/api/v1/contents?source=all"), 400, "INVALID_PAGE_REQUEST");
+            assertError(get("/api/v1/contents?sigunguCode=99110"), 400, "INVALID_PAGE_REQUEST");
+            assertError(get("/api/v1/contents?sidoCode=11&sigunguCode=99110"), 400, "INVALID_PAGE_REQUEST");
+            assertError(get("/api/v1/contents?sidoCode=98"), 400, "INVALID_PAGE_REQUEST");
+            assertError(get("/api/v1/contents?size=abc"), 400, "INVALID_REQUEST");
+            assertError(get("/api/v1/contents?page=0"), 400, "INVALID_PAGE_REQUEST");
+            assertError(get("/api/v1/contents?keyword=" + "가".repeat(101)), 400, "KEYWORD_TOO_LONG");
+
+            assertThat(get("/api/v1/regions/sido").body()).contains("\"sidoCode\":\"99\"");
+            assertThat(get("/api/v1/regions/sigungu?sidoCode=99").body()).contains("테스트구", "99110");
+            assertError(get("/api/v1/regions/sigungu"), 400, "INVALID_REQUEST");
+            assertError(get("/api/v1/regions/sigungu?sidoCode=98"), 400, "INVALID_REQUEST");
+
+            assertError(get("/api/v1/tour-spots/-1003"), 404, "PLACE_NOT_FOUND");
+            assertError(get("/api/v1/contents/unknown-route"), 401, "UNAUTHORIZED");
+            assertError(send("POST", "/api/v1/contents", null, null, null, null), 401, "UNAUTHORIZED");
+            var sample = data(get("/api/v1/tour-spots/-1"));
+            assertThat(sample.path("spotId").asString()).isEqualTo("-1");
+            assertThat(sample.path("overview").asString()).contains("개발용 샘플");
+            assertThat(sample.path("overviewUnavailable").asBoolean()).isFalse();
         } finally {
-            jdbc.sql("DELETE FROM tour_place WHERE content_id IN (-1001, -1002, -1003)").update();
+            jdbc.sql("DELETE FROM tour_spots WHERE spot_id IN (-1001, -1002, -1003)").update();
+            jdbc.sql("DELETE FROM regions WHERE region_code IN ('99110', '99')").update();
         }
     }
 
@@ -117,88 +142,107 @@ class RequiredFeaturesTest {
         assertThat(callback.headers().firstValue("location")).contains("/?login=success");
         String setCookie = callback.headers().allValues("set-cookie").stream()
                 .filter(cookie -> cookie.startsWith("masil_refresh=")).findFirst().orElseThrow();
-        assertThat(setCookie).contains("HttpOnly", "Secure", "SameSite=Lax", "Max-Age=1209600");
+        assertThat(setCookie).contains("Path=/api/v1/auth", "HttpOnly", "Secure", "SameSite=Lax", "Max-Age=1209600");
         String original = setCookie.split(";", 2)[0];
-        var wrongOrigin = send("POST", "/api/auth/refresh", original, null, "http://example.invalid", null);
-        assertThat(wrongOrigin.statusCode()).isEqualTo(403);
+        var wrongOrigin = send("POST", "/api/v1/auth/refresh", original, null, "http://example.invalid", null);
         assertError(wrongOrigin, 403, "INVALID_ORIGIN");
-        assertError(send("POST", "/api/auth/refresh", null, null, origin(), null), 401, "INVALID_REFRESH_TOKEN");
+        assertError(send("POST", "/api/v1/auth/refresh", null, null, origin(), null), 401, "INVALID_REFRESH_TOKEN");
         assertThat(behindProxy("https://masil.example").statusCode()).isEqualTo(401);
         assertThat(behindProxy("https://other.example").statusCode()).isEqualTo(403);
         assertThat(behindProxy(origin()).statusCode()).isEqualTo(403);
 
-        var rotation = send("POST", "/api/auth/refresh", original, null, origin(), null);
+        var rotation = send("POST", "/api/v1/auth/refresh", original, null, origin(), null);
         assertThat(rotation.statusCode()).isEqualTo(200);
         String refreshed = rotation.headers().firstValue("set-cookie").orElseThrow().split(";", 2)[0];
-        var session = json.readTree(rotation.body());
+        var session = data(rotation);
         String access = session.path("accessToken").asString();
-        long memberId = Long.parseLong(session.path("memberId").asString());
-        String otherDevice = "masil_refresh=" + sessions.start(memberId);
+        long userId = Long.parseLong(session.path("userId").asString());
+        String otherDevice = "masil_refresh=" + sessions.start(userId);
         // Reusing the rotated-out token revokes its whole session, including the token issued by the rotation.
-        var reused = send("POST", "/api/auth/refresh", original, null, origin(), null);
-        assertThat(reused.statusCode()).isEqualTo(401);
+        var reused = send("POST", "/api/v1/auth/refresh", original, null, origin(), null);
         assertError(reused, 401, "REFRESH_TOKEN_REUSED");
-        assertThat(send("POST", "/api/auth/refresh", refreshed, null, origin(), null).statusCode()).isEqualTo(401);
-        assertThat(send("GET", "/api/members/me", null, refreshed.substring(refreshed.indexOf('=') + 1),
+        assertThat(send("POST", "/api/v1/auth/refresh", refreshed, null, origin(), null).statusCode()).isEqualTo(401);
+        assertThat(send("GET", "/api/v1/users/me", null, refreshed.substring(refreshed.indexOf('=') + 1),
                 null, null).statusCode()).isEqualTo(401);
         // Unauthenticated and invalid-token requests get the JSON body and keep the Bearer challenge header.
-        var anonymous = send("GET", "/api/members/me", null, null, null, null);
+        var anonymous = send("GET", "/api/v1/users/me", null, null, null, null);
         assertError(anonymous, 401, "UNAUTHORIZED");
         assertThat(anonymous.headers().firstValue("www-authenticate").orElseThrow()).startsWith("Bearer");
-        var badToken = send("GET", "/api/members/me", null, "not-a-jwt", null, null);
+        var badToken = send("GET", "/api/v1/users/me", null, "not-a-jwt", null, null);
         assertError(badToken, 401, "UNAUTHORIZED");
         assertThat(badToken.headers().firstValue("www-authenticate").orElseThrow()).contains("invalid_token");
-        var otherRotation = send("POST", "/api/auth/refresh", otherDevice, null, origin(), null);
+        var otherRotation = send("POST", "/api/v1/auth/refresh", otherDevice, null, origin(), null);
         assertThat(otherRotation.statusCode()).isEqualTo(200);
         String otherRefresh = otherRotation.headers().firstValue("set-cookie").orElseThrow().split(";", 2)[0];
 
-        assertThat(send("GET", "/api/members/me", null, access, null, null).body()).contains("새회원", "kakao");
-        assertError(send("GET", "/api/admin/users", null, access, null, null), 403, "FORBIDDEN");
-        assertError(send("PATCH", "/api/members/me/nickname", null, access, null, "not json"), 400, "INVALID_REQUEST");
-        assertError(send("GET", "/api/no-such-route", null, access, null, null), 404, "NOT_FOUND");
-        assertError(send("PUT", "/api/members/me/nickname", null, access, null, null), 405, "METHOD_NOT_ALLOWED");
-        var separateAccount = members.signIn("google", UUID.randomUUID().toString(), "새회원");
-        assertThat(separateAccount.nickname()).isEqualTo("새회원#1");
-        var invalidNickname = send("PATCH", "/api/members/me/nickname", null, access, null,
-                "{\"nickname\":\"잘못된 이름\"}");
-        assertThat(invalidNickname.statusCode()).isEqualTo(400);
-        assertError(invalidNickname, 400, "INVALID_NICKNAME");
-        members.changeNickname(separateAccount.id(), "중복회원");
-        var duplicate = send("PATCH", "/api/members/me/nickname", null, access, null, "{\"nickname\":\"중복회원\"}");
-        assertThat(duplicate.statusCode()).isEqualTo(409);
-        assertError(duplicate, 409, "DUPLICATE_NICKNAME");
-        assertThat(send("PATCH", "/api/members/me/nickname", null, access, null,
-                "{\"nickname\":\"변경된회원\"}").body()).contains("변경된회원");
-        assertThat(send("GET", "/api/members/me/withdrawal-preview", null, access, null, null).body())
-                .contains("\"refreshTokens\":1");
+        var me = data(send("GET", "/api/v1/users/me", null, access, null, null));
+        assertThat(me.path("userId").asString()).isEqualTo(Long.toString(userId));
+        assertThat(me.path("nickname").asString()).isEqualTo("새회원");
+        assertThat(me.path("provider").asString()).isEqualTo("KAKAO");
+        assertError(send("GET", "/api/v1/admin/users", null, access, null, null), 403, "FORBIDDEN");
+        assertError(send("PATCH", "/api/v1/users/me/nickname", null, access, null, "not json"), 400, "INVALID_REQUEST");
+        assertError(send("GET", "/api/v1/no-such-route", null, access, null, null), 404, "NOT_FOUND");
+        assertError(send("PUT", "/api/v1/users/me/nickname", null, access, null, null), 405, "METHOD_NOT_ALLOWED");
+        var separateAccount = users.signIn("google", UUID.randomUUID().toString(), "새회원");
+        assertThat(separateAccount.getNickname()).isEqualTo("새회원#1");
+        assertThat(separateAccount.getProvider()).isEqualTo("GOOGLE");
+        assertError(send("PATCH", "/api/v1/users/me/nickname", null, access, null,
+                "{\"nickname\":\"잘못된 이름\"}"), 400, "INVALID_NICKNAME");
+        users.changeNickname(separateAccount.getUserId(), "중복회원");
+        assertThat(data(get("/api/v1/users/check-nickname?nickname=" + encode("중복회원"), access))
+                .path("available").asBoolean()).isFalse();
+        assertThat(data(get("/api/v1/users/check-nickname?nickname=" + encode("새회원"), access))
+                .path("available").asBoolean()).isTrue();
+        assertError(get("/api/v1/users/check-nickname?nickname=" + encode("a"), access), 400, "INVALID_NICKNAME");
+        assertError(send("PATCH", "/api/v1/users/me/nickname", null, access, null, "{\"nickname\":\"중복회원\"}"),
+                409, "DUPLICATE_NICKNAME");
+        assertThat(data(send("PATCH", "/api/v1/users/me/nickname", null, access, null,
+                "{\"nickname\":\"변경된회원\"}")).path("nickname").asString()).isEqualTo("변경된회원");
+        assertThat(data(get("/api/v1/users/me/posts", access)).isArray()).isTrue();
+        assertThat(data(get("/api/v1/users/me/withdrawal-preview", access)).path("refreshTokens").asLong())
+                .isEqualTo(1);
 
-        String relogin = "masil_refresh=" + sessions.start(memberId);
-        var mismatch = browser.send(HttpRequest.newBuilder(URI.create(origin() + "/api/auth/logout"))
+        String relogin = "masil_refresh=" + sessions.start(userId);
+        var mismatch = browser.send(HttpRequest.newBuilder(URI.create(origin() + "/api/v1/auth/logout"))
                 .POST(HttpRequest.BodyPublishers.noBody()).header("Cookie", relogin).header("Origin", origin())
                 .header("X-Masil-Member", "0").build(), HttpResponse.BodyHandlers.ofString());
         assertError(mismatch, 409, "MEMBER_MISMATCH");
-        assertThat(send("POST", "/api/auth/logout", relogin, null, origin(), null).statusCode()).isEqualTo(204);
-        assertThat(send("POST", "/api/auth/refresh", relogin, null, origin(), null).statusCode()).isEqualTo(401);
-        var laterRotation = send("POST", "/api/auth/refresh", otherRefresh, null, origin(), null);
+        var logout = send("POST", "/api/v1/auth/logout", relogin, null, origin(), null);
+        assertThat(logout.statusCode()).isEqualTo(200);
+        assertThat(json.readTree(logout.body()).path("success").asBoolean()).isTrue();
+        assertThat(send("POST", "/api/v1/auth/refresh", relogin, null, origin(), null).statusCode()).isEqualTo(401);
+        var laterRotation = send("POST", "/api/v1/auth/refresh", otherRefresh, null, origin(), null);
         assertThat(laterRotation.statusCode()).isEqualTo(200);
         String laterRefresh = laterRotation.headers().firstValue("set-cookie").orElseThrow().split(";", 2)[0];
 
-        assertThat(send("DELETE", "/api/members/me", null, access, null, null).statusCode()).isEqualTo(204);
-        assertThat(send("GET", "/api/members/me", null, access, null, null).statusCode()).isEqualTo(401);
-        assertThat(send("POST", "/api/auth/refresh", laterRefresh, null, origin(), null).statusCode()).isEqualTo(401);
-        members.withdraw(separateAccount.id());
+        assertThat(send("DELETE", "/api/v1/users/me", null, access, null, null).statusCode()).isEqualTo(200);
+        assertThat(send("GET", "/api/v1/users/me", null, access, null, null).statusCode()).isEqualTo(401);
+        assertThat(send("POST", "/api/v1/auth/refresh", laterRefresh, null, origin(), null).statusCode()).isEqualTo(401);
+        users.withdraw(separateAccount.getUserId());
     }
 
     private void assertError(HttpResponse<String> response, int status, String code) throws Exception {
         assertThat(response.statusCode()).isEqualTo(status);
         var body = json.readTree(response.body());
-        assertThat(body.path("status").asInt()).isEqualTo(status);
+        assertThat(body.path("success").asBoolean()).isFalse();
         assertThat(body.path("code").asString()).isEqualTo(code);
         assertThat(body.path("message").asString()).isNotBlank();
+        assertThat(body.path("data").isNull()).isTrue();
+    }
+
+    private JsonNode data(HttpResponse<String> response) throws Exception {
+        assertThat(response.statusCode()).isEqualTo(200);
+        var body = json.readTree(response.body());
+        assertThat(body.path("success").asBoolean()).isTrue();
+        return body.path("data");
+    }
+
+    private static String encode(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8);
     }
 
     private HttpResponse<String> behindProxy(String origin) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create(origin() + "/api/auth/refresh"))
+        var request = HttpRequest.newBuilder(URI.create(origin() + "/api/v1/auth/refresh"))
                 .POST(HttpRequest.BodyPublishers.noBody())
                 .header("X-Forwarded-Proto", "https").header("X-Forwarded-Host", "masil.example")
                 .header("X-Forwarded-Port", "443").header("Origin", origin);
@@ -207,6 +251,10 @@ class RequiredFeaturesTest {
 
     private HttpResponse<String> get(String path) throws Exception {
         return send("GET", path, null, null, null, null);
+    }
+
+    private HttpResponse<String> get(String path, String token) throws Exception {
+        return send("GET", path, null, token, null, null);
     }
 
     private HttpResponse<String> send(String method, String path, String cookie, String token, String origin,

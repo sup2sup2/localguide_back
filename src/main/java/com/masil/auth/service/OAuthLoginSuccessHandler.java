@@ -13,7 +13,7 @@ import org.springframework.stereotype.Component;
 
 import com.masil.auth.support.RefreshTokenCookie;
 import com.masil.global.web.Redirects;
-import com.masil.member.service.MemberService;
+import com.masil.user.service.UserService;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -22,7 +22,7 @@ import lombok.extern.slf4j.Slf4j;
 @Component
 @RequiredArgsConstructor
 public class OAuthLoginSuccessHandler implements AuthenticationSuccessHandler {
-    private final MemberService members;
+    private final UserService users;
     private final AuthService sessions;
     private final RefreshTokenCookie refreshCookie;
 
@@ -32,9 +32,9 @@ public class OAuthLoginSuccessHandler implements AuthenticationSuccessHandler {
         try {
             OAuth2AuthenticationToken oauth = (OAuth2AuthenticationToken) auth;
             String provider = oauth.getAuthorizedClientRegistrationId();
-            var member = members.signIn(provider, oauth.getPrincipal().getName(),
+            var user = users.signIn(provider, oauth.getPrincipal().getName(),
                     profileName(provider, oauth.getPrincipal().getAttributes()));
-            refreshCookie.set(response, sessions.start(member.id()));
+            refreshCookie.set(response, sessions.start(user.getUserId()));
             Redirects.seeOther(response, "/?login=success");
         } catch (RuntimeException ex) {
             log.warn("Social sign-in did not finish ({})", ex.getClass().getSimpleName());

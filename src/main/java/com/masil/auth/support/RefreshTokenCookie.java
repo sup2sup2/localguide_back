@@ -24,6 +24,6 @@ public class RefreshTokenCookie {
 
     private static void write(HttpServletResponse response, String token, Duration ttl) {
         response.addHeader(HttpHeaders.SET_COOKIE, ResponseCookie.from(NAME, token)
-                .path("/api/auth").httpOnly(true).secure(true).sameSite("Lax").maxAge(ttl).build().toString());
+                .path("/api/v1/auth").httpOnly(true).secure(true).sameSite("Lax").maxAge(ttl).build().toString());
     }
 }

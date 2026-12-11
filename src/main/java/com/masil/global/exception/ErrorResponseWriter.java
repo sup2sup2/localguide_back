@@ -7,9 +7,11 @@ import jakarta.servlet.http.HttpServletResponse;
 
 import org.springframework.http.MediaType;
 
+import com.masil.global.web.ApiResponse;
+
 import tools.jackson.databind.ObjectMapper;
 
-/** Writes an ErrorResponse from servlet-level code (Spring Security handlers) that never reaches the advice. */
+/** Writes the common failure response from servlet-level code (Spring Security handlers) that never reaches the advice. */
 public final class ErrorResponseWriter {
     public static final MediaType JSON_UTF8 = new MediaType("application", "json", StandardCharsets.UTF_8);
 
@@ -21,6 +23,6 @@ public final class ErrorResponseWriter {
         response.setStatus(errorCode.getStatus().value());
         response.setContentType(JSON_UTF8.toString());
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        response.getOutputStream().write(json.writeValueAsBytes(ErrorResponse.of(errorCode)));
+        response.getOutputStream().write(json.writeValueAsBytes(ApiResponse.error(errorCode)));
     }
 }
