@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 꼭 지킬 규칙 (명령·완료 기준·Git·협업·금지) | 이 파일 | 항상 |
 | 실행·테스트·STS 세팅, 겪었던 문제 | `docs/development.md` | 환경을 세팅할 때, 실행·테스트가 실패할 때 |
-| 코드 작성 규칙, 협업 절차 (담당 기능·MR·마이그레이션 번호·에러 코드 추가) | `docs/conventions.md` | 클래스·SQL·마이그레이션·에러 코드를 만들거나 고치기 전, MR을 준비할 때 |
+| API 규격, 코드 작성 규칙, 협업 절차 (담당 기능·MR·마이그레이션 번호·에러 코드 추가) | `docs/conventions.md` | API·클래스·SQL·마이그레이션·에러 코드를 만들거나 고치기 전, MR을 준비할 때 |
 | 로컬 DB 실행, 구현 상태, API 주의 사항, 에러 코드 표 | `README.md` | 처음 세팅할 때, API 동작이나 에러 코드를 확인할 때 |
 
 ## 명령어
@@ -36,9 +36,10 @@ pom.xml이 있는 폴더에서 PowerShell로 실행합니다. 나머지 명령�
 - 에이전트는 커밋·push·MR 생성을 기능 단위로 나눠 제안만 합니다. 실행은 사용자가 확인한 뒤에 합니다.
 - merge는 에이전트가 하지 않습니다. 개발자가 MR을 확인한 뒤 직접 merge합니다.
 - force push, main에 직접 push, 남의 브랜치 rebase는 하지 않습니다.
+- 기획서의 Git Flow(`develop`, `feature/{이슈번호}-{기능명}`)와 커밋 타입 `style`은 쓰지 않고 위 규칙을 따릅니다.
 
 ## 협업
-- 담당 영역: 이성희 — `auth`(로그인·인증), 채팅, 현지인 인증, 파일 저장, 관리자 / 박준섭 — `member`, `content`, 여행 코스, 추천 콘텐츠, 가이드 모집. 기능별 전체 목록은 `docs/conventions.md`에 있습니다.
+- 담당 영역: 이성희 — 로그인·가입 동의·JWT(`auth`), 현지인 인증, 채팅, 파일 저장 공통 모듈, 관리자 / 박준섭 — DB 스키마·법정동 마스터, 회원·마이페이지(`user`), 통합 목록·관광 정보·TourAPI(`content`), 여행 코스, 추천 콘텐츠·댓글·좋아요, 가이드 모집. 회원 탈퇴는 공동 구현입니다. 기능별 전체 목록은 `docs/conventions.md`에 있습니다.
 - 남의 영역 코드는 읽기만 합니다. 바꿔야 하면 수정하지 말고 어떤 변경이 왜 필요한지 사용자에게 알립니다.
 - 다음 공유 파일은 변경하기 전에 사용자에게 확인받습니다. `ErrorCode`에 항목을 추가하는 것만은 예외이고, 방법은 `docs/conventions.md` "에러 코드 추가"를 따릅니다.
   - `pom.xml`: 의존성 추가·버전 변경 포함
@@ -54,12 +55,14 @@ pom.xml이 있는 폴더에서 PowerShell로 실행합니다. 나머지 명령�
 - DAO는 MyBatis `@Mapper` 인터페이스, SQL은 `resources/mapper/<도메인>/<Dao이름>.xml`에 둡니다. JdbcTemplate·어노테이션 SQL은 쓰지 않습니다.
 - 의존성 주입은 Lombok `@RequiredArgsConstructor`, 로그는 `@Slf4j`를 씁니다.
 - DTO·엔티티는 Lombok 어노테이션을 붙인 class로 만듭니다. `record`는 쓰지 않습니다. 어노테이션 조합은 `docs/conventions.md` "DTO·엔티티"를 따릅니다.
+- API는 기획서 규격을 따릅니다. 경로는 `/api/v1/...`, 응답은 공통 형식 `{ success, code, message, data }`입니다. 자세한 규격은 `docs/conventions.md` "API 규격"에 있습니다.
+- 회원은 `user`로 부르고(패키지 `user`, 테이블 `users`, API `/users`), 테이블 이름은 기획서 ERD를 따릅니다.
 - 오류는 `throw new BusinessException(ErrorCode.XXX)`로 던집니다. 응답은 `GlobalExceptionHandler`가 만듭니다. `ResponseStatusException`을 쓰거나 try-catch로 오류 응답을 직접 만들지 않습니다.
 
 ## 금지·주의
 - `.env`, `.env.*`, 실제 키가 들어간 설정 파일은 읽거나 수정하지 않습니다. 비밀값은 코드·커밋·로그에 남기지 않고 환경 변수로만 받습니다.
 - 통합 테스트는 데이터를 쓰고 지웁니다. `MASIL_DB_PORT`는 테스트 DB(23306)에만 연결하고, 개발 DB(13306)에는 절대 연결하지 않습니다.
-- 이미 적용된 마이그레이션 파일은 고치지 않습니다. 변경은 새 버전으로 추가합니다.
+- 스키마는 Flyway 마이그레이션으로만 바꿉니다(기획서의 `schema.sql`은 쓰지 않습니다). 이미 적용된 마이그레이션 파일은 고치지 않고, 변경은 새 버전으로 추가합니다.
 - 공용 마이그레이션은 V4부터, main의 최신 번호 +1로 만듭니다. (V3은 로컬 샘플이 씁니다.)
 - `target/`, `uploads/` 같은 생성물은 직접 수정하지 않습니다. `mvnw`, `mvnw.cmd`의 줄바꿈도 바꾸지 않습니다.
 - 파괴적 명령 금지: `flyway clean`, DROP·TRUNCATE·조건 없는 DELETE, `docker rm -v`, 볼륨 삭제, `rm -rf`, `git reset --hard`, force push.
