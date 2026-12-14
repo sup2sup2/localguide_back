@@ -64,6 +64,7 @@ ERD는 테이블과 외래 키 관계를 요약합니다. 가입 동의 시각, 
 | `token_id` | `BIGINT` | `PK, AUTO_INCREMENT` | 토큰 고유 번호 |
 | `user_id` | `BIGINT` | `NOT NULL, FK(users.user_id) CASCADE` | 소유 회원 ID |
 | `token_hash` | `VARCHAR(255)` | `NOT NULL, UNIQUE` | Refresh Token SHA-256 해시 |
+| `session_id` | `CHAR(36)` | `NOT NULL, UNIQUE` | 로그인 세션 ID (UUID). 회전해도 유지하며, 재사용 감지·로그아웃 시 이 세션의 토큰을 폐기 |
 | `expires_at` | `DATETIME` | `NOT NULL` | 만료 일시 (14일) |
 | `created_at` | `DATETIME` | `NOT NULL` | 발급 일시 |
 
