@@ -12,6 +12,7 @@ import org.springframework.security.web.authentication.AuthenticationSuccessHand
 import org.springframework.stereotype.Component;
 
 import com.masil.auth.support.RefreshTokenCookie;
+import com.masil.auth.support.SignupSession;
 import com.masil.global.web.Redirects;
 import com.masil.user.service.UserService;
 
@@ -25,6 +26,7 @@ public class OAuthLoginSuccessHandler implements AuthenticationSuccessHandler {
     private final UserService users;
     private final AuthService sessions;
     private final RefreshTokenCookie refreshCookie;
+    private final SignupSession signupSession;
 
     @Override
     public void onAuthenticationSuccess(HttpServletRequest request, HttpServletResponse response,
@@ -32,18 +34,23 @@ public class OAuthLoginSuccessHandler implements AuthenticationSuccessHandler {
         try {
             OAuth2AuthenticationToken oauth = (OAuth2AuthenticationToken) auth;
             String provider = oauth.getAuthorizedClientRegistrationId();
-            var user = users.signIn(provider, oauth.getPrincipal().getName(),
+            String providerUserId = oauth.getPrincipal().getName();
+            var user = users.findBySocial(provider, providerUserId);
+            if (user.isPresent()) {
+                // The OAuth login session (state, authorized client) is no longer needed.
+                signupSession.discard(request);
+                refreshCookie.set(response, sessions.start(user.get().getUserId()));
+                Redirects.seeOther(response, "/?login=success");
+                return;
+            }
+            // New users get no user row or service token until they agree; the session holds only the pending data.
+            signupSession.start(request, provider, providerUserId,
                     profileName(provider, oauth.getPrincipal().getAttributes()));
-            refreshCookie.set(response, sessions.start(user.getUserId()));
-            Redirects.seeOther(response, "/?login=success");
+            Redirects.seeOther(response, "/signup/agreements");
         } catch (RuntimeException ex) {
             log.warn("Social sign-in did not finish ({})", ex.getClass().getSimpleName());
+            signupSession.discard(request);
             Redirects.seeOther(response, "/login?error=oauth");
-        } finally {
-            var session = request.getSession(false);
-            if (session != null) {
-                session.invalidate();
-            }
         }
     }
 

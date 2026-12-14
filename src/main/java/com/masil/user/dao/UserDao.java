@@ -1,5 +1,6 @@
 package com.masil.user.dao;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -20,7 +21,8 @@ public interface UserDao {
                                   @Param("providerUserId") String providerUserId);
 
     void insert(@Param("provider") String provider, @Param("providerUserId") String providerUserId,
-                @Param("nickname") String nickname);
+                @Param("nickname") String nickname, @Param("termsAgreedAt") LocalDateTime termsAgreedAt,
+                @Param("privacyAgreedAt") LocalDateTime privacyAgreedAt);
 
     void updateNickname(@Param("userId") long userId, @Param("nickname") String nickname);
 

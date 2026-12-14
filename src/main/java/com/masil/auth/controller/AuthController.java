@@ -9,14 +9,17 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.util.UriComponentsBuilder;
 
 import com.masil.auth.dto.AccessTokenResponse;
+import com.masil.auth.dto.AgreementRequest;
 import com.masil.auth.oauth.OAuthProviders;
 import com.masil.auth.service.AuthService;
+import com.masil.auth.service.SignupService;
 import com.masil.auth.support.RefreshTokenCookie;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
@@ -31,6 +34,7 @@ public class AuthController {
     private final AuthService sessions;
     private final OAuthProviders providers;
     private final RefreshTokenCookie refreshCookie;
+    private final SignupService signups;
 
     @GetMapping("/providers")
     public ApiResponse<List<String>> providers() {
@@ -45,6 +49,19 @@ public class AuthController {
         var session = sessions.rotate(cookie);
         refreshCookie.set(response, session.getRefreshToken());
         return ApiResponse.ok(new AccessTokenResponse(session.getUserId(), session.getAccessToken()));
+    }
+
+    @PostMapping("/agreements")
+    public ApiResponse<AccessTokenResponse> agree(@RequestBody AgreementRequest body,
+                  HttpServletRequest request, HttpServletResponse response) {
+        requireSameOrigin(request);
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+        var session = signups.agree(request, body.getTermsAgreed(), body.getPrivacyAgreed());
+        if (session.isEmpty()) {
+            return ApiResponse.ok(null);
+        }
+        refreshCookie.set(response, session.get().getRefreshToken());
+        return ApiResponse.ok(new AccessTokenResponse(session.get().getUserId(), session.get().getAccessToken()));
     }
 
     @PostMapping("/logout")

@@ -1,7 +1,9 @@
 package com.masil.user.service;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.regex.Pattern;
 
 import org.springframework.dao.DuplicateKeyException;
@@ -29,12 +31,19 @@ public class UserService {
     private static final int MAX_PROVIDER_USER_ID_LENGTH = 100;
     private final UserDao users;
 
-    /** 소셜 로그인한 회원을 찾고, 없으면 닉네임을 자동 생성해 가입시킵니다. provider는 OAuth registration id입니다. */
-    public User signIn(String registrationId, String providerUserId, String profileName) {
-        if (providerUserId == null || providerUserId.isBlank()
-                || providerUserId.length() > MAX_PROVIDER_USER_ID_LENGTH) {
-            throw new BusinessException(ErrorCode.UNAUTHORIZED);
-        }
+    /** 소셜 계정으로 가입한 회원을 찾습니다. provider는 OAuth registration id입니다. */
+    public Optional<User> findBySocial(String registrationId, String providerUserId) {
+        validateProviderUserId(providerUserId);
+        return users.findByProvider(registrationId.toUpperCase(Locale.ROOT), providerUserId);
+    }
+
+    /**
+     * 가입 동의를 마친 소셜 사용자를 닉네임을 자동 생성해 가입시킵니다. 이미 가입된 계정이면 그 회원을 돌려줍니다.
+     * provider는 OAuth registration id이고, 동의 시각은 사용자가 동의한 시각입니다.
+     */
+    public User signUp(String registrationId, String providerUserId, String profileName,
+                       LocalDateTime termsAgreedAt, LocalDateTime privacyAgreedAt) {
+        validateProviderUserId(providerUserId);
         String provider = registrationId.toUpperCase(Locale.ROOT);
         var existing = users.findByProvider(provider, providerUserId);
         if (existing.isPresent()) {
@@ -50,7 +59,7 @@ public class UserService {
             String candidate = base.substring(0, Math.min(base.length(), MAX_NICKNAME_LENGTH - suffix.length()))
                     + suffix;
             try {
-                users.insert(provider, providerUserId, candidate);
+                users.insert(provider, providerUserId, candidate, termsAgreedAt, privacyAgreedAt);
                 return users.findByProvider(provider, providerUserId).orElseThrow();
             } catch (DuplicateKeyException ex) {
                 existing = users.findByProvider(provider, providerUserId);
@@ -109,6 +118,13 @@ public class UserService {
 
     private User findUser(long userId) {
         return users.findById(userId).orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHORIZED));
+    }
+
+    private static void validateProviderUserId(String providerUserId) {
+        if (providerUserId == null || providerUserId.isBlank()
+                || providerUserId.length() > MAX_PROVIDER_USER_ID_LENGTH) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED);
+        }
     }
 
     private static void validateNickname(String nickname) {

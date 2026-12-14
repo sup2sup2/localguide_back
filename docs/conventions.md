@@ -6,6 +6,7 @@ API·코드를 만들거나 고치기 전, MR을 준비할 때 봅니다. 꼭 �
 엔드포인트별 경로·권한·파라미터는 기능 문서(`docs/features/<기능>.md`)의 "API" 표를 따르고, 여기에는 모든 API에 공통인 규칙만 둡니다.
 
 - 기본 경로는 `/api/v1`입니다. Refresh Token 쿠키의 Path도 `/api/v1/auth`입니다.
+- 예외: OAuth 진입(`/oauth2/authorization/{provider}`)·콜백(`/login/oauth2/code/{provider}`)은 Spring Security 기본 경로를 써서 `/api/v1` 밖에 있습니다.
 - 인증은 `Authorization: Bearer {accessToken}` 헤더로 받습니다. Refresh Token은 `HttpOnly · Secure · SameSite=Lax` 쿠키로만 주고받습니다.
 - 모든 응답은 아래 공통 형식으로 감쌉니다. 성공은 `success: true`, `code: "OK"`이고 결과는 `data`에 담습니다.
 

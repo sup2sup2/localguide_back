@@ -19,10 +19,10 @@
         <include refid="selectUser"/> WHERE provider = #{provider} AND provider_user_id = #{providerUserId}
     </select>
 
-    <!-- 가입 동의 화면(F105)이 생기기 전까지는 소셜 로그인 완료 시각을 동의 시각으로 기록합니다. -->
+    <!-- 동의 시각은 가입 동의(F105)를 받은 시각을 서비스에서 넘겨받아 기록합니다. -->
     <insert id="insert">
         INSERT INTO users (provider, provider_user_id, nickname, terms_agreed_at, privacy_agreed_at)
-        VALUES (#{provider}, #{providerUserId}, #{nickname}, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        VALUES (#{provider}, #{providerUserId}, #{nickname}, #{termsAgreedAt}, #{privacyAgreedAt})
     </insert>
 
     <update id="updateNickname">
