@@ -12,6 +12,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
 import java.util.Iterator;
 import java.util.List;
 import java.util.UUID;
@@ -63,6 +64,9 @@ class RequiredFeaturesTest {
 
     @Autowired
     AuthService sessions;
+
+    @Autowired
+    StubProvider stub;
 
     private final HttpClient browser = HttpClient.newBuilder().cookieHandler(new CookieManager()).build();
 
@@ -133,16 +137,31 @@ class RequiredFeaturesTest {
 
     @Test
     void socialSignupRotationNicknameAndWithdrawalUseThePublicApi() throws Exception {
-        var start = get("/oauth2/authorization/kakao");
-        assertThat(start.statusCode()).isEqualTo(302);
-        String location = start.headers().firstValue("location").orElseThrow();
-        String state = location.substring(location.indexOf("state=") + "state=".length()).split("&", 2)[0];
-        var callback = get("/login/oauth2/code/kakao?code=stub-code&state=" + state);
+        // A new user gets only a pending sign-up session: no user row, no refresh cookie, nothing in the URL.
+        var callback = oauthCallback();
         assertThat(callback.statusCode()).isEqualTo(303);
-        assertThat(callback.headers().firstValue("location")).contains("/?login=success");
-        String setCookie = callback.headers().allValues("set-cookie").stream()
-                .filter(cookie -> cookie.startsWith("masil_refresh=")).findFirst().orElseThrow();
+        assertThat(callback.headers().firstValue("location")).contains("/signup/agreements");
+        assertThat(callback.headers().allValues("set-cookie")).noneMatch(cookie -> cookie.startsWith("masil_refresh="));
+        assertThat(users.findBySocial("kakao", stub.userId)).isEmpty();
+        assertError(agree(true, false, origin()), 400, "INVALID_REQUEST");
+        // Declining both discards the pending data; the same session cannot be used again.
+        assertThat(data(agree(false, false, origin())).isNull()).isTrue();
+        assertError(agree(true, true, origin()), 401, "SIGNUP_SESSION_EXPIRED");
+        assertThat(users.findBySocial("kakao", stub.userId)).isEmpty();
+
+        var retry = oauthCallback();
+        assertThat(retry.headers().firstValue("location")).contains("/signup/agreements");
+        assertError(agree(true, true, "http://example.invalid"), 403, "INVALID_ORIGIN");
+        assertError(agree(false, true, origin()), 400, "INVALID_REQUEST");
+        var signup = agree(true, true, origin());
+        var signedUp = data(signup);
+        assertThat(signedUp.path("accessToken").asString()).isNotBlank();
+        String setCookie = refreshSetCookie(signup);
         assertThat(setCookie).contains("Path=/api/v1/auth", "HttpOnly", "Secure", "SameSite=Lax", "Max-Age=1209600");
+        assertError(agree(true, true, origin()), 401, "SIGNUP_SESSION_EXPIRED");
+        var created = users.findBySocial("kakao", stub.userId).orElseThrow();
+        assertThat(Long.toString(created.getUserId())).isEqualTo(signedUp.path("userId").asString());
+        assertThat(created.getTermsAgreedAt()).isNotNull().isEqualTo(created.getPrivacyAgreedAt());
         String original = setCookie.split(";", 2)[0];
         var wrongOrigin = send("POST", "/api/v1/auth/refresh", original, null, "http://example.invalid", null);
         assertError(wrongOrigin, 403, "INVALID_ORIGIN");
@@ -183,7 +202,8 @@ class RequiredFeaturesTest {
         assertError(send("PATCH", "/api/v1/users/me/nickname", null, access, null, "not json"), 400, "INVALID_REQUEST");
         assertError(send("GET", "/api/v1/no-such-route", null, access, null, null), 404, "NOT_FOUND");
         assertError(send("PUT", "/api/v1/users/me/nickname", null, access, null, null), 405, "METHOD_NOT_ALLOWED");
-        var separateAccount = users.signIn("google", UUID.randomUUID().toString(), "새회원");
+        var separateAccount = users.signUp("google", UUID.randomUUID().toString(), "새회원",
+                LocalDateTime.now(), LocalDateTime.now());
         assertThat(separateAccount.getNickname()).isEqualTo("새회원#1");
         assertThat(separateAccount.getProvider()).isEqualTo("GOOGLE");
         assertError(send("PATCH", "/api/v1/users/me/nickname", null, access, null,
@@ -215,10 +235,37 @@ class RequiredFeaturesTest {
         assertThat(laterRotation.statusCode()).isEqualTo(200);
         String laterRefresh = laterRotation.headers().firstValue("set-cookie").orElseThrow().split(";", 2)[0];
 
+        // An existing user signs in directly without the agreement step.
+        var returning = oauthCallback();
+        assertThat(returning.statusCode()).isEqualTo(303);
+        assertThat(returning.headers().firstValue("location")).contains("/?login=success");
+        String returningRefresh = refreshSetCookie(returning).split(";", 2)[0];
+        var returningRotation = send("POST", "/api/v1/auth/refresh", returningRefresh, null, origin(), null);
+        assertThat(data(returningRotation).path("userId").asString()).isEqualTo(Long.toString(userId));
+
         assertThat(send("DELETE", "/api/v1/users/me", null, access, null, null).statusCode()).isEqualTo(200);
         assertThat(send("GET", "/api/v1/users/me", null, access, null, null).statusCode()).isEqualTo(401);
         assertThat(send("POST", "/api/v1/auth/refresh", laterRefresh, null, origin(), null).statusCode()).isEqualTo(401);
         users.withdraw(separateAccount.getUserId());
+    }
+
+    private HttpResponse<String> oauthCallback() throws Exception {
+        var start = get("/oauth2/authorization/kakao");
+        assertThat(start.statusCode()).isEqualTo(302);
+        String location = start.headers().firstValue("location").orElseThrow();
+        String state = location.substring(location.indexOf("state=") + "state=".length()).split("&", 2)[0];
+        return get("/login/oauth2/code/kakao?code=stub-code&state=" + state);
+    }
+
+    /** The session cookie from the callback is sent by the cookie manager, like a browser. */
+    private HttpResponse<String> agree(boolean terms, boolean privacy, String origin) throws Exception {
+        return send("POST", "/api/v1/auth/agreements", null, null, origin,
+                "{\"termsAgreed\":" + terms + ",\"privacyAgreed\":" + privacy + "}");
+    }
+
+    private static String refreshSetCookie(HttpResponse<String> response) {
+        return response.headers().allValues("set-cookie").stream()
+                .filter(cookie -> cookie.startsWith("masil_refresh=")).findFirst().orElseThrow();
     }
 
     private void assertError(HttpResponse<String> response, int status, String code) throws Exception {
@@ -295,11 +342,11 @@ class RequiredFeaturesTest {
     static final class StubProvider implements AutoCloseable {
         private final HttpServer server;
         private final ClientRegistration registration;
+        private final String userId = UUID.randomUUID().toString();
 
         StubProvider() throws IOException {
             server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             String base = "http://127.0.0.1:" + server.getAddress().getPort();
-            String user = UUID.randomUUID().toString();
             server.createContext("/token", exchange -> {
                 String form = URLDecoder.decode(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8),
                         StandardCharsets.UTF_8);
@@ -310,7 +357,7 @@ class RequiredFeaturesTest {
                 }
             });
             server.createContext("/me", exchange -> respond(exchange, 200,
-                    "{\"id\":\"" + user + "\",\"kakao_account\":{\"profile\":{\"nickname\":\"새회원\"}}}"));
+                    "{\"id\":\"" + userId + "\",\"kakao_account\":{\"profile\":{\"nickname\":\"새회원\"}}}"));
             server.start();
             registration = ClientRegistration.withRegistrationId("kakao")
                     .clientId("stub").clientSecret("stub-secret").clientName("Stub")

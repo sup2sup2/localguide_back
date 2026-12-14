@@ -1,0 +1,144 @@
+package com.masil.user.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.time.LocalDateTime;
+import java.util.HashSet;
+import java.util.Optional;
+import java.util.Set;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.dao.DuplicateKeyException;
+
+import com.masil.global.exception.BusinessException;
+import com.masil.global.exception.ErrorCode;
+import com.masil.user.dao.UserDao;
+import com.masil.user.domain.User;
+
+class UserServiceSignUpTest {
+    private static final LocalDateTime AGREED_AT = LocalDateTime.of(2026, 12, 15, 10, 30);
+
+    private UserDao dao;
+    private UserService service;
+    private final Set<String> takenNicknames = new HashSet<>();
+    private User inserted;
+
+    @BeforeEach
+    void setUp() {
+        dao = mock(UserDao.class);
+        service = new UserService(dao);
+        // Behaves like the users table: a taken nickname is a unique-key violation, otherwise the row is stored.
+        doAnswer(call -> {
+            String nickname = call.getArgument(2);
+            if (!takenNicknames.add(nickname)) {
+                throw new DuplicateKeyException("duplicate nickname");
+            }
+            inserted = new User(1L, call.getArgument(0), call.getArgument(1), nickname, "USER",
+                    call.getArgument(3), call.getArgument(4), null, null);
+            return null;
+        }).when(dao).insert(anyString(), anyString(), anyString(), any(), any());
+        when(dao.findByProvider(anyString(), anyString())).thenAnswer(call -> Optional.ofNullable(inserted));
+    }
+
+    @Test
+    void storesUppercaseProviderAndAgreementTimes() {
+        User user = service.signUp("kakao", "kakao-1", "새회원", AGREED_AT, AGREED_AT.plusSeconds(1));
+
+        assertThat(user.getProvider()).isEqualTo("KAKAO");
+        assertThat(user.getProviderUserId()).isEqualTo("kakao-1");
+        assertThat(user.getTermsAgreedAt()).isEqualTo(AGREED_AT);
+        assertThat(user.getPrivacyAgreedAt()).isEqualTo(AGREED_AT.plusSeconds(1));
+    }
+
+    @Test
+    void missingOrTooShortNameFallsBackToDefault() {
+        assertThat(nicknameFor(null)).isEqualTo("마실회원");
+        assertThat(nicknameFor("")).isEqualTo("마실회원");
+        assertThat(nicknameFor("!@ #")).isEqualTo("마실회원");
+        assertThat(nicknameFor("a")).isEqualTo("마실회원");
+        assertThat(nicknameFor("ab")).isEqualTo("ab");
+    }
+
+    @Test
+    void keepsOnlyHangulLettersAndDigits() {
+        assertThat(nicknameFor("마실 user_01!")).isEqualTo("마실user01");
+    }
+
+    @Test
+    void longNameIsCutToTwelveCharacters() {
+        assertThat(nicknameFor("가나다라마바사아자차카타")).isEqualTo("가나다라마바사아자차카타");
+        assertThat(nicknameFor("가나다라마바사아자차카타파하")).isEqualTo("가나다라마바사아자차카타");
+    }
+
+    @Test
+    void suffixShortensTheBaseToStayWithinTwelveCharacters() {
+        takenNicknames.add("가나다라마바사아자차카타");
+
+        String nickname = nicknameFor("가나다라마바사아자차카타파");
+
+        assertThat(nickname).isEqualTo("가나다라마바사아자차#1").hasSize(12);
+    }
+
+    @Test
+    void twoDigitSuffixShortensTheBaseFurther() {
+        takenNicknames.add("가나다라마바사아자차카타");
+        for (int sequence = 1; sequence <= 9; sequence++) {
+            takenNicknames.add("가나다라마바사아자차#" + sequence);
+        }
+
+        String nickname = nicknameFor("가나다라마바사아자차카타");
+
+        assertThat(nickname).isEqualTo("가나다라마바사아자#10").hasSize(12);
+    }
+
+    @Test
+    void shortBaseKeepsItsFullLengthWithSuffix() {
+        takenNicknames.add("마실회원");
+
+        assertThat(nicknameFor(null)).isEqualTo("마실회원#1");
+    }
+
+    @Test
+    void existingAccountIsReturnedWithoutInsert() {
+        inserted = new User(9L, "KAKAO", "kakao-1", "기존회원", "USER", AGREED_AT, AGREED_AT, null, null);
+
+        User user = service.signUp("kakao", "kakao-1", "새회원", AGREED_AT, AGREED_AT);
+
+        assertThat(user.getUserId()).isEqualTo(9L);
+        verify(dao, never()).insert(anyString(), anyString(), anyString(), any(), any());
+    }
+
+    @Test
+    void invalidProviderUserIdIsRejected() {
+        assertThatThrownBy(() -> service.signUp("kakao", " ", "새회원", AGREED_AT, AGREED_AT))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.UNAUTHORIZED));
+        assertThatThrownBy(() -> service.findBySocial("kakao", "x".repeat(101)))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.UNAUTHORIZED));
+    }
+
+    @Test
+    void findBySocialLooksUpWithUppercaseProvider() {
+        service.findBySocial("google", "google-1");
+
+        verify(dao).findByProvider("GOOGLE", "google-1");
+    }
+
+    /** 신규 계정 하나를 가입시키고, 다음 호출에 영향을 주지 않도록 만든 닉네임은 다시 비워 둡니다. */
+    private String nicknameFor(String profileName) {
+        inserted = null;
+        String nickname = service.signUp("kakao", "kakao-1", profileName, AGREED_AT, AGREED_AT).getNickname();
+        takenNicknames.remove(nickname);
+        return nickname;
+    }
+}

@@ -45,6 +45,16 @@ public class AuthService {
         return issueRefresh(userId, UUID.randomUUID().toString(), Instant.now());
     }
 
+    /** start와 같이 새 로그인 세션을 열고, refresh 응답과 같은 형태로 Access Token도 함께 돌려줍니다. */
+    @Transactional
+    public Session open(long userId) {
+        lockUser(userId);
+        refreshTokens.deleteExpired(userId);
+        Instant now = Instant.now();
+        String refresh = issueRefresh(userId, UUID.randomUUID().toString(), now);
+        return new Session(Long.toString(userId), tokens.access(userId, now).getTokenValue(), refresh);
+    }
+
     // The session revocation below must commit even though the request ends with 401.
     @Transactional(noRollbackFor = RefreshTokenReusedException.class)
     public Session rotate(String refreshToken) {

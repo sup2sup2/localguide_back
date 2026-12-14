@@ -15,6 +15,7 @@ public enum ErrorCode {
     UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "인증이 필요합니다."),
     INVALID_REFRESH_TOKEN(HttpStatus.UNAUTHORIZED, "INVALID_REFRESH_TOKEN", "리프레시 토큰이 없거나 유효하지 않습니다."),
     REFRESH_TOKEN_REUSED(HttpStatus.UNAUTHORIZED, "REFRESH_TOKEN_REUSED", "이미 사용된 리프레시 토큰입니다. 세션이 종료되었으니 다시 로그인해 주세요."),
+    SIGNUP_SESSION_EXPIRED(HttpStatus.UNAUTHORIZED, "SIGNUP_SESSION_EXPIRED", "가입 확인 시간이 지났습니다. 소셜 로그인부터 다시 진행해 주세요."),
     FORBIDDEN(HttpStatus.FORBIDDEN, "FORBIDDEN", "접근 권한이 없습니다."),
     INVALID_ORIGIN(HttpStatus.FORBIDDEN, "INVALID_ORIGIN", "허용되지 않은 요청 출처입니다."),
     PLACE_NOT_FOUND(HttpStatus.NOT_FOUND, "PLACE_NOT_FOUND", "장소를 찾을 수 없습니다."),
