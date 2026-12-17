@@ -15,6 +15,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.masil.auth.support.RefreshTokenCookie;
+import com.masil.course.dto.MyCourseResponse;
+import com.masil.course.service.CourseService;
 import com.masil.global.web.ApiResponse;
 import com.masil.user.dto.MyPostResponse;
 import com.masil.user.dto.NicknameCheckResponse;
@@ -30,6 +32,7 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class UserController {
     private final UserService userService;
+    private final CourseService courseService;
     private final RefreshTokenCookie refreshCookie;
 
     @GetMapping("/me")
@@ -52,6 +55,11 @@ public class UserController {
     @GetMapping("/me/posts")
     public ApiResponse<List<MyPostResponse>> getMyPosts(@AuthenticationPrincipal Jwt jwt) {
         return ApiResponse.ok(userService.getMyPosts(userId(jwt)));
+    }
+
+    @GetMapping("/me/courses")
+    public ApiResponse<List<MyCourseResponse>> getMyCourses(@AuthenticationPrincipal Jwt jwt) {
+        return ApiResponse.ok(courseService.findMine(userId(jwt)));
     }
 
     @GetMapping("/me/withdrawal-preview")

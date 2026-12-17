@@ -1,0 +1,201 @@
+package com.masil.course;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.ActiveProfiles;
+
+import com.masil.auth.service.AuthService;
+import com.masil.user.service.UserService;
+
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+/** 코스 API를 실제 서버·MySQL로 한 바퀴 돌려 봅니다. 테스트 DB(MASIL_DB_PORT=23306)에서만 돌립니다. */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties =
+        "masil.auth.jwt-secret=YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXphYmNkZWY=")
+@ActiveProfiles("local")
+@EnabledIfEnvironmentVariable(named = "MASIL_RUN_MYSQL_TESTS", matches = "true")
+// Without an explicit port the local profile falls back to the development DB, which these tests write to.
+@EnabledIfEnvironmentVariable(named = "MASIL_DB_PORT", matches = "\\d+")
+class CourseApiTest {
+    @LocalServerPort
+    int port;
+
+    @Autowired
+    UserService users;
+
+    @Autowired
+    AuthService sessions;
+
+    @Autowired
+    JdbcClient jdbc;
+
+    @Autowired
+    ObjectMapper json;
+
+    private final HttpClient http = HttpClient.newHttpClient();
+    private final List<Long> userIds = new ArrayList<>();
+
+    @AfterEach
+    void cleanUp() {
+        // 회원을 지우면 코스·경유지·추천 글이 FK(ON DELETE CASCADE)로 함께 지워집니다.
+        userIds.forEach(id -> jdbc.sql("DELETE FROM users WHERE user_id = :id").param("id", id).update());
+    }
+
+    @Test
+    void courseLifecycleFollowsOwnershipAndPublicLinkRules() throws Exception {
+        long ownerId = newUser();
+        String owner = token(ownerId);
+        String other = token(newUser());
+
+        // 저장 → 작성자 조회
+        var created = send("POST", "/api/v1/courses", owner, body("첫 코스", """
+                [{"sourceType":"TOUR_API","externalPlaceId":"126081","placeName":"태종대","address":"부산 영도구",
+                  "lat":35.0517,"lng":129.0847,"legDistanceM":9800,"legDurationSec":1500},
+                 {"sourceType":"TMAP","externalPlaceId":"poi-1","placeName":"흰여울마을","lat":35.078,"lng":129.045}]
+                """));
+        assertThat(created.statusCode()).isEqualTo(200);
+        String courseId = data(created).path("courseId").asString();
+        String path = "/api/v1/courses/" + courseId;
+
+        JsonNode mine = data(send("GET", path, owner, null));
+        assertThat(mine.path("editable").asBoolean()).isTrue();
+        assertThat(mine.path("departureTime").asString()).isEqualTo("2026-12-20T09:00:00");
+        assertThat(mine.path("routePolyline").size()).isEqualTo(2);
+        assertThat(mine.path("stops").size()).isEqualTo(2);
+        assertThat(mine.path("stops").path(0).path("stopOrder").asInt()).isEqualTo(1);
+        assertThat(mine.path("stops").path(0).path("placeName").asString()).isEqualTo("태종대");
+
+        // 공개 연결이 없으면 남과 비회원에게는 없는 코스
+        assertError(send("GET", path, other, null), 404, "NOT_FOUND");
+        assertError(send("GET", path, null, null), 404, "NOT_FOUND");
+        assertError(send("PUT", path, other, body("남의 수정", "[]")), 404, "NOT_FOUND");
+        assertError(send("POST", "/api/v1/courses", null, body("비회원", "[]")), 401, "UNAUTHORIZED");
+
+        // 수정: 경유지를 통째로 바꿉니다.
+        var updated = send("PUT", path, owner, body("고친 코스", """
+                [{"sourceType":"TMAP","externalPlaceId":"poi-9","placeName":"감천문화마을","lat":35.097,"lng":129.010}]
+                """));
+        assertThat(updated.statusCode()).isEqualTo(200);
+        assertThat(data(updated).path("title").asString()).isEqualTo("고친 코스");
+        assertThat(data(updated).path("stops").size()).isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM course_stops WHERE course_id = " + courseId)).isEqualTo(1);
+
+        // 추천 글에 연결하면 공개: 출발 시각은 빼고 보여 주고, 남은 수정할 수 없습니다(403).
+        long postId = linkPost(ownerId, Long.parseLong(courseId));
+        JsonNode shared = data(send("GET", path, null, null));
+        assertThat(shared.path("editable").asBoolean()).isFalse();
+        assertThat(shared.path("departureTime").isNull()).isTrue();
+        assertThat(shared.path("stops").size()).isEqualTo(1);
+        assertError(send("PUT", path, other, body("남의 수정", "[]")), 403, "FORBIDDEN");
+        assertError(send("DELETE", path, other, null), 403, "FORBIDDEN");
+        assertError(send("DELETE", path, owner, null), 409, "COURSE_IN_USE");
+
+        // 글이 숨겨지면 다시 비공개, 그래도 연결이 남아 있으니 삭제는 409
+        jdbc.sql("UPDATE local_posts SET is_hidden = 1 WHERE post_id = :id").param("id", postId).update();
+        assertError(send("GET", path, null, null), 404, "NOT_FOUND");
+        assertError(send("DELETE", path, owner, null), 409, "COURSE_IN_USE");
+
+        // 마이페이지 목록
+        JsonNode list = data(send("GET", "/api/v1/users/me/courses", owner, null));
+        assertThat(list.size()).isEqualTo(1);
+        assertThat(list.path(0).path("courseId").asString()).isEqualTo(courseId);
+        assertThat(list.path(0).path("stopCount").asInt()).isEqualTo(1);
+
+        // 글을 지운 뒤에는 삭제할 수 있고, 경유지도 함께 지워집니다.
+        jdbc.sql("DELETE FROM local_posts WHERE post_id = :id").param("id", postId).update();
+        assertThat(send("DELETE", path, owner, null).statusCode()).isEqualTo(200);
+        assertError(send("GET", path, owner, null), 404, "NOT_FOUND");
+        assertThat(count("SELECT COUNT(*) FROM course_stops WHERE course_id = " + courseId)).isZero();
+    }
+
+    @Test
+    void invalidCourseRequestsAreRejected() throws Exception {
+        String owner = token(newUser());
+        StringBuilder eleven = new StringBuilder("[");
+        for (int i = 0; i < 11; i++) {
+            eleven.append(i == 0 ? "" : ",").append("""
+                    {"sourceType":"TMAP","externalPlaceId":"p%d","placeName":"장소","lat":35,"lng":129}""".formatted(i));
+        }
+        eleven.append("]");
+
+        assertError(send("POST", "/api/v1/courses", owner, body("열한 곳", eleven.toString())), 400, "INVALID_REQUEST");
+        assertError(send("POST", "/api/v1/courses", owner, "{\"title\":\"출발지 없음\"}"), 400, "INVALID_REQUEST");
+        assertError(send("POST", "/api/v1/courses", owner, "not json"), 400, "INVALID_REQUEST");
+        assertError(send("GET", "/api/v1/courses/abc", owner, null), 400, "INVALID_REQUEST");
+        assertThat(count("SELECT COUNT(*) FROM travel_courses WHERE user_id = " + userIds.get(0))).isZero();
+    }
+
+    private long newUser() {
+        LocalDateTime now = LocalDateTime.now();
+        long id = users.signUp("google", UUID.randomUUID().toString(), "코스회원", now, now).getUserId();
+        userIds.add(id);
+        return id;
+    }
+
+    private String token(long userId) {
+        return sessions.open(userId).getAccessToken();
+    }
+
+    private long linkPost(long userId, long courseId) {
+        jdbc.sql("""
+                INSERT INTO local_posts (user_id, region_code, post_type, content_type_id, course_id, title, content)
+                VALUES (:userId, '26200', 'COURSE', 25, :courseId, '[테스트] 코스 추천', '본문')
+                """).param("userId", userId).param("courseId", courseId).update();
+        return jdbc.sql("SELECT MAX(post_id) FROM local_posts WHERE user_id = :userId").param("userId", userId)
+                .query(Long.class).single();
+    }
+
+    private static String body(String title, String stops) {
+        return """
+                {"title":"%s","departure":{"name":"부산역","lat":35.1151,"lng":129.0415},
+                 "arrival":{"name":"해운대","lat":35.1587,"lng":129.1604},"departureTime":"2026-12-20T09:00:00",
+                 "stops":%s,"totalDistanceM":31000,"totalDurationSec":4200,
+                 "routePolyline":[[129.0415,35.1151],[129.1604,35.1587]]}
+                """.formatted(title, stops);
+    }
+
+    private long count(String sql) {
+        return jdbc.sql(sql).query(Long.class).single();
+    }
+
+    private HttpResponse<String> send(String method, String path, String token, String body) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).method(method,
+                body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body));
+        if (body != null) {
+            request.header("Content-Type", "application/json");
+        }
+        if (token != null) {
+            request.header("Authorization", "Bearer " + token);
+        }
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private JsonNode data(HttpResponse<String> response) {
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        return json.readTree(response.body()).path("data");
+    }
+
+    private void assertError(HttpResponse<String> response, int status, String code) {
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(status);
+        JsonNode body = json.readTree(response.body());
+        assertThat(body.path("success").asBoolean()).isFalse();
+        assertThat(body.path("code").asString()).isEqualTo(code);
+    }
+}

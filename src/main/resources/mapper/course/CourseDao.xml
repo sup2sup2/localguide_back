@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.masil.course.dao.CourseDao">
+    <sql id="selectCourse">
+        SELECT course_id, user_id, title, departure_name, departure_lat, departure_lng,
+               arrival_name, arrival_lat, arrival_lng, departure_time, total_distance_m, total_duration_sec,
+               route_polyline, created_at, updated_at
+        FROM travel_courses
+    </sql>
+
+    <insert id="insertCourse" useGeneratedKeys="true" keyProperty="courseId" keyColumn="course_id">
+        INSERT INTO travel_courses (user_id, title, departure_name, departure_lat, departure_lng,
+                                    arrival_name, arrival_lat, arrival_lng, departure_time,
+                                    total_distance_m, total_duration_sec, route_polyline)
+        VALUES (#{userId}, #{title}, #{departureName}, #{departureLat}, #{departureLng},
+                #{arrivalName}, #{arrivalLat}, #{arrivalLng}, #{departureTime},
+                #{totalDistanceM}, #{totalDurationSec}, #{routePolyline})
+    </insert>
+
+    <insert id="insertStops">
+        INSERT INTO course_stops (course_id, stop_order, source_type, external_place_id, place_name, address,
+                                  lat, lng, leg_distance_m, leg_duration_sec)
+        VALUES
+        <foreach collection="stops" item="s" separator=",">
+            (#{courseId}, #{s.stopOrder}, #{s.sourceType}, #{s.externalPlaceId}, #{s.placeName}, #{s.address},
+             #{s.lat}, #{s.lng}, #{s.legDistanceM}, #{s.legDurationSec})
+        </foreach>
+    </insert>
+
+    <select id="findCourse" resultType="com.masil.course.dto.CourseRow">
+        <include refid="selectCourse"/> WHERE course_id = #{courseId}
+    </select>
+
+    <!-- 수정·삭제는 같은 코스를 동시에 고치지 않도록 행을 잠그고 시작합니다. -->
+    <select id="findCourseForUpdate" resultType="com.masil.course.dto.CourseRow">
+        <include refid="selectCourse"/> WHERE course_id = #{courseId} FOR UPDATE
+    </select>
+
+    <select id="findStops" resultType="com.masil.course.dto.CourseStopResponse">
+        SELECT stop_order, source_type, external_place_id, place_name, address, lat, lng,
+               leg_distance_m, leg_duration_sec
+        FROM course_stops
+        WHERE course_id = #{courseId}
+        ORDER BY stop_order
+    </select>
+
+    <!-- 숨김이 아닌 추천 글에 연결되어 있으면 공개입니다. 가이드 모집(F601)을 만들면 공개 모집 글 조건을 OR로 추가합니다. -->
+    <select id="hasPublicLink" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM local_posts WHERE course_id = #{courseId} AND is_hidden = 0)
+    </select>
+
+    <!-- 숨김 글도 연결로 셉니다. 연결이 남아 있으면 코스를 지우지 않습니다(409). -->
+    <select id="countLinkedPosts" resultType="int">
+        SELECT COUNT(*) FROM local_posts WHERE course_id = #{courseId}
+    </select>
+
+    <update id="updateCourse">
+        UPDATE travel_courses
+        SET title = #{course.title}, departure_name = #{course.departureName},
+            departure_lat = #{course.departureLat}, departure_lng = #{course.departureLng},
+            arrival_name = #{course.arrivalName}, arrival_lat = #{course.arrivalLat},
+            arrival_lng = #{course.arrivalLng}, departure_time = #{course.departureTime},
+            total_distance_m = #{course.totalDistanceM}, total_duration_sec = #{course.totalDurationSec},
+            route_polyline = #{course.routePolyline}, updated_at = CURRENT_TIMESTAMP
+        WHERE course_id = #{courseId}
+    </update>
+
+    <delete id="deleteStops">
+        DELETE FROM course_stops WHERE course_id = #{courseId}
+    </delete>
+
+    <!-- 경유지는 FK(ON DELETE CASCADE)로 함께 지워집니다. -->
+    <delete id="deleteCourse">
+        DELETE FROM travel_courses WHERE course_id = #{courseId}
+    </delete>
+
+    <select id="findMine" resultType="com.masil.course.dto.MyCourseResponse">
+        SELECT CAST(c.course_id AS CHAR) AS course_id, c.title, c.departure_name, c.arrival_name,
+               (SELECT COUNT(*) FROM course_stops s WHERE s.course_id = c.course_id) AS stop_count,
+               c.total_duration_sec, c.created_at
+        FROM travel_courses c
+        WHERE c.user_id = #{userId}
+        ORDER BY c.created_at DESC, c.course_id DESC
+    </select>
+</mapper>
