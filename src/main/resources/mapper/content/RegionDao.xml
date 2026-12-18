@@ -20,4 +20,8 @@
             SELECT 1 FROM regions WHERE level = 2 AND region_code = #{sigunguCode} AND sido_code = #{sidoCode}
         )
     </select>
+
+    <select id="findAll" resultType="com.masil.content.dto.RegionRow">
+        SELECT region_code, sido_code, sido_name, sigungu_name, level FROM regions ORDER BY region_code
+    </select>
 </mapper>
