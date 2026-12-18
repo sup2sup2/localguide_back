@@ -27,8 +27,10 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /** 코스 API를 실제 서버·MySQL로 한 바퀴 돌려 봅니다. 테스트 DB(MASIL_DB_PORT=23306)에서만 돌립니다. */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties =
-        "masil.auth.jwt-secret=YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXphYmNkZWY=")
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+        "masil.auth.jwt-secret=YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXphYmNkZWY=",
+        // PC에 키가 설정되어 있어도 테스트에서는 실제 TMAP을 부르지 않습니다.
+        "masil.tmap.app-key="})
 @ActiveProfiles("local")
 @EnabledIfEnvironmentVariable(named = "MASIL_RUN_MYSQL_TESTS", matches = "true")
 // Without an explicit port the local profile falls back to the development DB, which these tests write to.
@@ -123,6 +125,25 @@ class CourseApiTest {
         assertThat(send("DELETE", path, owner, null).statusCode()).isEqualTo(200);
         assertError(send("GET", path, owner, null), 404, "NOT_FOUND");
         assertThat(count("SELECT COUNT(*) FROM course_stops WHERE course_id = " + courseId)).isZero();
+    }
+
+    @Test
+    void tmapEndpointsNeedLoginAndReportMissingKey() throws Exception {
+        String user = token(newUser());
+        String route = """
+                {"departure":{"lat":35.1151,"lng":129.0415},"arrival":{"lat":35.1587,"lng":129.1604},
+                 "departureTime":"2026-12-20T09:00:00",
+                 "stops":[{"lat":35.1532,"lng":129.1187},{"lat":35.0517,"lng":129.0847}]}
+                """;
+        assertError(send("GET", "/api/v1/tmap/places?keyword=cafe", null, null), 401, "UNAUTHORIZED");
+        assertError(send("POST", "/api/v1/courses/route", null, route), 401, "UNAUTHORIZED");
+        assertError(send("POST", "/api/v1/courses/optimize", null, route), 401, "UNAUTHORIZED");
+
+        assertError(send("GET", "/api/v1/tmap/places?keyword=cafe", user, null), 503, "TMAP_UNAVAILABLE");
+        assertError(send("POST", "/api/v1/courses/route", user, route), 503, "TMAP_UNAVAILABLE");
+        assertError(send("POST", "/api/v1/courses/optimize", user, route), 503, "TMAP_UNAVAILABLE");
+        assertError(send("GET", "/api/v1/tmap/places", user, null), 400, "INVALID_REQUEST");
+        assertError(send("POST", "/api/v1/courses/route", user, "{}"), 400, "INVALID_REQUEST");
     }
 
     @Test

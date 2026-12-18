@@ -28,3 +28,5 @@ masil:
     google-client-secret: ${GOOGLE_CLIENT_SECRET:}
   tour-api:
     key: ${TOUR_API_KEY:}
+  tmap:
+    app-key: ${TMAP_APP_KEY:}
