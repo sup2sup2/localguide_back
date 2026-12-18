@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.masil.content.dao.TourSyncLogDao">
+    <select id="existsSuccess" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM tour_sync_logs WHERE sync_type = #{syncType} AND status = 'SUCCESS')
+    </select>
+
+    <insert id="insertRunning" useGeneratedKeys="true" keyProperty="syncId" keyColumn="sync_id">
+        INSERT INTO tour_sync_logs (sync_type, target_date, status, started_at)
+        VALUES (#{syncType}, #{targetDate}, 'RUNNING', CURRENT_TIMESTAMP)
+    </insert>
+
+    <update id="finish">
+        UPDATE tour_sync_logs
+        SET status = #{status}, inserted_count = #{insertedCount}, updated_count = #{updatedCount},
+            hidden_count = #{hiddenCount}, error_message = #{errorMessage}, finished_at = CURRENT_TIMESTAMP
+        WHERE sync_id = #{syncId}
+    </update>
+</mapper>
