@@ -210,9 +210,27 @@ ERD는 테이블과 외래 키 관계를 요약합니다. 가입 동의 시각, 
 
 ### 채팅 · 파일 도메인 (`chat_rooms`, `chat_participants`, `chat_messages`, `files`)
 
+- **`chat_rooms`**, **`chat_participants`**, **`chat_messages`**
+
 | 테이블 | 주요 컬럼 및 제약 | 설명 |
 | --- | --- | --- |
 | `chat_rooms` | `room_id`(PK), `room_type`(`DIRECT`/`GROUP`), `recruit_id`(FK `SET NULL`), `title`, `is_read_only`(TINYINT DEFAULT 0), `created_at` | 1:1 문의방 및 모집 승인자 그룹 채팅방. 모집 글 삭제·탈퇴 시에도 방 유지 |
 | `chat_participants` | `participant_id`(PK), `room_id`(FK CASCADE, UK1), `user_id`(FK CASCADE, UK1), `last_read_message_id`(BIGINT NULL), `joined_at` | 방 참여자 목록 및 미읽음 수 계산용 커서 |
 | `chat_messages` | `message_id`(PK), `room_id`(FK CASCADE), `sender_id`(FK `users` `SET NULL`), `message_type`(`TEXT`/`IMAGE`/`FILE`/`SYSTEM`), `content`, `file_id`(FK `SET NULL`), `created_at` | 탈퇴 시 `sender_id`를 `NULL`로 설정해 메시지 보존 및 `"탈퇴한 회원"` 표기 |
-| `files` | `file_id`(PK), `uploader_id`(FK `users` `SET NULL`), `domain_type`(`LOCAL_POST`/`CHAT`), `original_name`, `stored_name`, `storage_path`, `content_type`, `file_size`, `created_at`, `pending_delete_at`(`DATETIME NULL`) | `pending_delete_at`이 설정된 파일은 다운로드를 차단합니다. 디스크 삭제가 완료되면 이 행을 정리합니다. |
+
+- **`files`**
+
+| 컬럼명 | 데이터 타입 | 제약 조건 | 설명 |
+| --- | --- | --- | --- |
+| `file_id` | `BIGINT` | `PK, AUTO_INCREMENT` | 파일 PK |
+| `uploader_id` | `BIGINT` | `NULL, FK(users.user_id) SET NULL` | 업로드한 회원 ID. 회원 행 삭제 시 `NULL` |
+| `domain_type` | `VARCHAR(20)` | `NOT NULL` | 사용 기능 (`LOCAL_POST`, `CHAT`) |
+| `original_name` | `VARCHAR(255)` | `NOT NULL` | 업로드한 원래 파일 이름 |
+| `stored_name` | `VARCHAR(100)` | `NOT NULL, UNIQUE` | 저장 파일 이름 (`UUID.확장자`) |
+| `storage_path` | `VARCHAR(500)` | `NOT NULL` | 업로드 폴더 기준 저장 위치 키 (예: `chat/2026/12/<uuid>.png`). 절대 경로는 저장하지 않음 |
+| `content_type` | `VARCHAR(100)` | `NOT NULL` | 확장자로 정한 Content-Type |
+| `file_size` | `BIGINT` | `NOT NULL` | 파일 크기(바이트) |
+| `created_at` | `DATETIME` | `NOT NULL, DEFAULT CURRENT_TIMESTAMP` | 업로드 일시 |
+| `pending_delete_at` | `DATETIME` | `NULL` | 삭제 대기 표시 일시. 값이 있으면 다운로드를 차단하고, 디스크 삭제가 끝나면 행을 삭제 |
+
+- 인덱스: `idx_files_uploader(uploader_id, domain_type)`, `idx_files_pending_delete(pending_delete_at)`
