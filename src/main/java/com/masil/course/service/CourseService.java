@@ -1,0 +1,242 @@
+package com.masil.course.service;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.masil.course.dao.CourseDao;
+import com.masil.course.dto.CourseIdResponse;
+import com.masil.course.dto.CoursePlaceRequest;
+import com.masil.course.dto.CoursePointResponse;
+import com.masil.course.dto.CourseRequest;
+import com.masil.course.dto.CourseResponse;
+import com.masil.course.dto.CourseRow;
+import com.masil.course.dto.CourseStopRequest;
+import com.masil.course.dto.CourseStopWrite;
+import com.masil.course.dto.CourseWrite;
+import com.masil.course.dto.MyCourseResponse;
+import com.masil.global.exception.BusinessException;
+import com.masil.global.exception.ErrorCode;
+
+import lombok.RequiredArgsConstructor;
+import tools.jackson.databind.ObjectMapper;
+
+/**
+ * 여행 코스 저장·조회·수정·삭제(F201)입니다.
+ * 작성자가 아니면 공개 연결(숨김이 아닌 추천 글)이 있을 때만 출발 시각을 뺀 상세를 볼 수 있고, 없으면 코스가 없는 것처럼 404입니다.
+ */
+@Service
+@RequiredArgsConstructor
+public class CourseService {
+    static final int MAX_STOPS = 10;
+    static final int MAX_POLYLINE_POINTS = 20_000;
+    private static final Set<String> SOURCE_TYPES = Set.of("TOUR_API", "TMAP");
+    private static final BigDecimal MAX_LAT = BigDecimal.valueOf(90);
+    private static final BigDecimal MAX_LNG = BigDecimal.valueOf(180);
+
+    private final CourseDao courses;
+    private final ObjectMapper json;
+
+    @Transactional
+    public CourseIdResponse create(long userId, CourseRequest request) {
+        CourseWrite course = toCourse(userId, request);
+        List<CourseStopWrite> stops = toStops(request.getStops());
+        courses.insertCourse(course);
+        insertStops(course.getCourseId(), stops);
+        return new CourseIdResponse(Long.toString(course.getCourseId()));
+    }
+
+    /** viewerId는 로그인하지 않았으면 null입니다. */
+    @Transactional(readOnly = true)
+    public CourseResponse get(Long viewerId, long courseId) {
+        CourseRow course = courses.findCourse(courseId).orElseThrow(CourseService::notFound);
+        boolean owner = viewerId != null && viewerId == course.getUserId();
+        if (!owner && !courses.hasPublicLink(courseId)) {
+            throw notFound();
+        }
+        return toResponse(course, owner);
+    }
+
+    /** 경유지는 요청 순서대로 통째로 바꿉니다. */
+    @Transactional
+    public CourseResponse update(long userId, long courseId, CourseRequest request) {
+        lockOwnCourse(userId, courseId);
+        CourseWrite course = toCourse(userId, request);
+        List<CourseStopWrite> stops = toStops(request.getStops());
+        courses.updateCourse(courseId, course);
+        courses.deleteStops(courseId);
+        insertStops(courseId, stops);
+        return toResponse(courses.findCourse(courseId).orElseThrow(CourseService::notFound), true);
+    }
+
+    /** 연결된 추천 글이 남아 있으면(숨김 글 포함) 지우지 않습니다. */
+    @Transactional
+    public void delete(long userId, long courseId) {
+        lockOwnCourse(userId, courseId);
+        if (courses.countLinkedPosts(courseId) > 0) {
+            throw new BusinessException(ErrorCode.COURSE_IN_USE);
+        }
+        courses.deleteCourse(courseId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<MyCourseResponse> findMine(long userId) {
+        return courses.findMine(userId);
+    }
+
+    /** 남의 코스는 공개 중이면 403, 아니면 있다는 것도 알리지 않도록 404입니다. */
+    private void lockOwnCourse(long userId, long courseId) {
+        CourseRow course = courses.findCourseForUpdate(courseId).orElseThrow(CourseService::notFound);
+        if (course.getUserId() == userId) {
+            return;
+        }
+        throw courses.hasPublicLink(courseId) ? new BusinessException(ErrorCode.FORBIDDEN) : notFound();
+    }
+
+    private void insertStops(long courseId, List<CourseStopWrite> stops) {
+        if (!stops.isEmpty()) {
+            courses.insertStops(courseId, stops);
+        }
+    }
+
+    private CourseResponse toResponse(CourseRow course, boolean owner) {
+        return CourseResponse.builder()
+                .courseId(Long.toString(course.getCourseId()))
+                .title(course.getTitle())
+                .editable(owner)
+                .departure(new CoursePointResponse(course.getDepartureName(), course.getDepartureLat(),
+                        course.getDepartureLng()))
+                .arrival(new CoursePointResponse(course.getArrivalName(), course.getArrivalLat(),
+                        course.getArrivalLng()))
+                .departureTime(owner ? course.getDepartureTime() : null)
+                .totalDistanceM(course.getTotalDistanceM())
+                .totalDurationSec(course.getTotalDurationSec())
+                .routePolyline(course.getRoutePolyline() == null ? null : json.readTree(course.getRoutePolyline()))
+                .stops(courses.findStops(course.getCourseId()))
+                .createdAt(course.getCreatedAt())
+                .updatedAt(course.getUpdatedAt())
+                .build();
+    }
+
+    // ---- 요청 검증·변환 (실패하면 400 INVALID_REQUEST) ----
+
+    CourseWrite toCourse(long userId, CourseRequest request) {
+        if (request == null) {
+            throw invalid();
+        }
+        CoursePlaceRequest departure = require(request.getDeparture());
+        CoursePlaceRequest arrival = require(request.getArrival());
+        LocalDateTime departureTime = require(request.getDepartureTime()).truncatedTo(ChronoUnit.SECONDS);
+        return CourseWrite.builder()
+                .userId(userId)
+                .title(text(request.getTitle(), 100))
+                .departureName(text(departure.getName(), 150))
+                .departureLat(coordinate(departure.getLat(), MAX_LAT))
+                .departureLng(coordinate(departure.getLng(), MAX_LNG))
+                .arrivalName(text(arrival.getName(), 150))
+                .arrivalLat(coordinate(arrival.getLat(), MAX_LAT))
+                .arrivalLng(coordinate(arrival.getLng(), MAX_LNG))
+                .departureTime(departureTime)
+                .totalDistanceM(nonNegative(request.getTotalDistanceM(), 0))
+                .totalDurationSec(nonNegative(request.getTotalDurationSec(), 0))
+                .routePolyline(polyline(request.getRoutePolyline()))
+                .build();
+    }
+
+    List<CourseStopWrite> toStops(List<CourseStopRequest> requests) {
+        if (requests == null) {
+            return List.of();
+        }
+        if (requests.size() > MAX_STOPS) {
+            throw invalid();
+        }
+        List<CourseStopWrite> stops = new ArrayList<>();
+        for (CourseStopRequest stop : requests) {
+            if (stop == null || !SOURCE_TYPES.contains(stop.getSourceType())) {
+                throw invalid();
+            }
+            stops.add(CourseStopWrite.builder()
+                    .stopOrder(stops.size() + 1)
+                    .sourceType(stop.getSourceType())
+                    .externalPlaceId(text(stop.getExternalPlaceId(), 50))
+                    .placeName(text(stop.getPlaceName(), 150))
+                    .address(optionalText(stop.getAddress(), 255))
+                    .lat(coordinate(stop.getLat(), MAX_LAT))
+                    .lng(coordinate(stop.getLng(), MAX_LNG))
+                    .legDistanceM(nonNegative(stop.getLegDistanceM(), null))
+                    .legDurationSec(nonNegative(stop.getLegDurationSec(), null))
+                    .build());
+        }
+        return stops;
+    }
+
+    /** [경도, 위도] 쌍 배열을 JSON 문자열로 저장합니다. 없으면 null입니다. */
+    private String polyline(List<List<Double>> points) {
+        if (points == null || points.isEmpty()) {
+            return null;
+        }
+        if (points.size() > MAX_POLYLINE_POINTS) {
+            throw invalid();
+        }
+        for (List<Double> point : points) {
+            if (point == null || point.size() != 2 || point.contains(null)
+                    || Math.abs(point.get(0)) > 180 || Math.abs(point.get(1)) > 90) {
+                throw invalid();
+            }
+        }
+        return json.writeValueAsString(points);
+    }
+
+    private static String text(String value, int max) {
+        String stripped = value == null ? "" : value.strip();
+        if (stripped.isEmpty() || stripped.codePointCount(0, stripped.length()) > max) {
+            throw invalid();
+        }
+        return stripped;
+    }
+
+    private static String optionalText(String value, int max) {
+        return value == null || value.isBlank() ? null : text(value, max);
+    }
+
+    /** DECIMAL(10,7)·(11,7)에 맞게 소수 7자리로 반올림합니다. 범위를 넘으면 400입니다. */
+    private static BigDecimal coordinate(BigDecimal value, BigDecimal limit) {
+        if (value == null || value.abs().compareTo(limit) > 0) {
+            throw invalid();
+        }
+        return value.setScale(7, RoundingMode.HALF_UP);
+    }
+
+    private static Integer nonNegative(Integer value, Integer whenMissing) {
+        if (value == null) {
+            return whenMissing;
+        }
+        if (value < 0) {
+            throw invalid();
+        }
+        return value;
+    }
+
+    private static <T> T require(T value) {
+        if (Objects.isNull(value)) {
+            throw invalid();
+        }
+        return value;
+    }
+
+    private static BusinessException invalid() {
+        return new BusinessException(ErrorCode.INVALID_REQUEST);
+    }
+
+    private static BusinessException notFound() {
+        return new BusinessException(ErrorCode.NOT_FOUND);
+    }
+}

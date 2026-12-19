@@ -9,8 +9,9 @@ Masil의 관광 정보·현지인 추천 조회와 회원 API를 제공하는 Sp
 | F101 관광 정보·추천 조회 | 통합 목록(12건 고정, `page` 1~1000), 최신순·이름순·좋아요순, 관광지 상세 조회와 설명 캐시 |
 | F102 검색·필터 | 출처(`ALL`·`TOUR`·`LOCAL`), 법정동 시/도·시/군/구 코드, 콘텐츠 유형 8종, 제목·주소 키워드 검색 |
 | F103 회원 관리 | 소셜 로그인 후 가입, 닉네임 중복 확인·변경, 탈퇴 전 삭제 건수 조회, 회원·추천 글·로그인 세션 삭제 |
-| F104 마이페이지 API | 내 정보와 내 추천 콘텐츠 조회. 현지인 인증과 그 밖의 활동 목록은 각 기능과 연동 예정 |
+| F104 마이페이지 API | 내 정보, 내 추천 콘텐츠, 내 여행 코스 조회. 현지인 인증과 그 밖의 활동 목록은 각 기능과 연동 예정 |
 | F105 로그인 작업본 | 카카오·구글 OAuth 진입과 콜백, 신규 사용자 가입 동의(`POST /api/v1/auth/agreements`), JWT 발급·갱신·로그아웃. 모의 OAuth로 검증했으며 실제 제공자 연동은 검증하지 않음 |
+| F201 여행 코스 (1단계) | 코스·경유지(최대 10개) 저장·상세·수정·삭제, 작성자·공개 연결 기준 조회 권한, 연결 글이 있으면 삭제 거부. TMAP 장소 검색·순서 최적화·경로 조회는 2단계 |
 | F1001-A TourAPI 최초 적재 | 전국 8개 콘텐츠 유형 목록을 `tour_spots`에 한 번 적재(실행 방법은 아래 TourAPI 항목), 실행 이력은 `tour_sync_logs`. 테스트 DB에서 약 5만 건 적재를 확인함 |
 
 ## 로컬 실행
@@ -51,7 +52,9 @@ $env:SPRING_PROFILES_ACTIVE = 'local'
 
 - 모든 `/api/v1/**` 응답은 `{ "success", "code", "message", "data" }` 형식입니다. 성공하면 `success: true`, `code: "OK"`이고 결과는 `data`에 있습니다. 응답의 ID는 문자열입니다.
 - 목록의 `size`는 생략하거나 `12`만 허용하고, `page`는 1~1000입니다. 범위를 벗어나거나 지역 마스터에 없는 `sidoCode`·`sigunguCode`, 서로 다른 지역 조합을 보내면 400을 반환합니다.
-- 회원 API는 `/api/v1/users/me`(내 정보), `/api/v1/users/check-nickname`(닉네임 확인), `/api/v1/users/me/nickname`(변경), `/api/v1/users/me/posts`(내 추천 글)입니다.
+- 회원 API는 `/api/v1/users/me`(내 정보), `/api/v1/users/check-nickname`(닉네임 확인), `/api/v1/users/me/nickname`(변경), `/api/v1/users/me/posts`(내 추천 글), `/api/v1/users/me/courses`(내 여행 코스)입니다.
+- 여행 코스는 `POST /api/v1/courses`로 저장하고 `GET`·`PUT`·`DELETE /api/v1/courses/{courseId}`로 조회·수정·삭제합니다. 경유지는 배열 순서가 방문 순서이고, 수정하면 경유지를 통째로 바꿉니다. 거리·시간·경로 좌표(`routePolyline`, `[경도, 위도]` 쌍 배열)는 프런트가 경로 조회 결과를 그대로 보냅니다.
+- 코스 상세는 작성자에게 전체를 보여 줍니다. 남(비회원 포함)에게는 숨김이 아닌 추천 글에 연결된 코스만 출발 시각을 빼고 보여 주고, 아니면 `404`입니다. 남이 공개 코스를 수정·삭제하면 `403`, 추천 글(숨김 글 포함)에 연결된 코스를 지우면 `409 COURSE_IN_USE`입니다.
 - 회원 탈퇴(`DELETE /api/v1/users/me`)는 회원의 추천 글과 로그인 세션(refresh token)을 함께 삭제합니다. 삭제 건수는 `GET /api/v1/users/me/withdrawal-preview`로 미리 확인합니다. (기능 문서에는 없는 보조 API입니다.)
 - `POST /api/v1/auth/refresh`는 한 번에 하나만 보내야 합니다. 여러 탭을 포함해 갱신 요청을 직렬화하지 않으면 동시 갱신이 refresh token 재사용으로 판정되어 해당 로그인 세션 전체가 폐기되고 401이 반환됩니다.
 - 리버스 프록시 뒤에서 실행할 때는 프록시가 내부 주소(사설 대역·루프백)에서 접속하고 `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port`를 보내야 합니다. 프록시는 클라이언트가 보낸 같은 이름의 헤더를 지우고 자기 값으로 덮어써야 합니다. 이 값으로 refresh·logout·agreements의 Origin 검사와 OAuth `redirect_uri`가 공개 주소를 기준으로 동작합니다.
@@ -64,6 +67,7 @@ $env:SPRING_PROFILES_ACTIVE = 'local'
   - 지역은 TourAPI 법정동 코드(`lDongRegnCd` + `lDongSignguCd`)로 연결하고, 지역 마스터에 없으면 주소로 찾습니다. 시/도도 알 수 없는 항목(주로 주소가 없는 여행코스)은 저장하지 않고 이력에 건수만 남깁니다.
   - 목록 응답에는 표출 중인 항목만 오므로 최초 적재는 숨김(`show_flag = 0`) 처리를 하지 않습니다. 매일 03:00 변경분 동기화(F1001-B)는 아직 없습니다.
 - **소셜 로그인** — 카카오는 `KAKAO_CLIENT_ID`와 `KAKAO_CLIENT_SECRET`, 구글은 `GOOGLE_CLIENT_ID`와 `GOOGLE_CLIENT_SECRET`을 실행 환경에 설정합니다. 제공자를 켜려면 무작위 32바이트 이상을 Base64로 인코딩한 `MASIL_JWT_SECRET`이 필요합니다. 기존 Vue 프록시를 쓰는 경우 제공자 콘솔에 `http://localhost:5173/login/oauth2/code/kakao` 또는 `http://localhost:5173/login/oauth2/code/google`을 등록합니다. 카카오는 콘솔에서 닉네임 동의항목을 켜야 닉네임을 받을 수 있고, 켜지 않으면 닉네임이 기본값 `마실회원`(중복이면 `마실회원#1`처럼 접미사)으로 만들어집니다. 회원·토큰 스키마, 콜백 주소, 쿠키 규칙은 로그인 담당 브랜치와 맞춰야 합니다.
+- **여행 코스(F201)** — TMAP 장소 검색(`/tmap/places`), 순서 최적화(`/courses/optimize`), 경로 조회(`/courses/route`)는 TMAP 앱 키가 필요한 2단계 작업입니다. 가이드 모집 글(F601)이 생기면 공개 모집 글 연결도 코스 공개 조건과 삭제 거부 조건에 더해야 합니다.
 - **회원·마이페이지** — 현지인 인증 상태와 나머지 활동 목록(코스·모집 글·참여 신청)을 각 기능 API에 연결해야 합니다. 탈퇴 시 진행 중 모집 취소와 채팅 데이터 보존은 관련 기능과 연동해야 합니다.
 - **지역 데이터·DB 변경** — `V4`가 기존 테이블을 `docs/database.md`의 이름(`users`, `refresh_tokens`, `tour_spots`, `local_posts`, `regions`)으로 바꿉니다. `regions`에는 공공데이터포털 '국토교통부_전국 법정동'(2026-07-29 파일) 기준 시/도 16개와 시/군/구 256개가 들어 있습니다. 2026-06-30 광주광역시·전라남도 통합으로 두 지역은 `12`(전남광주통합특별시)입니다. 구가 있는 시(수원시 등)는 구 단위(`수원시 장안구`)로만 고릅니다. 이전 데이터는 지역 이름으로 시/군/구에 연결하고, 찾지 못하면 시/도에 연결합니다. 로컬 샘플은 `db/local/R__local_samples.sql`(반복 실행 마이그레이션)에 있습니다.
 
@@ -101,7 +105,7 @@ $env:MASIL_RUN_MYSQL_TESTS = 'true'
 
 | code | status | 발생 상황 |
 | --- | --- | --- |
-| `INVALID_REQUEST` | 400 | 파라미터 타입 오류, 필수 값 누락, 읽을 수 없는 요청 본문 |
+| `INVALID_REQUEST` | 400 | 파라미터 타입 오류, 필수 값 누락, 읽을 수 없는 요청 본문, 코스 입력값(길이·좌표 범위·경유지 10개 초과 등) 오류 |
 | `INVALID_PAGE_REQUEST` | 400 | 목록 조회의 page·size·source·sort·contentTypeId·지역 코드 조건 오류 |
 | `KEYWORD_TOO_LONG` | 400 | 검색어가 100자 초과 |
 | `INVALID_NICKNAME` | 400 | 닉네임이 한글·영문·숫자 2~12자 형식이 아님 |
@@ -112,7 +116,7 @@ $env:MASIL_RUN_MYSQL_TESTS = 'true'
 | `FORBIDDEN` | 403 | 권한 없음 |
 | `INVALID_ORIGIN` | 403 | 쿠키 엔드포인트의 Origin 불일치 |
 | `PLACE_NOT_FOUND` | 404 | 없거나 비공개인 장소 |
-| `NOT_FOUND` | 404 | 존재하지 않는 경로 |
+| `NOT_FOUND` | 404 | 존재하지 않는 경로, 없거나 볼 수 없는(공개 연결이 없는 남의) 여행 코스 |
 | `METHOD_NOT_ALLOWED` | 405 | 지원하지 않는 HTTP 메서드 |
 | `NOT_ACCEPTABLE` | 406 | 요청한 Accept 형식을 제공할 수 없음 |
 | `PAYLOAD_TOO_LARGE` | 413 | 요청 본문(멀티파트 업로드)이 허용 크기 초과 |
@@ -120,6 +124,7 @@ $env:MASIL_RUN_MYSQL_TESTS = 'true'
 | `MEMBER_MISMATCH` | 409 | 로그아웃 `X-Masil-Member`와 토큰의 회원이 다름 |
 | `DUPLICATE_NICKNAME` | 409 | 이미 사용 중인 닉네임 |
 | `NICKNAME_GENERATION_FAILED` | 409 | 가입 시 사용 가능한 닉네임을 만들지 못함 |
+| `COURSE_IN_USE` | 409 | 추천 글(숨김 글 포함)에 연결된 코스 삭제 시도 |
 | `INTERNAL_ERROR` | 500 | 처리되지 않은 서버 오류 |
 
 ## 커밋 메시지
