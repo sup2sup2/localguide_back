@@ -1,6 +1,10 @@
 spring:
   application:
     name: masil
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 100MB
 
 server:
   # Behind a reverse proxy on an internal address, Tomcat's RemoteIpValve applies
@@ -30,3 +34,5 @@ masil:
     key: ${TOUR_API_KEY:}
   tmap:
     app-key: ${TMAP_APP_KEY:}
+  file:
+    upload-dir: ${MASIL_FILE_UPLOAD_DIR:./uploads}

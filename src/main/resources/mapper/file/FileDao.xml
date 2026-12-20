@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.masil.file.dao.FileDao">
+    <sql id="selectFile">
+        SELECT file_id, uploader_id, domain_type, original_name, stored_name, storage_path, content_type,
+               file_size, created_at, pending_delete_at
+        FROM files
+    </sql>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="fileId" keyColumn="file_id">
+        INSERT INTO files (uploader_id, domain_type, original_name, stored_name, storage_path, content_type,
+                           file_size)
+        VALUES (#{uploaderId}, #{domainType}, #{originalName}, #{storedName}, #{storagePath}, #{contentType},
+                #{fileSize})
+    </insert>
+
+    <select id="findById" resultType="com.masil.file.domain.StoredFile">
+        <include refid="selectFile"/> WHERE file_id = #{fileId}
+    </select>
+
+    <!-- 사용 확인·삭제 대기 표시는 같은 파일을 동시에 다루지 않도록 행을 잠급니다. -->
+    <select id="findByIdsForUpdate" resultType="com.masil.file.domain.StoredFile">
+        <include refid="selectFile"/>
+        WHERE file_id IN
+        <foreach collection="fileIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY file_id
+        FOR UPDATE
+    </select>
+
+    <select id="findByUploaderForUpdate" resultType="com.masil.file.domain.StoredFile">
+        <include refid="selectFile"/>
+        WHERE uploader_id = #{uploaderId} AND domain_type = #{domainType}
+        ORDER BY file_id
+        FOR UPDATE
+    </select>
+
+    <!-- 이미 삭제 대기인 파일은 처음 표시한 시각을 유지합니다. -->
+    <update id="markPendingDelete">
+        UPDATE files
+        SET pending_delete_at = COALESCE(pending_delete_at, CURRENT_TIMESTAMP)
+        WHERE file_id IN
+        <foreach collection="fileIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </update>
+
+    <!-- 디스크 삭제를 다시 시도할 대상입니다. 오래된 것부터 가져옵니다. -->
+    <select id="findPendingDelete" resultType="com.masil.file.domain.StoredFile">
+        <include refid="selectFile"/>
+        WHERE pending_delete_at IS NOT NULL
+        ORDER BY pending_delete_at, file_id
+        LIMIT #{limit}
+    </select>
+
+    <!-- 디스크 삭제를 마친 삭제 대기 파일만 지웁니다. -->
+    <delete id="deletePending">
+        DELETE FROM files WHERE file_id = #{fileId} AND pending_delete_at IS NOT NULL
+    </delete>
+</mapper>

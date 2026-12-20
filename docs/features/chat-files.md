@@ -13,8 +13,32 @@
 
 ## 정책
 
-- 파일 저장은 `FileStorageService` 인터페이스로 분리해 나중에 S3 등으로 바꿀 수 있게 합니다. 추천 사진(`local-posts.md`)과 채팅 첨부에서 같이 씁니다.
+- 파일 저장은 `FileStorageService` 인터페이스로 분리해 나중에 S3 등으로 바꿀 수 있게 합니다. 이 인터페이스는 `file` 패키지 내부용입니다.
+- 다른 기능(추천 사진 `local-posts.md`, 채팅, 회원 탈퇴)은 `FileService`(`com.masil.file.service`)의 아래 공개 메서드를 부릅니다.
+  - `findFile(fileId)`: 메타데이터 조회. 삭제 대기 파일도 돌려주므로 필요하면 `isPendingDelete()`를 봅니다.
+  - `requireUsable(fileId, ownerId, domainType)`, `requireUsable(fileIds, ownerId, domainType)`: 글·메시지에 붙이기 전에 쓸 수 있는 파일인지 확인하고, 호출한 트랜잭션이 끝날 때까지 행을 잠급니다. 업로더 본인이 아니거나, `domainType`이 다르거나, 삭제 대기이거나, 없으면 `404 FILE_NOT_FOUND`입니다. 목록은 요청 순서대로 돌려주고, 빈 목록은 빈 목록, 같은 `fileId`가 두 번 있으면 `400 INVALID_REQUEST`입니다.
+  - `markForDeletion(fileIds)`: 삭제 대기로 표시하고 커밋되면 디스크 파일과 행을 지웁니다(아래 "파일 삭제 흐름"). 없는 `fileId`는 건너뜁니다.
+  - `markForDeletionByUploader(uploaderId, domainType)`: 그 회원이 올린 `domainType` 파일을 모두 `markForDeletion`과 같은 방식으로 처리합니다. 회원 탈퇴에서 회원 행을 지우기 전에 같은 트랜잭션 안에서 부릅니다.
+- **F801 업로드 검증**
+  - 허용 확장자는 `domainType`마다 다릅니다. `LOCAL_POST`는 `jpg`, `jpeg`, `png`, `gif`, `webp`이고, `CHAT`은 여기에 `pdf`, `txt`, `zip`을 더합니다.
+  - 확장자는 파일 이름의 마지막 점 뒤를 소문자로 바꿔 비교합니다. 확장자가 없거나 허용하지 않으면 `UNSUPPORTED_FILE_TYPE`입니다.
+  - 저장하는 Content-Type은 클라이언트가 보낸 값이 아니라 확장자로 정합니다.
+  - 크기는 파일당 10MB, 요청당 100MB까지입니다.
+  - 원래 파일 이름은 경로 부분(마지막 `/`, `\` 앞)과 제어 문자를 빼고 앞뒤 공백을 지운 뒤 기록합니다. 255자를 넘으면 255자로 자르고, 이때 확장자(점 포함 16자 이하)는 남깁니다. 정리한 뒤 이름이 비면 `UNSUPPORTED_FILE_TYPE`입니다.
+- **F801 저장 방식**
+  - 저장 파일 이름은 `UUID.확장자`입니다. 저장 위치 키 `<domainType 소문자>/<yyyy>/<MM>/<UUID.확장자>`(예: `chat/2026/12/<uuid>.png`)를 `files.storage_path`에 기록합니다. 키는 업로드 폴더 기준 상대 경로이고 절대 경로는 저장하지 않습니다.
+  - 업로드 폴더는 `masil.file.upload-dir`(환경 변수 `MASIL_FILE_UPLOAD_DIR`, 기본 `./uploads`)입니다.
+- **F801 다운로드 권한**
+  - 다운로드 API는 비회원도 호출할 수 있고, 권한은 서버가 `domainType`별로 확인합니다.
+  - 현재는 `LOCAL_POST`, `CHAT` 모두 업로더 본인만 받을 수 있습니다.
+  - 숨김이 아닌 추천 글에 연결된 사진(`LOCAL_POST`)의 공개 다운로드와 채팅방 참여자(`CHAT`)의 다운로드는 `local_post_images`, `chat_participants` 테이블이 생기면 `FileAccessPolicy`에 추가할 예정입니다.
+  - 남의 파일, 비회원 요청, 삭제 대기 파일, 없는 파일은 파일이 있는지 알리지 않도록 모두 `404 FILE_NOT_FOUND`입니다. `files` 행은 있으나 디스크에 파일이 없을 때도 `404 FILE_NOT_FOUND`입니다(서버 로그에 경고를 남김).
+- **F801 파일 삭제 흐름**
+  - 삭제할 파일에 삭제 대기(`pending_delete_at`)를 표시해 바로 다운로드를 막습니다.
+  - 트랜잭션이 커밋되면 디스크 파일을 지우고 `files` 행을 삭제합니다. 롤백되면 표시도 취소되고 아무것도 지우지 않습니다.
+  - 디스크 삭제가 실패하면 행과 삭제 대기 표시를 남깁니다. `FileCleanupService.retryPendingDeletes`로 다시 정리하며, 이때 디스크에 파일이 없으면 삭제된 것으로 봅니다. 재시도를 자동으로 실행하는 스케줄러는 아직 없습니다.
 - 회원 탈퇴 시 채팅 보존 예외(작성자 익명화, 1:1 방 읽기 전용)와 파일 삭제 규칙은 `users.md` "회원 탈퇴 정책"을 따릅니다.
+  - 임시 예외: F701(채팅) 전까지 탈퇴 시 파일 정리(`markForDeletionByUploader`)는 `LOCAL_POST` 파일만 대상으로 합니다. 탈퇴 회원의 `CHAT` 업로드는 `chat_messages`가 생겨 메시지에 연결되지 않은 업로드를 가릴 수 있을 때 정리 대상에 넣습니다.
 
 ## 관련 화면
 
@@ -32,8 +56,8 @@
 | `GET` | `/api/v1/chat/rooms/{roomId}/messages` | 참여자 | 채팅방 메시지 이력 조회 (`cursor`, `size`) |
 | `PATCH` | `/api/v1/chat/rooms/{roomId}/read` | 참여자 | 마지막 읽은 메시지 위치(`lastReadMessageId`) 갱신 |
 | `DELETE` | `/api/v1/chat/rooms/{roomId}/leave` | 참여자 | 채팅방 나가기 (남은 회원이 없는 1:1 읽기전용 방이면 방·메시지 최종 삭제) |
-| `POST` | `/api/v1/files` | 회원 | 이미지·파일 업로드 (`domainType`: `LOCAL_POST`/`CHAT`, 확장자·용량 검증 후 로컬 저장) |
-| `GET` | `/api/v1/files/{fileId}/download` | 권한 보유자 | 삭제 대기 파일은 접근을 차단. 공개 추천 이미지 여부 또는 채팅방 참여 권한 검증 후 스트리밍 |
+| `POST` | `/api/v1/files` | 회원 | 이미지·파일 업로드. `multipart/form-data`로 `file`과 `domainType`(`LOCAL_POST`/`CHAT`)을 보냄. 확장자·용량 검증 후 로컬 저장. 응답 `data`: `{ fileId(문자열), domainType, originalName, contentType, fileSize }`. 오류: 빈 파일 `400 EMPTY_FILE`, 허용하지 않는 확장자 `400 UNSUPPORTED_FILE_TYPE`, 크기 초과 `413 PAYLOAD_TOO_LARGE`, `file` 파트 없음 `400 INVALID_REQUEST`, `domainType`이 없거나 잘못된 값 `400 INVALID_REQUEST`, `multipart/form-data`가 아님 `415 UNSUPPORTED_MEDIA_TYPE` |
+| `GET` | `/api/v1/files/{fileId}/download` | 권한 보유자 (비회원 호출 가능) | 권한 확인 후 파일 내용을 `Content-Disposition: attachment`(UTF-8 파일 이름)로 응답. 현재는 업로더 본인만 받을 수 있고, 공개 추천 이미지·채팅방 참여자 권한은 추가 예정. 남의 파일·비회원·삭제 대기·없는 파일, DB 행은 있으나 디스크에 파일이 없음은 `404 FILE_NOT_FOUND` |
 
 ## WebSocket (STOMP)
 
