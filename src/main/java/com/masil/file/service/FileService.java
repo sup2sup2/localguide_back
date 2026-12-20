@@ -1,0 +1,257 @@
+package com.masil.file.service;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.time.YearMonth;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.web.multipart.MultipartFile;
+
+import com.masil.file.dao.FileDao;
+import com.masil.file.domain.FileDomainType;
+import com.masil.file.domain.StoredFile;
+import com.masil.file.dto.FileDownload;
+import com.masil.file.dto.FileUploadResponse;
+import com.masil.file.dto.FileWrite;
+import com.masil.global.exception.BusinessException;
+import com.masil.global.exception.ErrorCode;
+
+import lombok.extern.slf4j.Slf4j;
+
+/**
+ * 파일 업로드·권한 다운로드(F801)와 다른 기능이 쓰는 파일 공통 기능입니다.
+ *
+ * <p>다른 기능(추천 사진, 채팅, 회원 탈퇴)에서 쓰는 공개 메서드:
+ * <ul>
+ *   <li>{@link #findFile(long)}: 메타데이터 조회</li>
+ *   <li>{@link #requireUsable(long, long, FileDomainType)}, {@link #requireUsable(List, long, FileDomainType)}:
+ *       글·메시지에 붙이기 전에 쓸 수 있는 파일인지 확인</li>
+ *   <li>{@link #markForDeletion(Collection)}, {@link #markForDeletionByUploader(long, FileDomainType)}:
+ *       삭제 대기 표시 후 커밋되면 디스크·행 정리</li>
+ * </ul>
+ *
+ * <p>남의 파일·삭제 대기 파일·없는 파일은 있는지조차 알리지 않도록 모두 404 FILE_NOT_FOUND입니다.
+ */
+@Slf4j
+@Service
+public class FileService {
+    static final long MAX_FILE_SIZE = 10L * 1024 * 1024;
+
+    private final FileDao files;
+    private final FileStorageService storage;
+    private final FileCleanupService cleanup;
+    private final Map<FileDomainType, FileAccessPolicy> policies = new EnumMap<>(FileDomainType.class);
+
+    /** policies는 domainType별 다운로드 권한 규칙 빈 목록입니다. 같은 domainType이 둘이면 시작하지 않습니다. */
+    public FileService(FileDao files, FileStorageService storage, FileCleanupService cleanup,
+                       List<FileAccessPolicy> policies) {
+        this.files = files;
+        this.storage = storage;
+        this.cleanup = cleanup;
+        for (FileAccessPolicy policy : policies) {
+            if (this.policies.put(policy.domainType(), policy) != null) {
+                throw new IllegalStateException("Duplicate file access policy: " + policy.domainType());
+            }
+        }
+    }
+
+    // ---- API ----
+
+    /**
+     * 파일을 검증해 저장하고 메타데이터를 기록합니다. 확장자는 domainType별 허용 목록, 크기는 파일당 10MB입니다.
+     * DB 기록이 롤백되면 저장한 디스크 파일도 지웁니다.
+     */
+    @Transactional
+    public FileUploadResponse upload(long uploaderId, FileDomainType domainType, MultipartFile file) {
+        if (domainType == null || file == null) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        }
+        if (file.isEmpty()) {
+            throw new BusinessException(ErrorCode.EMPTY_FILE);
+        }
+        if (file.getSize() > MAX_FILE_SIZE) {
+            throw new BusinessException(ErrorCode.PAYLOAD_TOO_LARGE);
+        }
+        String originalName = FileNames.clean(file.getOriginalFilename());
+        String extension = FileNames.extension(originalName, domainType);
+        String storedName = UUID.randomUUID() + "." + extension;
+        YearMonth month = YearMonth.now();
+        String key = "%s/%04d/%02d/%s".formatted(domainType.name().toLowerCase(Locale.ROOT),
+                month.getYear(), month.getMonthValue(), storedName);
+
+        try (InputStream content = file.getInputStream()) {
+            storage.store(key, content);
+        } catch (IOException ex) {
+            throw new UncheckedIOException(ex);
+        }
+        deleteOnRollback(key);
+
+        FileWrite write = FileWrite.builder()
+                .uploaderId(uploaderId)
+                .domainType(domainType)
+                .originalName(originalName)
+                .storedName(storedName)
+                .storagePath(key)
+                .contentType(FileNames.contentType(extension))
+                .fileSize(file.getSize())
+                .build();
+        files.insert(write);
+        return new FileUploadResponse(Long.toString(write.getFileId()), domainType.name(), write.getOriginalName(),
+                write.getContentType(), write.getFileSize());
+    }
+
+    /**
+     * 다운로드할 파일을 권한 확인 후 돌려줍니다. viewerId는 로그인하지 않았으면 null입니다.
+     * 삭제 대기 파일은 막고, 나머지는 domainType별 {@link FileAccessPolicy}로 확인합니다.
+     */
+    @Transactional(readOnly = true)
+    public FileDownload download(Long viewerId, long fileId) {
+        StoredFile file = files.findById(fileId).orElseThrow(FileService::notFound);
+        FileAccessPolicy policy = policies.get(file.getDomainType());
+        if (file.isPendingDelete() || policy == null || !policy.canDownload(file, viewerId)) {
+            throw notFound();
+        }
+        try {
+            return new FileDownload(storage.load(file.getStoragePath()), file.getOriginalName(),
+                    file.getContentType(), file.getFileSize());
+        } catch (UncheckedIOException | IllegalArgumentException ex) {
+            log.warn("Stored file is missing. fileId={}, path={}", fileId, file.getStoragePath(), ex);
+            throw notFound();
+        }
+    }
+
+    // ---- 다른 기능에서 쓰는 공개 메서드 ----
+
+    /** 파일 메타데이터를 조회합니다. 삭제 대기 파일도 돌려주므로 필요하면 {@link StoredFile#isPendingDelete()}를 봅니다. */
+    @Transactional(readOnly = true)
+    public Optional<StoredFile> findFile(long fileId) {
+        return files.findById(fileId);
+    }
+
+    /**
+     * 파일을 ownerId의 domainType 기능에 붙일 수 있는지 확인합니다. 호출한 트랜잭션이 끝날 때까지 행을 잠급니다.
+     * 업로더 본인이 아니거나, domainType이 다르거나, 삭제 대기이거나, 없으면 404 FILE_NOT_FOUND입니다.
+     */
+    @Transactional
+    public StoredFile requireUsable(long fileId, long ownerId, FileDomainType domainType) {
+        return requireUsable(List.of(fileId), ownerId, domainType).get(0);
+    }
+
+    /**
+     * 여러 파일을 한 번에 {@link #requireUsable(long, long, FileDomainType)}로 확인하고 요청 순서대로 돌려줍니다.
+     * 빈 목록은 빈 목록을 돌려주고, 같은 fileId가 두 번 있으면 400 INVALID_REQUEST입니다.
+     */
+    @Transactional
+    public List<StoredFile> requireUsable(List<Long> fileIds, long ownerId, FileDomainType domainType) {
+        // List.of()는 contains(null)에서 예외가 나므로 직접 확인합니다.
+        if (fileIds == null || domainType == null || fileIds.stream().anyMatch(Objects::isNull)) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        }
+        if (fileIds.isEmpty()) {
+            return List.of();
+        }
+        if (new HashSet<>(fileIds).size() != fileIds.size()) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        }
+        Map<Long, StoredFile> found = new HashMap<>();
+        for (StoredFile file : files.findByIdsForUpdate(fileIds)) {
+            found.put(file.getFileId(), file);
+        }
+        List<StoredFile> result = new ArrayList<>(fileIds.size());
+        for (Long fileId : fileIds) {
+            StoredFile file = found.get(fileId);
+            if (file == null || file.isPendingDelete() || file.getDomainType() != domainType
+                    || !file.isUploadedBy(ownerId)) {
+                throw notFound();
+            }
+            result.add(file);
+        }
+        return result;
+    }
+
+    /**
+     * 파일들을 삭제 대기로 표시해 바로 다운로드를 막고, 호출한 트랜잭션이 커밋되면 디스크 파일과 행을 지웁니다.
+     * 롤백되면 표시도 취소되고 아무것도 지우지 않습니다. 없는 fileId는 건너뜁니다.
+     * 디스크 삭제가 실패한 파일은 삭제 대기로 남아 {@link FileCleanupService#retryPendingDeletes()}에서 다시 정리됩니다.
+     *
+     * @return 삭제 대기로 표시한 파일 수(이미 삭제 대기였던 파일 포함)
+     */
+    @Transactional
+    public int markForDeletion(Collection<Long> fileIds) {
+        if (fileIds == null || fileIds.isEmpty()) {
+            return 0;
+        }
+        List<Long> ids = new ArrayList<>(new LinkedHashSet<>(fileIds));
+        ids.remove(null);
+        if (ids.isEmpty()) {
+            return 0;
+        }
+        return markAndPurge(files.findByIdsForUpdate(ids));
+    }
+
+    /**
+     * uploaderId가 올린 domainType 파일을 모두 {@link #markForDeletion(Collection)}과 같은 방식으로 삭제 대기로 표시합니다.
+     * 회원 탈퇴에서 회원 행을 지우기 전에(uploader_id가 NULL이 되기 전에) 같은 트랜잭션 안에서 부릅니다.
+     *
+     * <p>TODO(F701): CHAT은 보존되는 메시지가 참조하는 첨부를 남겨야 하므로, chat_messages가 생기면
+     * 메시지에 연결되지 않은 업로드만 고르도록 바꿉니다. 그 전까지 탈퇴에서는 LOCAL_POST만 넘기세요.
+     *
+     * @return 삭제 대기로 표시한 파일 수
+     */
+    @Transactional
+    public int markForDeletionByUploader(long uploaderId, FileDomainType domainType) {
+        if (domainType == null) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        }
+        return markAndPurge(files.findByUploaderForUpdate(uploaderId, domainType));
+    }
+
+    private int markAndPurge(List<StoredFile> targets) {
+        if (targets.isEmpty()) {
+            return 0;
+        }
+        files.markPendingDelete(targets.stream().map(StoredFile::getFileId).toList());
+        cleanup.purgeAfterCommit(targets);
+        return targets.size();
+    }
+
+    /** 업로드 트랜잭션이 롤백되면 이미 저장한 디스크 파일을 지웁니다. */
+    private void deleteOnRollback(String key) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status == STATUS_COMMITTED) {
+                    return;
+                }
+                try {
+                    storage.delete(key);
+                } catch (RuntimeException ex) {
+                    log.warn("Orphan upload could not be deleted. path={}", key, ex);
+                }
+            }
+        });
+    }
+
+    private static BusinessException notFound() {
+        return new BusinessException(ErrorCode.FILE_NOT_FOUND);
+    }
+}

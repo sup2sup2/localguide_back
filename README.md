@@ -12,6 +12,7 @@ Masil의 관광 정보·현지인 추천 조회와 회원 API를 제공하는 Sp
 | F104 마이페이지 API | 내 정보, 내 추천 콘텐츠, 내 여행 코스 조회. 현지인 인증과 그 밖의 활동 목록은 각 기능과 연동 예정 |
 | F105 로그인 작업본 | 카카오·구글 OAuth 진입과 콜백, 신규 사용자 가입 동의(`POST /api/v1/auth/agreements`), JWT 발급·갱신·로그아웃. 모의 OAuth로 검증했으며 실제 제공자 연동은 검증하지 않음 |
 | F201 여행 코스 (1단계) | 코스·경유지(최대 10개) 저장·상세·수정·삭제, 작성자·공개 연결 기준 조회 권한, 연결 글이 있으면 삭제 거부. TMAP 장소 검색·순서 최적화·경로 조회는 2단계 |
+| F801 파일 저장 | 이미지·파일 업로드(`domainType`별 확장자, 파일당 10MB), 업로더 본인 다운로드, 삭제 대기 표시 후 디스크·행 정리. 추천 글 공개 사진·채팅 참여자 다운로드 권한은 관련 테이블이 생기면 추가 예정 |
 | F1001-A TourAPI 최초 적재 | 전국 8개 콘텐츠 유형 목록을 `tour_spots`에 한 번 적재(실행 방법은 아래 TourAPI 항목), 실행 이력은 `tour_sync_logs`. 테스트 DB에서 약 5만 건 적재를 확인함 |
 
 ## 로컬 실행
@@ -40,6 +41,7 @@ $env:SPRING_PROFILES_ACTIVE = 'local'
 - `mvnw.cmd -v`에서 Maven이 Java 21을 사용하는지 확인합니다. 다른 버전이면 `JAVA_HOME`을 JDK 21 설치 경로로 설정합니다. macOS와 Linux에서는 `SPRING_PROFILES_ACTIVE=local ./mvnw spring-boot:run`으로 실행합니다.
 - STS에서는 **File → Import → Maven → Existing Maven Projects**에서 `pom.xml`이 있는 폴더를 선택합니다. `MasilApplication` 실행 구성에서 JDK 21을 선택하고 **Program arguments**에 `--spring.profiles.active=local`을 추가합니다.
 - 설치형 MySQL을 쓴다면 `masil` DB와 접근 계정을 만든 뒤 `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`를 설정합니다. Docker에서 호스트 포트를 바꿨다면 `MASIL_DB_PORT`도 같은 값으로 설정합니다.
+- 업로드 파일은 `MASIL_FILE_UPLOAD_DIR`(기본 `./uploads`) 폴더 아래에 저장합니다.
 - `local` 프로필을 시작하면 Flyway가 테이블을 만들고 개발용 샘플을 넣습니다. 외부 API 키 없이 샘플을 확인할 수 있습니다.
 
 | 확인할 API | 설명 |
@@ -109,6 +111,8 @@ $env:MASIL_RUN_MYSQL_TESTS = 'true'
 | `INVALID_PAGE_REQUEST` | 400 | 목록 조회의 page·size·source·sort·contentTypeId·지역 코드 조건 오류 |
 | `KEYWORD_TOO_LONG` | 400 | 검색어가 100자 초과 |
 | `INVALID_NICKNAME` | 400 | 닉네임이 한글·영문·숫자 2~12자 형식이 아님 |
+| `EMPTY_FILE` | 400 | 업로드한 파일이 비어 있음 |
+| `UNSUPPORTED_FILE_TYPE` | 400 | 확장자가 없거나 `domainType`에서 허용하지 않는 확장자 |
 | `UNAUTHORIZED` | 401 | 액세스 토큰이 없거나 유효하지 않음, 회원 없음 |
 | `INVALID_REFRESH_TOKEN` | 401 | 리프레시 쿠키가 없거나 유효하지 않음 |
 | `REFRESH_TOKEN_REUSED` | 401 | 이미 사용된 리프레시 토큰 재사용, 해당 세션 폐기 |
@@ -117,6 +121,7 @@ $env:MASIL_RUN_MYSQL_TESTS = 'true'
 | `INVALID_ORIGIN` | 403 | 쿠키 엔드포인트의 Origin 불일치 |
 | `PLACE_NOT_FOUND` | 404 | 없거나 비공개인 장소 |
 | `NOT_FOUND` | 404 | 존재하지 않는 경로, 없거나 볼 수 없는(공개 연결이 없는 남의) 여행 코스 |
+| `FILE_NOT_FOUND` | 404 | 없거나 삭제 대기이거나 다운로드 권한이 없는 파일, DB 행은 있으나 디스크에 파일이 없는 파일 |
 | `METHOD_NOT_ALLOWED` | 405 | 지원하지 않는 HTTP 메서드 |
 | `NOT_ACCEPTABLE` | 406 | 요청한 Accept 형식을 제공할 수 없음 |
 | `PAYLOAD_TOO_LARGE` | 413 | 요청 본문(멀티파트 업로드)이 허용 크기 초과 |
