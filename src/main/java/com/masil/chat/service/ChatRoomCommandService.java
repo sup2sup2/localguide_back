@@ -15,12 +15,13 @@ import com.masil.chat.dto.ChatRoomWrite;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
 import com.masil.user.dao.UserDao;
+import com.masil.user.domain.User;
 
 import lombok.RequiredArgsConstructor;
 
 /**
  * 다른 기능이 채팅방을 다룰 때 쓰는 공개 메서드입니다. 가이드 모집(F601)의 승인 시 그룹방 초대·시스템 메시지,
- * 모집 취소·회원 탈퇴의 "모집이 취소되었습니다" 알림에서 부릅니다.
+ * 참여 신청 취소 시 그룹방 나가기, 모집 취소·회원 탈퇴의 "모집이 취소되었습니다" 알림에서 부릅니다.
  * <p>
  * 모든 메서드는 호출한 트랜잭션에 참여하고(없으면 새로 시작), 실시간 전송은 그 트랜잭션이 커밋된 뒤에만 합니다.
  * 롤백되면 아무것도 보내지 않습니다.
@@ -41,7 +42,12 @@ public class ChatRoomCommandService {
     /**
      * 모집 글의 그룹방을 만들고 방장(ownerUserId)을 참여자로 넣습니다. 모집 글마다 그룹방은 하나이고,
      * 이미 있으면 기존 방 ID를 돌려줍니다(방장 참여는 다시 확인).
-     * 제목이 비었거나 100자 초과, recruitId가 0 이하면 400 INVALID_REQUEST, 방장 회원이 없으면 404 NOT_FOUND입니다.
+     * 제목이 비었거나 100자 초과, recruitId가 0 이하면 400 INVALID_REQUEST, 방장 회원이나 모집 글이 없으면
+     * 404 NOT_FOUND입니다(숨김·취소된 글은 허용).
+     * <p>
+     * 모집 글은 방을 찾거나 만들기 전에 공유 잠금 읽기로 확인합니다. 지워진 모집 글로는 남아 있는 같은 키의 방도 얻지 못하고,
+     * 잠금 순서는 모집 글 → 방 행으로 {@code ChatRoomService.openDirectRoom}과 같습니다. 승인처럼 호출한 트랜잭션이
+     * 이미 모집 글을 배타 잠금했으면 같은 트랜잭션의 공유 잠금 요청은 기다리지 않고 바로 지나갑니다.
      *
      * @return 그룹방 ID
      */
@@ -51,6 +57,9 @@ public class ChatRoomCommandService {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
         requireUser(ownerUserId);
+        if (!rooms.existsRecruitForShare(recruitId)) {
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+        }
         String key = ChatRoomKeys.group(recruitId);
         Long roomId = rooms.findIdByKey(key);
         if (roomId == null) {
@@ -100,6 +109,32 @@ public class ChatRoomCommandService {
         rooms.findByIdForUpdate(roomId).orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         return support.saveMessage(ChatMessageWrite.builder().roomId(roomId).messageType(ChatMessageType.SYSTEM)
                 .content(content).build());
+    }
+
+    /**
+     * 모집 글의 그룹방에서 회원을 뺍니다(참여 신청 취소). {@code ChatRoomService.leave}의 GROUP 방 처리와 같이, 커밋 후
+     * 그 회원의 구독을 끊고 "{닉네임}님이 나갔습니다." 시스템 메시지를 남기며 방은 지우지 않습니다.
+     * 그룹방이 없거나 그 회원이 참여 중이 아니면 아무것도 하지 않습니다. recruitId가 0 이하면 400 INVALID_REQUEST입니다.
+     * <p>
+     * 그룹방은 일반 읽기로 찾으므로, 승인(그룹방 생성)과 겹치지 않도록 모집 글 행을 잠근 트랜잭션에서 부릅니다.
+     * 참여 여부는 방 행을 배타 잠금한 뒤 참여자 삭제(최신 커밋 기준)로 판단합니다.
+     *
+     * @return 나가게 했으면 true, 그룹방이 없거나 참여 중이 아니었으면 false
+     */
+    @Transactional
+    public boolean leaveGroupRoom(long recruitId, long userId) {
+        if (recruitId <= 0) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        }
+        Long roomId = rooms.findIdByKey(ChatRoomKeys.group(recruitId));
+        if (roomId == null) {
+            return false;
+        }
+        ChatRoom room = rooms.findByIdForUpdate(roomId).orElse(null);
+        if (room == null || room.getRoomType() != ChatRoomType.GROUP) {
+            return false;
+        }
+        return support.leaveGroup(room, userId, users.findById(userId).map(User::getNickname).orElse(null));
     }
 
     /** 모집 글에 연결된 방 ID입니다(그룹방과 그 모집 글로 연 1:1 문의방). 모집 취소 알림을 보낼 방을 찾을 때 씁니다. */

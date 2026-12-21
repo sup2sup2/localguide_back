@@ -55,6 +55,8 @@ import org.springframework.web.socket.messaging.WebSocketStompClient;
 import com.masil.auth.service.AuthService;
 import com.masil.chat.service.ChatRoomCommandService;
 import com.masil.chat.service.ChatWithdrawalService;
+import com.masil.global.exception.BusinessException;
+import com.masil.global.exception.ErrorCode;
 import com.masil.global.security.JwtTokens;
 import com.masil.user.service.UserService;
 
@@ -108,6 +110,7 @@ class ChatApiTest {
     private final HttpClient http = HttpClient.newHttpClient();
     private final List<Long> userIds = new ArrayList<>();
     private final List<Long> fileIds = new ArrayList<>();
+    private final List<Long> recruitIds = new ArrayList<>();
     private final List<StompSession> stompSessions = new ArrayList<>();
 
     @DynamicPropertySource
@@ -127,6 +130,7 @@ class ChatApiTest {
                 WHERE room_id IN (SELECT room_id FROM (SELECT DISTINCT room_id FROM chat_participants
                                                        WHERE user_id IN (:ids)) t)
                 """).param("ids", ids).update();
+        ChatFixtures.deleteRecruits(jdbc, recruitIds);
         fileIds.forEach(id -> jdbc.sql("DELETE FROM files WHERE file_id = :id").param("id", id).update());
         userIds.forEach(id -> jdbc.sql("DELETE FROM users WHERE user_id = :id").param("id", id).update());
     }
@@ -164,7 +168,8 @@ class ChatApiTest {
         assertThat(data(send("POST", "/api/v1/chat/rooms/direct", traveler, "{\"targetUserId\":" + guideId + "}"))
                 .path("roomId").asString()).isEqualTo(roomId);
         String recruitRoomId = data(send("POST", "/api/v1/chat/rooms/direct", traveler,
-                "{\"targetUserId\":" + guideId + ",\"recruitId\":9}")).path("roomId").asString();
+                "{\"targetUserId\":" + guideId + ",\"recruitId\":" + newRecruit(guideId) + "}")).path("roomId")
+                .asString();
         assertThat(recruitRoomId).isNotEqualTo(roomId);
 
         long first = commands.sendSystemMessage(Long.parseLong(roomId), "안내 메시지");
@@ -237,8 +242,7 @@ class ChatApiTest {
     void groupRoomCommandsAndLeaveSystemMessage() throws Exception {
         long ownerId = newUser("모임장");
         long memberId = newUser("모임원");
-        // guide_recruits FK가 아직 없어 임의의 큰 모집 글 ID를 씁니다.
-        long recruitId = 9_000_000_000_000L + System.nanoTime() % 1_000_000_000L;
+        long recruitId = newRecruit(ownerId);
         long roomId = commands.createGroupRoom(recruitId, "북촌 산책", ownerId);
         assertThat(commands.createGroupRoom(recruitId, "북촌 산책", ownerId)).isEqualTo(roomId);
         assertThat(commands.addParticipant(roomId, memberId)).isTrue();
@@ -255,6 +259,58 @@ class ChatApiTest {
         assertThat(rooms.path(0).path("lastMessage").path("messageType").asString()).isEqualTo("SYSTEM");
         assertThat(rooms.path(0).path("lastMessage").path("preview").asString()).endsWith("님이 나갔습니다.");
         assertThat(rooms.path(0).path("unreadCount").asLong()).isEqualTo(1);
+
+        // 신청 취소용 나가기: 참여 중이면 나가게 하고 같은 시스템 메시지를 남기며, 아니면 아무것도 하지 않습니다.
+        assertThat(commands.addParticipant(roomId, memberId)).isTrue();
+        assertThat(commands.leaveGroupRoom(recruitId, memberId)).isTrue();
+        assertThat(commands.leaveGroupRoom(recruitId, memberId)).isFalse();
+        assertThat(commands.leaveGroupRoom(newRecruit(ownerId), memberId)).isFalse();
+        assertThat(count("SELECT COUNT(*) FROM chat_participants WHERE room_id = " + roomId)).isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM chat_messages WHERE room_id = " + roomId
+                + " AND message_type = 'SYSTEM' AND content LIKE '%님이 나갔습니다.'")).isEqualTo(2);
+    }
+
+    /**
+     * 1:1 방의 recruitId는 있는 모집 글이어야 하고(숨김·취소된 글도 됨), 모집 글이 지워지면 방은 남고 recruit_id만
+     * NULL이 됩니다(FK ON DELETE SET NULL). 지워진 글의 ID로는 더 열 수 없습니다.
+     */
+    @Test
+    void directRoomRecruitMustExistAndSurvivesRecruitDeletion() throws Exception {
+        long guideId = newUser("가이드");
+        String traveler = token(newUser("여행자"));
+        String room = "/api/v1/chat/rooms/direct";
+
+        assertError(send("POST", room, traveler, "{\"targetUserId\":" + guideId + ",\"recruitId\":999999999999}"),
+                404, "NOT_FOUND");
+
+        long recruitId = newRecruit(guideId);
+        jdbc.sql("UPDATE guide_recruits SET is_hidden = 1, status = 'CANCELED' WHERE recruit_id = :id")
+                .param("id", recruitId).update();
+        JsonNode opened = data(send("POST", room, traveler,
+                "{\"targetUserId\":" + guideId + ",\"recruitId\":\"" + recruitId + "\"}"));
+        String roomId = opened.path("roomId").asString();
+        assertThat(opened.path("recruitId").asString()).isEqualTo(Long.toString(recruitId));
+        assertThat(count("SELECT recruit_id FROM chat_rooms WHERE room_id = " + roomId)).isEqualTo(recruitId);
+        long groupId = commands.createGroupRoom(recruitId, "취소된 모임", guideId);
+
+        jdbc.sql("DELETE FROM guide_recruits WHERE recruit_id = :id").param("id", recruitId).update();
+
+        assertThat(count("SELECT COUNT(*) FROM chat_rooms WHERE room_id IN (" + roomId + "," + groupId
+                + ") AND recruit_id IS NULL")).isEqualTo(2);
+        JsonNode listed = data(send("GET", "/api/v1/chat/rooms", traveler, null)).path(0);
+        assertThat(listed.path("roomId").asString()).isEqualTo(roomId);
+        assertThat(listed.path("recruitId").isNull()).isTrue();
+        assertError(send("POST", room, traveler, "{\"targetUserId\":" + guideId + ",\"recruitId\":" + recruitId + "}"),
+                404, "NOT_FOUND");
+
+        // 그룹방도 같습니다. 없는 모집 글이면 404이고, 지워진 글로는 남은 그룹방을 다시 얻지 못합니다.
+        assertThatThrownBy(() -> commands.createGroupRoom(999999999999L, "없는 모임", guideId))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.NOT_FOUND));
+        assertThatThrownBy(() -> commands.createGroupRoom(recruitId, "취소된 모임", guideId))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.NOT_FOUND));
+        assertThat(count("SELECT COUNT(*) FROM chat_rooms WHERE room_key = 'group:999999999999'")).isZero();
     }
 
     // ---- 탈퇴·파일 ----
@@ -454,6 +510,12 @@ class ChatApiTest {
 
     private String token(long userId) {
         return sessions.open(userId).getAccessToken();
+    }
+
+    private long newRecruit(long guideId) {
+        long id = ChatFixtures.insertRecruit(jdbc, guideId, "채팅 연결 모집");
+        recruitIds.add(id);
+        return id;
     }
 
     private long insertText(long roomId, long senderId, String content) {

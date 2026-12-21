@@ -52,7 +52,7 @@
 | Method | URL | 권한 | 기능 설명 |
 | --- | --- | --- | --- |
 | `GET` | `/api/v1/chat/rooms` | 회원 | F701 제공 시 마이페이지에서도 내 채팅방 목록 조회 (방 유형, 마지막 메시지, 읽지 않은 메시지 수, 읽기 전용 여부) |
-| `POST` | `/api/v1/chat/rooms/direct` | 회원 | 가이드에게 1:1 문의 채팅방 생성 또는 기존 방 조회 (`targetUserId`, `recruitId`) |
+| `POST` | `/api/v1/chat/rooms/direct` | 회원 | 가이드에게 1:1 문의 채팅방 생성 또는 기존 방 조회 (`targetUserId`, `recruitId`). 없는 회원이나 없는 모집 글(숨김·취소된 글은 허용)이면 `404 NOT_FOUND` |
 | `GET` | `/api/v1/chat/rooms/{roomId}/messages` | 참여자 | 채팅방 메시지 이력 조회 (`cursor`, `size`) |
 | `PATCH` | `/api/v1/chat/rooms/{roomId}/read` | 참여자 | 마지막 읽은 메시지 위치(`lastReadMessageId`) 갱신 |
 | `DELETE` | `/api/v1/chat/rooms/{roomId}/leave` | 참여자 | 채팅방 나가기 (남은 회원이 없는 1:1 읽기전용 방이면 방·메시지 최종 삭제) |
