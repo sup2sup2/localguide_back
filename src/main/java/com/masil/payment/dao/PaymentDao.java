@@ -9,12 +9,14 @@ import org.apache.ibatis.annotations.Param;
 
 import com.masil.payment.domain.PaymentStatus;
 import com.masil.payment.dto.PaymentRow;
+import com.masil.payment.dto.SettlementResponse;
 
 @Mapper
 public interface PaymentDao {
     void insertOrder(@Param("orderId") String orderId, @Param("userId") long userId,
                      @Param("recruitId") long recruitId, @Param("applicationId") long applicationId,
-                     @Param("orderName") String orderName, @Param("amount") int amount);
+                     @Param("guideId") long guideId, @Param("orderName") String orderName,
+                     @Param("amount") int amount);
 
     Optional<PaymentRow> findById(@Param("paymentId") long paymentId);
 
@@ -22,7 +24,7 @@ public interface PaymentDao {
 
     Optional<PaymentRow> findByOrderIdForUpdate(@Param("orderId") String orderId);
 
-    /** 끝난 결제(FAILED·REFUNDING·REFUNDED)를 뺀 가장 최근 결제입니다. */
+    /** 끝난 결제(FAILED·SETTLED·REFUNDING·REFUNDED)를 뺀 가장 최근 결제입니다. */
     Optional<PaymentRow> findActiveByApplicationForUpdate(@Param("applicationId") long applicationId);
 
     List<PaymentRow> findMine(@Param("userId") long userId);
@@ -55,4 +57,14 @@ public interface PaymentDao {
     /** 마지막으로 바뀐 지 minutes분이 넘은 결제입니다. 오래된 것부터 limit건입니다. */
     List<PaymentRow> findStale(@Param("status") PaymentStatus status, @Param("minutes") int minutes,
                                @Param("limit") int limit);
+
+    void scheduleSettlement(@Param("paymentId") long paymentId, @Param("platformFee") int platformFee,
+                            @Param("settleDueAt") LocalDateTime settleDueAt);
+
+    List<Long> findSettlementDueIds(@Param("now") LocalDateTime now);
+
+    /** 아직 PAID일 때만 바꿉니다. 바꾼 행 수를 돌려줍니다. */
+    int markSettled(@Param("paymentId") long paymentId, @Param("now") LocalDateTime now);
+
+    List<SettlementResponse> findSettlements(@Param("guideId") long guideId);
 }

@@ -30,6 +30,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import com.masil.auth.service.AuthService;
+import com.masil.payment.service.SettlementService;
 import com.masil.user.service.UserService;
 
 import tools.jackson.databind.JsonNode;
@@ -57,6 +58,9 @@ class PaymentApiTest {
 
     @Autowired
     AuthService sessions;
+
+    @Autowired
+    SettlementService settlements;
 
     @Autowired
     JdbcClient jdbc;
@@ -353,7 +357,86 @@ class PaymentApiTest {
                 .containsExactly("REFUNDED", "PAID", "FAILED");
     }
 
+    @Test
+    void guideIsSettledThreeDaysAfterTheMeetingWithoutTheFee() throws Exception {
+        String recruit = recruit(5555);
+        String first = token(newUser("여행자"));
+        String second = token(newUser("동행자"));
+        String canceled = token(newUser("취소자"));
+        String firstOrder = pay(first, join(recruit, first), 5555);
+        String secondOrder = pay(second, join(recruit, second), 5555);
+        String refunded = pay(canceled, join(recruit, canceled), 5555);
+        data(send("DELETE", RECRUITS + "/" + recruit + "/applications/me", canceled, null));
+        awaitStatus(refunded, "REFUNDED");
+
+        // 환불한 결제는 빼고, 수수료 10%는 결제마다 1원 미만을 버립니다.
+        JsonNode scheduled = data(send("GET", "/api/v1/users/me/settlements", guide, null));
+        assertThat(scheduled.size()).isEqualTo(1);
+        assertSettlement(scheduled.path(0), recruit, "SCHEDULED", 2, 11110, 1110, 10000);
+        assertThat(scheduled.path(0).path("title").asString()).isEqualTo("북촌 산책");
+        assertThat(scheduled.path(0).path("settledAt").isNull()).isTrue();
+        LocalDateTime meetingAt = LocalDateTime.parse(data(send("GET", RECRUITS + "/" + recruit, guide, null))
+                .path("meetingAt").asString());
+        assertThat(LocalDateTime.parse(scheduled.path(0).path("settleDueAt").asString()))
+                .isEqualTo(meetingAt.plusDays(3));
+        assertThat(data(send("GET", "/api/v1/users/me/settlements", first, null)).size()).isZero();
+        assertError(send("GET", "/api/v1/users/me/settlements", null, null), 401, "UNAUTHORIZED");
+
+        // 예정일 전에는 정산하지 않습니다.
+        settlements.settleDue();
+        assertThat(status(firstOrder)).isEqualTo("PAID");
+
+        startMeeting(recruit);
+        List.of(firstOrder, secondOrder, refunded).forEach(this::makeDue);
+        settlements.settleDue();
+        assertThat(List.of(status(firstOrder), status(secondOrder), status(refunded)))
+                .containsExactly("SETTLED", "SETTLED", "REFUNDED");
+        JsonNode completed = data(send("GET", "/api/v1/users/me/settlements", guide, null));
+        assertThat(completed.size()).isEqualTo(1);
+        assertSettlement(completed.path(0), recruit, "COMPLETED", 2, 11110, 1110, 10000);
+        assertThat(completed.path(0).path("settledAt").isNull()).isFalse();
+
+        // 정산한 뒤에 취소하거나 승인을 다시 보내도 환불하거나 다시 결제하지 않습니다.
+        data(send("DELETE", RECRUITS + "/" + recruit + "/applications/me", first, null));
+        assertThat(data(confirm(first, firstOrder, 5555)).path("status").asString()).isEqualTo("SETTLED");
+        assertThat(TOSS.cancels).hasValue(1);
+        assertThat(TOSS.approvals).hasValue(3);
+    }
+
+    /** 모임이 끝난 뒤 가이드가 탈퇴해도 결제와 정산 기록은 남고, 받는 사람과의 연결만 끊깁니다. */
+    @Test
+    void settlementRecordSurvivesTheGuide() throws Exception {
+        String recruit = recruit(FEE);
+        String traveler = token(newUser("여행자"));
+        String orderId = pay(traveler, join(recruit, traveler));
+        startMeeting(recruit);
+        data(send("DELETE", "/api/v1/users/me", guide, null));
+        assertThat(status(orderId)).isEqualTo("PAID");
+        assertThat(count("SELECT COUNT(*) FROM payments WHERE guide_id IS NULL AND platform_fee = 500"
+                + " AND order_id = '" + orderId + "'")).isEqualTo(1);
+
+        makeDue(orderId);
+        settlements.settleDue();
+        assertThat(status(orderId)).isEqualTo("SETTLED");
+        assertThat(TOSS.cancels).hasValue(0);
+    }
+
     // ---- helpers ----
+
+    private void makeDue(String orderId) {
+        jdbc.sql("UPDATE payments SET settle_due_at = :due WHERE order_id = :id")
+                .param("due", LocalDateTime.now().minusMinutes(1)).param("id", orderId).update();
+    }
+
+    private static void assertSettlement(JsonNode row, String recruit, String status, int count, long total, long fee,
+                                         long amount) {
+        assertThat(row.path("recruitId").asString()).isEqualTo(recruit);
+        assertThat(row.path("status").asString()).isEqualTo(status);
+        assertThat(row.path("paymentCount").asInt()).isEqualTo(count);
+        assertThat(row.path("totalAmount").asLong()).isEqualTo(total);
+        assertThat(row.path("platformFee").asLong()).isEqualTo(fee);
+        assertThat(row.path("settlementAmount").asLong()).isEqualTo(amount);
+    }
 
     private void recover() {
         ReflectionTestUtils.invokeMethod(context.getBean("paymentRecoveryScheduler"), "recover");
@@ -405,8 +488,12 @@ class PaymentApiTest {
     }
 
     private String pay(String token, String application) throws Exception {
+        return pay(token, application, FEE);
+    }
+
+    private String pay(String token, String application, int amount) throws Exception {
         String orderId = order(token, application).path("orderId").asString();
-        assertThat(data(confirm(token, orderId, FEE)).path("status").asString()).isEqualTo("PAID");
+        assertThat(data(confirm(token, orderId, amount)).path("status").asString()).isEqualTo("PAID");
         return orderId;
     }
 

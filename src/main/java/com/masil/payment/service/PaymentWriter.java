@@ -43,6 +43,7 @@ class PaymentWriter {
     private final GuideRecruitDao recruits;
     private final GuideApplicationDao applications;
     private final PaymentRefundService refunds;
+    private final SettlementService settlements;
 
     /**
      * 승인된 내 신청의 주문을 만듭니다. 아직 결제하지 않은 주문이 있으면 그대로 다시 씁니다.
@@ -71,8 +72,8 @@ class PaymentWriter {
             payments.markFailed(active.getPaymentId());
         }
         String orderId = "masil-" + UUID.randomUUID();
-        payments.insertOrder(orderId, userId, recruitId, applicationId, orderName(recruit.getTitle()),
-                recruit.getFeeAmount());
+        payments.insertOrder(orderId, userId, recruitId, applicationId, recruit.getUserId(),
+                orderName(recruit.getTitle()), recruit.getFeeAmount());
         return find(orderId);
     }
 
@@ -133,7 +134,9 @@ class PaymentWriter {
         payments.markApproved(payment.getPaymentId(), payable ? PaymentStatus.PAID : PaymentStatus.REFUNDING,
                 result.getPaymentKey(), result.getMethod(), result.getReceiptUrl(), result.getApprovedAt(),
                 payable ? null : NOT_PAYABLE_REASON);
-        if (!payable) {
+        if (payable) {
+            settlements.schedule(payment.getPaymentId(), payment.getAmount(), recruit.getMeetingAt());
+        } else {
             refunds.refundAfterCommit(List.of(payment.getPaymentId()));
         }
         return find(orderId);

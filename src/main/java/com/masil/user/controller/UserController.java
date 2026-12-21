@@ -23,7 +23,9 @@ import com.masil.guide.dto.MyGuideApplicationResponse;
 import com.masil.guide.service.GuideApplicationService;
 import com.masil.guide.service.GuideRecruitService;
 import com.masil.payment.dto.PaymentResponse;
+import com.masil.payment.dto.SettlementResponse;
 import com.masil.payment.service.PaymentService;
+import com.masil.payment.service.SettlementService;
 import com.masil.user.dto.MyPostResponse;
 import com.masil.user.dto.NicknameCheckResponse;
 import com.masil.user.dto.NicknameRequest;
@@ -42,6 +44,7 @@ public class UserController {
     private final GuideRecruitService recruitService;
     private final GuideApplicationService applicationService;
     private final PaymentService paymentService;
+    private final SettlementService settlementService;
     private final RefreshTokenCookie refreshCookie;
 
     @GetMapping("/me")
@@ -85,6 +88,12 @@ public class UserController {
     @GetMapping("/me/payments")
     public ApiResponse<List<PaymentResponse>> getMyPayments(@AuthenticationPrincipal Jwt jwt) {
         return ApiResponse.ok(paymentService.findMine(userId(jwt)));
+    }
+
+    /** 내 모집 글로 받는 참가비의 정산 내역입니다. 정산 예정일이 늦은 것부터입니다. */
+    @GetMapping("/me/settlements")
+    public ApiResponse<List<SettlementResponse>> getMySettlements(@AuthenticationPrincipal Jwt jwt) {
+        return ApiResponse.ok(settlementService.findMine(userId(jwt)));
     }
 
     @GetMapping("/me/withdrawal-preview")

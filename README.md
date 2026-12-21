@@ -9,14 +9,14 @@ Masil의 관광 정보·현지인 추천 조회와 회원 API를 제공하는 Sp
 | F101 관광 정보·추천 조회 | 통합 목록(12건 고정, `page` 1~1000), 최신순·이름순·좋아요순, 관광지 상세 조회와 설명 캐시 |
 | F102 검색·필터 | 출처(`ALL`·`TOUR`·`LOCAL`), 법정동 시/도·시/군/구 코드, 콘텐츠 유형 8종, 제목·주소 키워드 검색 |
 | F103 회원 관리 | 소셜 로그인 후 가입, 닉네임 중복 확인·변경, 탈퇴 전 삭제 건수 조회, 회원·추천 글·로그인 세션 삭제 |
-| F104 마이페이지 API | 내 정보, 내 추천 콘텐츠, 내 여행 코스, 내 모집 글, 내 참여 신청, 내 결제 내역 조회. 현지인 인증과 그 밖의 활동 목록은 각 기능과 연동 예정 |
+| F104 마이페이지 API | 내 정보, 내 추천 콘텐츠, 내 여행 코스, 내 모집 글, 내 참여 신청, 내 결제 내역, 내 정산 내역 조회. 현지인 인증과 그 밖의 활동 목록은 각 기능과 연동 예정 |
 | F105 로그인 작업본 | 카카오·구글 OAuth 진입과 콜백, 신규 사용자 가입 동의(`POST /api/v1/auth/agreements`), JWT 발급·갱신·로그아웃. 모의 OAuth로 검증했으며 실제 제공자 연동은 검증하지 않음 |
 | F201 여행 코스 | 코스·경유지(최대 10개) 저장·상세·수정·삭제, 작성자·공개 연결 기준 조회 권한, 연결 글이 있으면 삭제 거부. TMAP 장소 검색, 방문 순서 추천, 경로·구간별 이동시간 조회 |
 | F301 현지인 동네 인증 | GPS 좌표를 TMAP 역지오코딩으로 시/군/구에 맞춰 인증(회원당 1개 지역, 90일), 좌표는 저장하지 않음. `GET /api/v1/local-verifications/me`, `POST /api/v1/local-verifications`. 다른 기능은 `LocalVerificationQueryService`로 인증 여부를 확인 |
 | F401 현지인 추천 글 | 인증한 지역의 장소·코스 추천 등록, 상세 조회, 작성자의 수정(사진 최대 10장)·삭제 |
 | F501 댓글·좋아요 | 추천 글의 댓글·1단계 대댓글 작성·목록·삭제, 좋아요 토글과 좋아요 수 동기화 |
 | F601 가이드 모집 | 인증한 지역의 모집 글 등록·목록·상세·수정·마감·취소, 참여 신청·취소, 신청 승인(정원 확인)·거절. 승인하면 그룹 채팅방에 초대하고, 취소·탈퇴하면 연결된 채팅방에 알림 |
-| F602 참가비 결제 | 승인된 신청의 참가비를 토스페이먼츠 테스트 결제로 결제, 신청·모집 취소와 탈퇴 시 전액 환불, 응답을 받지 못한 결제·환불의 자동 마무리. 가짜 토스 서버로 검증했으며 실제 토스 테스트 키로는 검증하지 않음 |
+| F602 참가비 결제 | 승인된 신청의 참가비를 토스페이먼츠 테스트 결제로 결제, 신청·모집 취소와 탈퇴 시 전액 환불, 응답을 받지 못한 결제·환불의 자동 마무리, 모임 3일 뒤 수수료 10%를 뺀 모의 정산(송금 없음). 가짜 토스 서버로 검증했으며 실제 토스 테스트 키로는 검증하지 않음 |
 | F701 실시간 채팅 | 1:1 문의방 생성·재사용(두 회원·모집 글당 하나), 그룹방·시스템 메시지(가이드 모집 연동용 `ChatRoomCommandService`), 메시지 이력(최신순 커서), 미읽음 수·읽음 위치, 나가기, STOMP(`/ws-stomp`) 실시간 전송·이미지/파일 첨부, 탈퇴 시 1:1 방 읽기 전용(`ChatWithdrawalService`) |
 | F801 파일 저장 | 이미지·파일 업로드(`domainType`별 확장자, 파일당 10MB), 업로더 본인·채팅방 참여자(`CHAT`) 다운로드, 삭제 대기 표시 후 디스크·행 정리. 추천 글 공개 사진 다운로드 권한은 관련 테이블이 생기면 추가 예정 |
 | F1001-A TourAPI 최초 적재 | 전국 8개 콘텐츠 유형 목록을 `tour_spots`에 한 번 적재(실행 방법은 아래 TourAPI 항목), 실행 이력은 `tour_sync_logs`. 테스트 DB에서 약 5만 건 적재를 확인함 |
@@ -88,7 +88,7 @@ TOUR_API_KEY=발급받은-디코딩-키
 - 모집 글 목록은 `GET /api/v1/guide-recruits?regionCode=&status=&page=&size=`입니다. `regionCode`는 시/도 2자리나 시/군/구 5자리, `size`는 기본 12·최대 50이고 최신순입니다. `status`는 `OPEN`·`CLOSED`·`CANCELED`이며, 모임 일시가 지난 글은 저장된 값과 관계없이 `CLOSED`로 보입니다. 마감은 `PATCH .../{recruitId}/close`, 취소는 `PATCH .../{recruitId}/cancel`이고 되돌릴 수 없습니다.
 - 참여 신청은 `POST /api/v1/guide-recruits/{recruitId}/applications`(`message` 500자까지, 생략 가능), 내 신청 취소는 `DELETE .../applications/me`, 작성자의 신청자 목록은 `GET .../applications`입니다. 스스로 취소한 신청은 다시 신청할 수 있고, 거절된 신청은 다시 할 수 없습니다(`ALREADY_APPLIED`).
 - 작성자는 `PATCH /api/v1/guide-applications/{applicationId}/approve`·`reject`로 신청을 처리합니다. 마감한 뒤에도 모임 전까지 처리할 수 있습니다. 첫 승인 때 그룹 채팅방을 만들고, 승인된 회원이 신청을 취소하면 그 방에서도 나갑니다. 정원이 차도 글은 자동으로 마감되지 않고, 새 신청과 승인이 `RECRUIT_FULL`(409)이 됩니다.
-- 참가비 결제는 승인된 신청의 `applicationId`를 `POST /api/v1/payments`로 보내 `orderId`·`orderName`·`amount`·`clientKey`를 받고, 토스 결제창이 끝난 뒤 받은 `paymentKey`·`orderId`·`amount`를 `POST /api/v1/payments/confirm`으로 보내면 끝납니다. 같은 승인 요청을 다시 보내도 한 번만 결제됩니다. 환불은 신청 취소·모집 취소·탈퇴가 함께 합니다. 순서와 상태는 `docs/features/payments.md`에 있습니다.
+- 참가비 결제는 승인된 신청의 `applicationId`를 `POST /api/v1/payments`로 보내 `orderId`·`orderName`·`amount`·`clientKey`를 받고, 토스 결제창이 끝난 뒤 받은 `paymentKey`·`orderId`·`amount`를 `POST /api/v1/payments/confirm`으로 보내면 끝납니다. 같은 승인 요청을 다시 보내도 한 번만 결제됩니다. 환불은 신청 취소·모집 취소·탈퇴가 함께 합니다. 가이드의 정산 내역은 `GET /api/v1/users/me/settlements`입니다. 순서와 상태는 `docs/features/payments.md`에 있습니다.
 - 회원 탈퇴(`DELETE /api/v1/users/me`)는 회원의 추천 글, 댓글, 좋아요(남는 글의 좋아요 수도 줄임), 여행 코스, 가이드 모집 글과 참여 신청, 로그인 세션(refresh token)과 추천 글용 업로드 사진(글에 붙이지 않은 것 포함)을 함께 삭제합니다. 모임 전인 모집 글에 연결된 채팅방에는 지우기 전에 "모집이 취소되었습니다"를 남깁니다. 채팅방과 메시지는 남기고 1:1 방은 읽기 전용으로 바꾸며, 채팅 첨부(`CHAT`)는 남는 메시지에 붙지 않은 것만 지웁니다. 삭제 건수는 `GET /api/v1/users/me/withdrawal-preview`로 미리 확인합니다. (기능 문서에는 없는 보조 API입니다.)
 - `POST /api/v1/auth/refresh`는 한 번에 하나만 보내야 합니다. 여러 탭을 포함해 갱신 요청을 직렬화하지 않으면 동시 갱신이 refresh token 재사용으로 판정되어 해당 로그인 세션 전체가 폐기되고 401이 반환됩니다.
 - 리버스 프록시 뒤에서 실행할 때는 프록시가 내부 주소(사설 대역·루프백)에서 접속하고 `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port`를 보내야 합니다. 프록시는 클라이언트가 보낸 같은 이름의 헤더를 지우고 자기 값으로 덮어써야 합니다. 이 값으로 refresh·logout·agreements의 Origin 검사와 OAuth `redirect_uri`가 공개 주소를 기준으로 동작합니다.

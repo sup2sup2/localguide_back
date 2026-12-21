@@ -15,7 +15,7 @@ ERD는 테이블과 외래 키 관계를 요약합니다. 가입 동의 시각, 
 3. **법정동 지역 마스터(`regions`):** 내부 지역 코드의 형식은 `features/contents.md` "통합 목록 정렬·응답 및 지역 코드"에서 정의합니다. TourAPI와 TMAP의 응답은 확인한 매핑 규칙으로 내부 코드에 연결합니다.
 4. **개인정보 및 탈퇴 보존 정합성:**
    - `local_verifications`에는 GPS 좌표를 두지 않고 `region_code`, `verified_at`, `expires_at`만 저장합니다.
-   - 회원 삭제 시 사용자 보유 데이터는 `ON DELETE CASCADE`로 정리하고 남는 게시물의 `like_count`는 같은 트랜잭션에서 갱신합니다. `users` 행 삭제 시 `chat_messages.sender_id`, `files.uploader_id`, `payments.user_id`는 `SET NULL`이 됩니다. 결제 기록은 지우지 않습니다. `guide_recruits` 행 삭제 시(탈퇴에 따른 연쇄 삭제 포함) `chat_rooms.recruit_id`가 `SET NULL`이 됩니다. 삭제 대상 파일은 `features/users.md` "회원 탈퇴 정책"의 파일 삭제 규칙으로 정리합니다.
+   - 회원 삭제 시 사용자 보유 데이터는 `ON DELETE CASCADE`로 정리하고 남는 게시물의 `like_count`는 같은 트랜잭션에서 갱신합니다. `users` 행 삭제 시 `chat_messages.sender_id`, `files.uploader_id`, `payments.user_id`·`guide_id`는 `SET NULL`이 됩니다. 결제 기록은 지우지 않습니다. `guide_recruits` 행 삭제 시(탈퇴에 따른 연쇄 삭제 포함) `chat_rooms.recruit_id`가 `SET NULL`이 됩니다. 삭제 대상 파일은 `features/users.md` "회원 탈퇴 정책"의 파일 삭제 규칙으로 정리합니다.
 
 ## 전체 테이블 목록 요약 (19개 테이블)
 
@@ -35,7 +35,7 @@ ERD는 테이블과 외래 키 관계를 요약합니다. 가입 동의 시각, 
 | **추천 · 소통** | `likes` | 추천 콘텐츠 좋아요 | `UK(post_id, user_id)` 중복 방지 |
 | **가이드 모집** | `guide_recruits` | 인증 현지인의 가이드 동행 모집 글 | `fee_amount`는 결제 금액 |
 | **가이드 모집** | `guide_applications` | 회원의 가이드 참여 신청 및 승인 상태 | `UK(recruit_id, user_id)` |
-| **가이드 모집** | `payments` | 참가비 결제·환불 기록 (V14에서 추가) | 탈퇴·삭제 후에도 보존 (`SET NULL`) |
+| **가이드 모집** | `payments` | 참가비 결제·환불·정산 기록 (V14·V15에서 추가) | 탈퇴·삭제 후에도 보존 (`SET NULL`) |
 | **채팅 · 파일** | `chat_rooms` | 1:1 문의 및 모집 그룹 채팅방 | `is_read_only` (상대 탈퇴 1:1 방) |
 | **채팅 · 파일** | `chat_participants` | 채팅방 참여자 및 마지막 읽은 메시지 ID | 미읽음 메시지 수 계산 |
 | **채팅 · 파일** | `chat_messages` | 채팅 메시지 (텍스트·이미지·파일·시스템) | `sender_id NULL` → `"탈퇴한 회원"` |
@@ -218,17 +218,20 @@ ERD는 테이블과 외래 키 관계를 요약합니다. 가입 동의 시각, 
 | `user_id` | `BIGINT` | `NULL, FK(users.user_id) SET NULL` | 결제한 회원 |
 | `recruit_id` | `BIGINT` | `NULL, FK(guide_recruits.recruit_id) SET NULL` | 모집 글 |
 | `application_id` | `BIGINT` | `NULL, FK(guide_applications.application_id) SET NULL` | 참여 신청. 취소 후 다시 신청하면 결제가 여러 건일 수 있음 |
+| `guide_id` | `BIGINT` | `NULL, FK(users.user_id) SET NULL` | 정산받는 가이드 (모집 글 작성자) |
 | `order_name` | `VARCHAR(100)` | `NOT NULL` | 결제할 때의 모집 제목(100자로 줄임) |
 | `amount` | `INT` | `NOT NULL` | 결제 금액(원) |
-| `status` | `VARCHAR(20)` | `NOT NULL, DEFAULT 'READY'` | `READY` / `CONFIRMING` / `PAID` / `FAILED` / `REFUNDING` / `REFUNDED` (`features/payments.md`) |
+| `platform_fee` | `INT` | `NULL` | 마실 수수료(원). 결제 승인 때 정함. 정산 금액은 `amount - platform_fee` |
+| `status` | `VARCHAR(20)` | `NOT NULL, DEFAULT 'READY'` | `READY` / `CONFIRMING` / `PAID` / `SETTLED` / `FAILED` / `REFUNDING` / `REFUNDED` (`features/payments.md`) |
 | `payment_key` | `VARCHAR(200)` | `NULL` | 토스 결제 키 |
 | `method` / `receipt_url` | `VARCHAR(30)` / `VARCHAR(500)` | `NULL` | 결제 수단 / 영수증 주소 |
 | `cancel_reason` | `VARCHAR(200)` | `NULL` | 환불 이유 |
 | `approved_at` / `refunded_at` | `DATETIME` | `NULL` | 토스가 알려 준 승인 / 취소 시각(한국 시간) |
+| `settle_due_at` / `settled_at` | `DATETIME` | `NULL` | 정산 예정(모임 일시 + 3일) / 정산 완료 일시 |
 | `created_at` / `updated_at` | `DATETIME` | `NOT NULL` | 주문 / 상태 변경 일시 |
 
 - 카드 번호 같은 결제 수단 정보는 저장하지 않습니다.
-- 인덱스: `idx_payments_user(user_id)`, `idx_payments_recruit(recruit_id)`, `idx_payments_application(application_id)`, `idx_payments_status_updated(status, updated_at)`
+- 인덱스: `idx_payments_user(user_id)`, `idx_payments_recruit(recruit_id)`, `idx_payments_application(application_id)`, `idx_payments_guide(guide_id)`, `idx_payments_status_updated(status, updated_at)`
 
 ### 채팅 · 파일 도메인 (`chat_rooms`, `chat_participants`, `chat_messages`, `files`)
 
