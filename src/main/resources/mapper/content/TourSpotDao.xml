@@ -56,4 +56,17 @@
             modified_at = new.modified_at,
             synced_at = new.synced_at
     </insert>
+
+    <select id="findSyncStates" resultType="com.masil.content.dto.TourSpotSyncState">
+        SELECT content_id, modified_time, show_flag FROM tour_spots
+        WHERE content_id IN
+        <foreach collection="contentIds" item="contentId" open="(" separator="," close=")">#{contentId}</foreach>
+    </select>
+
+    <!-- 비표출로 바뀐 항목은 지우지 않고 숨깁니다. 이미 숨긴 행은 바꾸지 않으므로, 결과는 새로 숨긴 건수입니다. -->
+    <update id="hideSpots">
+        UPDATE tour_spots SET show_flag = 0, synced_at = CURRENT_TIMESTAMP
+        WHERE show_flag = 1 AND content_id IN
+        <foreach collection="contentIds" item="contentId" open="(" separator="," close=")">#{contentId}</foreach>
+    </update>
 </mapper>

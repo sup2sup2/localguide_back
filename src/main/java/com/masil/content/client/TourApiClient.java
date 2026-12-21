@@ -44,14 +44,28 @@ public class TourApiClient {
      * 키가 없거나 끝내 실패하면 IllegalStateException을 던집니다. 예외 메시지에는 서비스 키가 든 URL을 넣지 않습니다.
      */
     public TourApiPage areaBasedList(int contentTypeId, int pageNo, int numOfRows) {
+        return list("/areaBasedList2", "contentTypeId=" + contentTypeId, pageNo, numOfRows);
+    }
+
+    /**
+     * 관광정보 동기화 목록(areaBasedSyncList2)에서 그날(yyyyMMdd) 수정된 항목의 한 페이지를 받습니다.
+     * visible이 true면 표출 중인 항목(showflag=1), false면 비표출로 바뀐 항목(showflag=0)입니다. 오류 처리는 {@link #areaBasedList}와 같습니다.
+     */
+    public TourApiPage syncList(String modifiedDate, boolean visible, int pageNo, int numOfRows) {
+        return list("/areaBasedSyncList2", "modifiedtime=" + modifiedDate + "&showflag=" + (visible ? 1 : 0), pageNo,
+                numOfRows);
+    }
+
+    /** filter는 "이름=값" 형식의 검색 조건입니다. 로그와 예외 메시지에 그대로 남으므로 비밀값을 넣지 않습니다. */
+    private TourApiPage list(String path, String filter, int pageNo, int numOfRows) {
         if (!isConfigured()) {
             throw new IllegalStateException("TOUR_API_KEY가 설정되지 않았습니다.");
         }
         RuntimeException last = null;
         for (int attempt = 1; attempt <= LIST_ATTEMPTS; attempt++) {
             try {
-                JsonNode result = client.get().uri(uri -> uri.path("/areaBasedList2")
-                                .queryParam("serviceKey", "{key}").queryParam("contentTypeId", contentTypeId)
+                JsonNode result = client.get().uri(uri -> uri.path(path)
+                                .query(filter).queryParam("serviceKey", "{key}")
                                 .queryParam("pageNo", pageNo).queryParam("numOfRows", numOfRows)
                                 .queryParam("arrange", "C")
                                 .queryParam("MobileOS", "ETC").queryParam("MobileApp", "Masil")
@@ -60,15 +74,15 @@ public class TourApiClient {
                 return parsePage(result);
             } catch (RestClientException | IllegalStateException ex) {
                 last = ex;
-                log.warn("TourAPI list request failed: type {}, page {}, attempt {} ({})", contentTypeId, pageNo,
-                        attempt, ex instanceof IllegalStateException ? ex.getMessage() : ex.getClass().getSimpleName());
+                log.warn("TourAPI list request failed: {}, page {}, attempt {} ({})", filter, pageNo, attempt,
+                        ex instanceof IllegalStateException ? ex.getMessage() : ex.getClass().getSimpleName());
             }
         }
-        throw new IllegalStateException("TourAPI 목록 요청 실패: 유형 " + contentTypeId + ", 페이지 " + pageNo + " ("
+        throw new IllegalStateException("TourAPI 목록 요청 실패: " + filter + ", 페이지 " + pageNo + " ("
                 + (last instanceof IllegalStateException ? last.getMessage() : last.getClass().getSimpleName()) + ")");
     }
 
-    /** areaBasedList2 JSON 응답을 읽습니다. 결과 코드가 0000이 아니면 IllegalStateException입니다. */
+    /** 목록 JSON 응답을 읽습니다. 결과 코드가 0000이 아니면 IllegalStateException입니다. */
     static TourApiPage parsePage(JsonNode result) {
         if (result == null) {
             throw new IllegalStateException("빈 응답");
@@ -104,6 +118,7 @@ public class TourApiClient {
                 .modifiedTime(text(node, "modifiedtime"))
                 .lDongRegnCd(text(node, "lDongRegnCd"))
                 .lDongSignguCd(text(node, "lDongSignguCd"))
+                .showFlag(text(node, "showflag"))
                 .build();
     }
 
