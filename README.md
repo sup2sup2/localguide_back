@@ -60,7 +60,7 @@ TOUR_API_KEY=발급받은-디코딩-키
 - properties 형식이라 값에 따옴표를 쓰지 않습니다(따옴표도 값이 됩니다). 백슬래시는 이스케이프 문자이므로 Windows 경로는 `/`나 `\\`로 씁니다. 앞에 `export `를 붙이지 않습니다.
 - `.env`는 실행한 작업 폴더에서 찾습니다. 프로젝트 루트에서 실행하고, STS 실행 구성의 작업 폴더도 프로젝트 루트로 둡니다.
 - `@SpringBootTest` 통합 테스트도 같은 `.env`를 읽습니다.
-- `.env` 값은 `application*.yaml`에 `${KEY}`로 적힌 키(`TMAP_APP_KEY`, `TOUR_API_KEY`, `KAKAO_*`, `GOOGLE_*`, `MASIL_JWT_SECRET`, `MASIL_FILE_UPLOAD_DIR`, `MASIL_DB_PORT`, `MASIL_DB_PASSWORD`)에만 쓰입니다. `SPRING_PROFILES_ACTIVE`, `MASIL_TOURAPI_INITIALLOAD`, `MASIL_RUN_MYSQL_TESTS`는 `.env`에 넣으면 무시되므로 OS 환경 변수(`$env:...`)로 설정합니다.
+- `.env` 값은 `application*.yaml`에 `${KEY}`로 적힌 키(`TMAP_APP_KEY`, `TOUR_API_KEY`, `KAKAO_*`, `GOOGLE_*`, `MASIL_JWT_SECRET`, `MASIL_FILE_UPLOAD_DIR`, `MASIL_DB_PORT`, `MASIL_DB_PASSWORD`)에만 쓰입니다. `SPRING_PROFILES_ACTIVE`, `MASIL_TOURAPI_INITIALLOAD`, `MASIL_RUN_MYSQL_TESTS`는 `.env`에 넣으면 무시되므로 OS 환경 변수(`$env:...`)로 설정합니다. 통합 테스트는 OS 환경 변수 `MASIL_DB_PORT`와 `MASIL_RUN_MYSQL_TESTS`가 있을 때만 실행되므로, `MASIL_DB_PORT`를 `.env`에만 넣으면 통합 테스트는 건너뜁니다.
 
 | 확인할 API | 설명 |
 | --- | --- |
