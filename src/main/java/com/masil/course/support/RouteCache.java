@@ -15,21 +15,21 @@ import lombok.AllArgsConstructor;
 public class RouteCache {
     private final long ttlNanos;
     private final LongSupplier nanoTime;
-    private final Map<String, Entry> entries;
+    private final Map<String, CachedRoute> entries;
 
     public RouteCache(Duration ttl, int maxEntries, LongSupplier nanoTime) {
         this.ttlNanos = ttl.toNanos();
         this.nanoTime = nanoTime;
         this.entries = new LinkedHashMap<>(16, 0.75f, true) {
             @Override
-            protected boolean removeEldestEntry(Map.Entry<String, Entry> eldest) {
+            protected boolean removeEldestEntry(Map.Entry<String, CachedRoute> eldest) {
                 return size() > maxEntries;
             }
         };
     }
 
     public synchronized <T> Optional<T> get(String key, Class<T> type) {
-        Entry entry = entries.get(key);
+        CachedRoute entry = entries.get(key);
         if (entry == null) {
             return Optional.empty();
         }
@@ -41,11 +41,12 @@ public class RouteCache {
     }
 
     public synchronized void put(String key, Object value) {
-        entries.put(key, new Entry(value, nanoTime.getAsLong()));
+        entries.put(key, new CachedRoute(value, nanoTime.getAsLong()));
     }
 
+    /** 이름을 Entry로 하면 JDK 25에서 LinkedHashMap 안의 Map.Entry로 해석되어 컴파일되지 않습니다. */
     @AllArgsConstructor
-    private static class Entry {
+    private static class CachedRoute {
         private final Object value;
         private final long savedAt;
     }
