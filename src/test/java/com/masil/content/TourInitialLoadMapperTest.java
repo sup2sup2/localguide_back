@@ -99,6 +99,45 @@ class TourInitialLoadMapperTest {
         assertThat(syncLogs.existsSuccess("MANUAL")).isTrue();
     }
 
+    @Test
+    void hidesOnlyVisibleSpotsAndReadsSyncStates() {
+        String a = PREFIX + "a";
+        String b = PREFIX + "b";
+        tourSpots.upsertSpots(List.of(spot(a, "A", "20261201000000"), spot(b, "B", "20261202000000")));
+
+        assertThat(tourSpots.hideSpots(List.of(a, PREFIX + "none"))).isEqualTo(1);
+        assertThat(tourSpots.hideSpots(List.of(a))).isZero();
+
+        assertThat(tourSpots.findSyncStates(List.of(a, b, PREFIX + "none")))
+                .extracting("contentId", "modifiedTime", "showFlag").containsExactlyInAnyOrder(
+                        org.assertj.core.groups.Tuple.tuple(a, "20261201000000", false),
+                        org.assertj.core.groups.Tuple.tuple(b, "20261202000000", true));
+    }
+
+    @Test
+    void lastSyncedDateIgnoresFailedRuns() {
+        // 다른 이력보다 늦은 날짜를 써서 테스트 DB에 남은 이력의 영향을 받지 않게 합니다.
+        finishedLog("SCHEDULED", "99991230", "SUCCESS");
+        finishedLog("SCHEDULED", "99991231", "FAILED");
+        assertThat(syncLogs.findLastSyncedDate()).contains("99991230");
+    }
+
+    @Test
+    void initialLoadCountsAsSyncedUntilTheDayBeforeItStarted() {
+        long id = finishedLog("INITIAL", null, "SUCCESS");
+        jdbc.sql("UPDATE tour_sync_logs SET started_at = '9999-03-01 02:00:00' WHERE sync_id = :id").param("id", id)
+                .update();
+        assertThat(syncLogs.findLastSyncedDate()).contains("99990228");
+    }
+
+    private long finishedLog(String type, String targetDate, String status) {
+        TourSyncLogStart start = new TourSyncLogStart(type, targetDate);
+        syncLogs.insertRunning(start);
+        syncIds.add(start.getSyncId());
+        syncLogs.finish(start.getSyncId(), status, 0, 0, 0, null);
+        return start.getSyncId();
+    }
+
     private java.util.Map<String, Object> row(String contentId) {
         return jdbc.sql("SELECT title, overview, modified_at, show_flag FROM tour_spots WHERE content_id = :id")
                 .param("id", contentId).query().singleRow();
