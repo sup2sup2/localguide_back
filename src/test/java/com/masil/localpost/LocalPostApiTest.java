@@ -1,0 +1,257 @@
+package com.masil.localpost;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.UUID;
+
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+
+import com.masil.auth.service.AuthService;
+import com.masil.file.domain.FileDomainType;
+import com.masil.file.service.FileService;
+import com.masil.user.service.UserService;
+
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+/** 추천 글 상세·수정·삭제를 실제 서버·MySQL로 돌려 봅니다. 테스트 DB(MASIL_DB_PORT=23306)에서만 돌립니다. */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties =
+        "masil.auth.jwt-secret=YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXphYmNkZWY=")
+@ActiveProfiles("local")
+@EnabledIfEnvironmentVariable(named = "MASIL_RUN_MYSQL_TESTS", matches = "true")
+// Without an explicit port the local profile falls back to the development DB, which these tests write to.
+@EnabledIfEnvironmentVariable(named = "MASIL_DB_PORT", matches = "\\d+")
+class LocalPostApiTest {
+    private static final Path UPLOAD_DIR = createUploadDir();
+
+    @LocalServerPort
+    int port;
+
+    @Autowired
+    UserService users;
+
+    @Autowired
+    AuthService sessions;
+
+    @Autowired
+    FileService fileService;
+
+    @Autowired
+    JdbcClient jdbc;
+
+    @Autowired
+    ObjectMapper json;
+
+    private final HttpClient http = HttpClient.newHttpClient();
+    private final List<Long> userIds = new ArrayList<>();
+    private final List<Long> fileIds = new ArrayList<>();
+
+    @DynamicPropertySource
+    static void uploadDir(DynamicPropertyRegistry registry) {
+        registry.add("masil.file.upload-dir", UPLOAD_DIR::toString);
+    }
+
+    @AfterEach
+    void cleanUp() {
+        // 글·코스·사진 연결은 회원을 지울 때 함께 지워지고, 파일 행은 남으므로 따로 지웁니다.
+        fileIds.forEach(id -> jdbc.sql("DELETE FROM files WHERE file_id = :id").param("id", id).update());
+        userIds.forEach(id -> jdbc.sql("DELETE FROM users WHERE user_id = :id").param("id", id).update());
+    }
+
+    @AfterAll
+    static void removeUploadDir() throws IOException {
+        try (var paths = Files.walk(UPLOAD_DIR)) {
+            for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
+                Files.deleteIfExists(path);
+            }
+        }
+    }
+
+    @Test
+    void placePostLifecycle() throws Exception {
+        long ownerId = newUser();
+        String owner = token(ownerId);
+        String other = token(newUser());
+        long postId = insertPost(ownerId, "PLACE", null);
+        String path = "/api/v1/local-posts/" + postId;
+        long first = upload(ownerId);
+        long second = upload(ownerId);
+        long third = upload(ownerId);
+
+        // 비회원 상세 조회
+        JsonNode detail = data(send("GET", path, null, null));
+        assertThat(detail.path("postId").asString()).isEqualTo(Long.toString(postId));
+        assertThat(detail.path("regionName").asString()).isEqualTo("서울특별시 종로구");
+        assertThat(detail.path("editable").asBoolean()).isFalse();
+        assertThat(detail.path("images").size()).isZero();
+
+        // 사진을 순서대로 붙입니다.
+        JsonNode updated = data(send("PUT", path, owner, body("고친 글", "서울 종로구 사직로 1", second, first)));
+        assertThat(updated.path("title").asString()).isEqualTo("고친 글");
+        assertThat(updated.path("editable").asBoolean()).isTrue();
+        assertThat(updated.path("place").path("sourceType").asString()).isEqualTo("TMAP");
+        assertThat(imageIds(updated)).containsExactly(Long.toString(second), Long.toString(first));
+
+        // 순서를 바꾸고 하나를 새 사진으로 바꾸면, 빠진 사진은 파일까지 지워집니다.
+        updated = data(send("PUT", path, owner, body("고친 글", "서울 종로구 사직로 1", first, third)));
+        assertThat(imageIds(updated)).containsExactly(Long.toString(first), Long.toString(third));
+        assertThat(count("SELECT COUNT(*) FROM files WHERE file_id = " + second)).isZero();
+
+        // 권한·검증
+        assertError(send("PUT", path, null, body("비회원", "서울 종로구 사직로 1")), 401, "UNAUTHORIZED");
+        assertError(send("PUT", path, other, body("남", "서울 종로구 사직로 1")), 403, "FORBIDDEN");
+        assertError(send("DELETE", path, other, null), 403, "FORBIDDEN");
+        assertError(send("PUT", path, owner, body("다른 지역", "부산 영도구 전망로 24", first)), 400,
+                "PLACE_REGION_MISMATCH");
+        long otherPost = insertPost(ownerId, "PLACE", null);
+        assertError(send("PUT", "/api/v1/local-posts/" + otherPost, owner, body("사진 재사용", "서울 종로구 사직로 1", first)),
+                400, "INVALID_REQUEST");
+        assertThat(imageIds(data(send("GET", path, null, null)))).hasSize(2);
+
+        // 숨김 글은 작성자에게만 보입니다.
+        jdbc.sql("UPDATE local_posts SET is_hidden = 1 WHERE post_id = :id").param("id", postId).update();
+        assertError(send("GET", path, null, null), 404, "NOT_FOUND");
+        assertError(send("GET", path, other, null), 404, "NOT_FOUND");
+        assertThat(data(send("GET", path, owner, null)).path("hidden").asBoolean()).isTrue();
+
+        // 삭제하면 사진 파일도 정리됩니다.
+        assertThat(send("DELETE", path, owner, null).statusCode()).isEqualTo(200);
+        assertError(send("GET", path, owner, null), 404, "NOT_FOUND");
+        assertThat(count("SELECT COUNT(*) FROM files WHERE uploader_id = " + ownerId)).isZero();
+        assertThat(count("SELECT COUNT(*) FROM local_post_images WHERE post_id = " + postId)).isZero();
+    }
+
+    @Test
+    void coursePostShowsAndChangesOwnCourse() throws Exception {
+        long ownerId = newUser();
+        long otherId = newUser();
+        String owner = token(ownerId);
+        long firstCourse = insertCourse(ownerId, "첫 코스");
+        long secondCourse = insertCourse(ownerId, "둘째 코스");
+        long foreignCourse = insertCourse(otherId, "남의 코스");
+        String path = "/api/v1/local-posts/" + insertPost(ownerId, "COURSE", firstCourse);
+
+        JsonNode detail = data(send("GET", path, null, null));
+        assertThat(detail.path("place").isNull()).isTrue();
+        assertThat(detail.path("course").path("title").asString()).isEqualTo("첫 코스");
+        assertThat(detail.path("course").path("departureTime").isNull()).isTrue();
+
+        String body = "{\"title\":\"코스 글\",\"content\":\"본문\",\"courseId\":\"%d\"}";
+        JsonNode updated = data(send("PUT", path, owner, body.formatted(secondCourse)));
+        assertThat(updated.path("course").path("title").asString()).isEqualTo("둘째 코스");
+        assertError(send("PUT", path, owner, body.formatted(foreignCourse)), 404, "NOT_FOUND");
+
+        // 연결이 끊긴 코스는 다시 비공개입니다.
+        assertError(send("GET", "/api/v1/courses/" + firstCourse, null, null), 404, "NOT_FOUND");
+        assertThat(send("GET", "/api/v1/courses/" + secondCourse, null, null).statusCode()).isEqualTo(200);
+    }
+
+    private long insertPost(long userId, String postType, Long courseId) {
+        jdbc.sql("""
+                INSERT INTO local_posts (user_id, region_code, post_type, content_type_id, course_id, title, content)
+                VALUES (:userId, '11110', :postType, :contentTypeId, :courseId, '[테스트] 추천 글', '본문')
+                """).param("userId", userId).param("postType", postType)
+                .param("contentTypeId", "COURSE".equals(postType) ? 25 : 39).param("courseId", courseId).update();
+        return count("SELECT MAX(post_id) FROM local_posts WHERE user_id = " + userId);
+    }
+
+    private long insertCourse(long userId, String title) {
+        jdbc.sql("""
+                INSERT INTO travel_courses (user_id, title, departure_name, departure_lat, departure_lng,
+                                            arrival_name, arrival_lat, arrival_lng, departure_time)
+                VALUES (:userId, :title, '출발', 37.57, 126.97, '도착', 37.58, 126.98, '2026-12-24 09:00:00')
+                """).param("userId", userId).param("title", title).update();
+        return count("SELECT MAX(course_id) FROM travel_courses WHERE user_id = " + userId);
+    }
+
+    private long upload(long userId) {
+        var file = new MockMultipartFile("file", "photo.png", "image/png", new byte[] {(byte) 0x89, 'P', 'N', 'G'});
+        long id = Long.parseLong(fileService.upload(userId, FileDomainType.LOCAL_POST, file).getFileId());
+        fileIds.add(id);
+        return id;
+    }
+
+    private static String body(String title, String address, long... images) {
+        return """
+                {"postType":"PLACE","title":"%s","content":"본문","contentTypeId":39,
+                 "place":{"sourceType":"TMAP","externalPlaceId":"poi-1","placeName":"작은 식탁","address":"%s",
+                          "lat":37.573,"lng":126.979},
+                 "fileIds":%s}
+                """.formatted(title, address, java.util.Arrays.toString(images));
+    }
+
+    private static List<String> imageIds(JsonNode post) {
+        List<String> ids = new ArrayList<>();
+        post.path("images").forEach(image -> ids.add(image.path("fileId").asString()));
+        return ids;
+    }
+
+    private long newUser() {
+        LocalDateTime now = LocalDateTime.now();
+        long id = users.signUp("google", UUID.randomUUID().toString(), "추천회원", now, now).getUserId();
+        userIds.add(id);
+        return id;
+    }
+
+    private String token(long userId) {
+        return sessions.open(userId).getAccessToken();
+    }
+
+    private long count(String sql) {
+        return jdbc.sql(sql).query(Long.class).single();
+    }
+
+    private HttpResponse<String> send(String method, String path, String token, String body) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).method(method,
+                body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body));
+        if (body != null) {
+            request.header("Content-Type", "application/json");
+        }
+        if (token != null) {
+            request.header("Authorization", "Bearer " + token);
+        }
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private JsonNode data(HttpResponse<String> response) {
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        return json.readTree(response.body()).path("data");
+    }
+
+    private void assertError(HttpResponse<String> response, int status, String code) {
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(status);
+        JsonNode body = json.readTree(response.body());
+        assertThat(body.path("success").asBoolean()).isFalse();
+        assertThat(body.path("code").asString()).isEqualTo(code);
+    }
+
+    private static Path createUploadDir() {
+        try {
+            return Files.createTempDirectory("masil-local-post-api-test");
+        } catch (IOException ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+}

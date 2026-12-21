@@ -13,6 +13,8 @@ import com.masil.content.dto.TourSpotUpsert;
 public interface TourSpotDao {
     Optional<TourSpotDetail> findVisibleDetail(@Param("spotId") long spotId);
 
+    Optional<String> findRegionCodeByContentId(@Param("contentId") String contentId);
+
     void updateOverviewIfEmpty(@Param("spotId") long spotId, @Param("overview") String overview);
 
     List<String> findExistingContentIds(@Param("contentIds") List<String> contentIds);
