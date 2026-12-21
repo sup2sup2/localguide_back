@@ -115,6 +115,9 @@ class LocalPostApiTest {
         assertThat(imageIds(detail)).containsExactly(Long.toString(second), Long.toString(first));
         JsonNode list = data(send("GET", "/api/v1/contents?source=LOCAL&sigunguCode=11110&sidoCode=11", null, null));
         assertThat(list.path("content").path(0).path("id").asString()).isEqualTo(postId);
+        assertThat(list.path("content").path(0).path("thumbnailUrl").asString())
+                .isEqualTo("/api/v1/files/" + second + "/download");
+        assertThat(list.path("content").path(0).path("commentCount").asInt()).isZero();
 
         // 코스 추천을 등록하면 연결한 코스가 공개됩니다.
         long courseId = insertCourse(ownerId, "내 코스");
@@ -311,6 +314,10 @@ class LocalPostApiTest {
         assertThat(list.path(0).path("replies").path(0).path("parentCommentId").asString()).isEqualTo(first);
         assertThat(list.path(0).path("replies").path(0).path("deletable").asBoolean()).isFalse();
 
+        // 목록의 댓글 수에는 대댓글도 들어갑니다.
+        assertThat(commentCountInList(postId)).isEqualTo(4);
+        assertThat(commentCountInList(otherPostId)).isZero();
+
         // 비회원도 볼 수 있지만 쓰거나 지울 수는 없습니다.
         JsonNode anonymous = data(send("GET", path, null, null));
         assertThat(anonymous.size()).isEqualTo(2);
@@ -330,6 +337,9 @@ class LocalPostApiTest {
         jdbc.sql("UPDATE comments SET is_hidden = 1 WHERE comment_id = :id").param("id", second).update();
         assertThat(data(send("GET", path, writer, null)).size()).isEqualTo(1);
         assertThat(data(send("GET", path, owner, null)).path(1).path("hidden").asBoolean()).isTrue();
+
+        // 숨김 댓글과 그 대댓글은 목록의 댓글 수에서 빠집니다.
+        assertThat(commentCountInList(postId)).isEqualTo(2);
 
         // 댓글을 지우면 남이 쓴 대댓글도 함께 지워집니다.
         assertThat(send("DELETE", "/api/v1/comments/" + first, writer, null).statusCode()).isEqualTo(200);
@@ -392,6 +402,16 @@ class LocalPostApiTest {
         assertLikeCount(postId, 7);
         assertLikeCount(otherPostId, 7);
         assertThat(count("SELECT COUNT(*) FROM comments WHERE post_id = " + postId)).isZero();
+    }
+
+    private int commentCountInList(long postId) throws Exception {
+        JsonNode list = data(send("GET", "/api/v1/contents?source=LOCAL&sigunguCode=11110&sidoCode=11", null, null));
+        for (JsonNode item : list.path("content")) {
+            if (item.path("id").asString().equals(Long.toString(postId))) {
+                return item.path("commentCount").asInt(-1);
+            }
+        }
+        throw new AssertionError("목록에 글이 없습니다: " + postId);
     }
 
     private void assertLikeCount(long postId, int expected) {
