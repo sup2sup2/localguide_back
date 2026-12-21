@@ -12,6 +12,7 @@ Masil의 관광 정보·현지인 추천 조회와 회원 API를 제공하는 Sp
 | F104 마이페이지 API | 내 정보, 내 추천 콘텐츠, 내 여행 코스 조회. 현지인 인증과 그 밖의 활동 목록은 각 기능과 연동 예정 |
 | F105 로그인 작업본 | 카카오·구글 OAuth 진입과 콜백, 신규 사용자 가입 동의(`POST /api/v1/auth/agreements`), JWT 발급·갱신·로그아웃. 모의 OAuth로 검증했으며 실제 제공자 연동은 검증하지 않음 |
 | F201 여행 코스 | 코스·경유지(최대 10개) 저장·상세·수정·삭제, 작성자·공개 연결 기준 조회 권한, 연결 글이 있으면 삭제 거부. TMAP 장소 검색, 방문 순서 추천, 경로·구간별 이동시간 조회 |
+| F401 현지인 추천 글(일부) | 상세 조회, 작성자의 수정(사진 최대 10장)·삭제. 등록은 현지인 인증(F301) 조회가 준비되면 추가 예정 |
 | F801 파일 저장 | 이미지·파일 업로드(`domainType`별 확장자, 파일당 10MB), 업로더 본인 다운로드, 삭제 대기 표시 후 디스크·행 정리. 추천 글 공개 사진·채팅 참여자 다운로드 권한은 관련 테이블이 생기면 추가 예정 |
 | F1001-A TourAPI 최초 적재 | 전국 8개 콘텐츠 유형 목록을 `tour_spots`에 한 번 적재(실행 방법은 아래 TourAPI 항목), 실행 이력은 `tour_sync_logs`. 테스트 DB에서 약 5만 건 적재를 확인함 |
 
@@ -57,6 +58,7 @@ $env:SPRING_PROFILES_ACTIVE = 'local'
 - 회원 API는 `/api/v1/users/me`(내 정보), `/api/v1/users/check-nickname`(닉네임 확인), `/api/v1/users/me/nickname`(변경), `/api/v1/users/me/posts`(내 추천 글), `/api/v1/users/me/courses`(내 여행 코스)입니다.
 - 여행 코스는 `POST /api/v1/courses`로 저장하고 `GET`·`PUT`·`DELETE /api/v1/courses/{courseId}`로 조회·수정·삭제합니다. 경유지는 배열 순서가 방문 순서이고, 수정하면 경유지를 통째로 바꿉니다. 거리·시간·경로 좌표(`routePolyline`, `[경도, 위도]` 쌍 배열)는 프런트가 경로 조회 결과를 그대로 보냅니다.
 - 코스 상세는 작성자에게 전체를 보여 줍니다. 남(비회원 포함)에게는 숨김이 아닌 추천 글에 연결된 코스만 출발 시각을 빼고 보여 주고, 아니면 `404`입니다. 남이 공개 코스를 수정·삭제하면 `403`, 추천 글(숨김 글 포함)에 연결된 코스를 지우면 `409 COURSE_IN_USE`입니다.
+- 추천 글은 `GET`·`PUT`·`DELETE /api/v1/local-posts/{postId}`로 조회·수정·삭제합니다. 수정은 글 전체를 바꾸며, 장소 추천은 `title`·`content`·`contentTypeId`·`place`·`fileIds`를, 코스 추천은 `title`·`content`·`courseId`를 보냅니다. `fileIds`에서 빠진 사진은 파일까지 지워지고, 사진이 없으면 빈 배열을 보냅니다(생략하면 `400`). 사진은 아직 업로더 본인만 받을 수 있습니다.
 - 회원 탈퇴(`DELETE /api/v1/users/me`)는 회원의 추천 글과 로그인 세션(refresh token)을 함께 삭제합니다. 삭제 건수는 `GET /api/v1/users/me/withdrawal-preview`로 미리 확인합니다. (기능 문서에는 없는 보조 API입니다.)
 - `POST /api/v1/auth/refresh`는 한 번에 하나만 보내야 합니다. 여러 탭을 포함해 갱신 요청을 직렬화하지 않으면 동시 갱신이 refresh token 재사용으로 판정되어 해당 로그인 세션 전체가 폐기되고 401이 반환됩니다.
 - 리버스 프록시 뒤에서 실행할 때는 프록시가 내부 주소(사설 대역·루프백)에서 접속하고 `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port`를 보내야 합니다. 프록시는 클라이언트가 보낸 같은 이름의 헤더를 지우고 자기 값으로 덮어써야 합니다. 이 값으로 refresh·logout·agreements의 Origin 검사와 OAuth `redirect_uri`가 공개 주소를 기준으로 동작합니다.
@@ -119,15 +121,16 @@ $env:MASIL_RUN_MYSQL_TESTS = 'true'
 | `INVALID_NICKNAME` | 400 | 닉네임이 한글·영문·숫자 2~12자 형식이 아님 |
 | `EMPTY_FILE` | 400 | 업로드한 파일이 비어 있음 |
 | `UNSUPPORTED_FILE_TYPE` | 400 | 확장자가 없거나 `domainType`에서 허용하지 않는 확장자 |
+| `PLACE_REGION_MISMATCH` | 400 | 추천 글의 장소가 글의 지역 밖이거나 주소로 지역을 찾을 수 없음 |
 | `UNAUTHORIZED` | 401 | 액세스 토큰이 없거나 유효하지 않음, 회원 없음 |
 | `INVALID_REFRESH_TOKEN` | 401 | 리프레시 쿠키가 없거나 유효하지 않음 |
 | `REFRESH_TOKEN_REUSED` | 401 | 이미 사용된 리프레시 토큰 재사용, 해당 세션 폐기 |
 | `SIGNUP_SESSION_EXPIRED` | 401 | 가입 동의 임시 세션이 없거나 만료됐거나 이미 사용됨 |
 | `FORBIDDEN` | 403 | 권한 없음 |
 | `INVALID_ORIGIN` | 403 | 쿠키 엔드포인트의 Origin 불일치 |
-| `PLACE_NOT_FOUND` | 404 | 없거나 비공개인 장소 |
+| `PLACE_NOT_FOUND` | 404 | 없거나 비공개인 장소, 추천 글에 보낸 TourAPI `contentId`가 저장된 관광 정보에 없음 |
 | `ROUTE_NOT_FOUND` | 404 | 바다 건너처럼 자동차로 갈 수 있는 경로가 없음 |
-| `NOT_FOUND` | 404 | 존재하지 않는 경로, 없거나 볼 수 없는(공개 연결이 없는 남의) 여행 코스 |
+| `NOT_FOUND` | 404 | 존재하지 않는 경로, 없거나 볼 수 없는(공개 연결이 없는 남의) 여행 코스, 없거나 숨김 처리된 남의 추천 글 |
 | `FILE_NOT_FOUND` | 404 | 없거나 삭제 대기이거나 다운로드 권한이 없는 파일, DB 행은 있으나 디스크에 파일이 없는 파일 |
 | `METHOD_NOT_ALLOWED` | 405 | 지원하지 않는 HTTP 메서드 |
 | `NOT_ACCEPTABLE` | 406 | 요청한 Accept 형식을 제공할 수 없음 |
