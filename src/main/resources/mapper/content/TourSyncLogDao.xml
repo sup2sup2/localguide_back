@@ -5,6 +5,13 @@
         SELECT EXISTS (SELECT 1 FROM tour_sync_logs WHERE sync_type = #{syncType} AND status = 'SUCCESS')
     </select>
 
+    <!-- 최초 적재 이력에는 기준일이 없어 시작 시각을 씁니다. DB 시간대가 한국과 달라도 빠지는 날이 없도록 하루 앞당깁니다. -->
+    <select id="findLastSyncedDate" resultType="string">
+        SELECT MAX(COALESCE(target_date, DATE_FORMAT(started_at - INTERVAL 1 DAY, '%Y%m%d')))
+        FROM tour_sync_logs
+        WHERE status = 'SUCCESS'
+    </select>
+
     <insert id="insertRunning" useGeneratedKeys="true" keyProperty="syncId" keyColumn="sync_id">
         INSERT INTO tour_sync_logs (sync_type, target_date, status, started_at)
         VALUES (#{syncType}, #{targetDate}, 'RUNNING', CURRENT_TIMESTAMP)

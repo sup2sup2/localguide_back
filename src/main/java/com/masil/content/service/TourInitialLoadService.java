@@ -159,6 +159,10 @@ public class TourInitialLoadService {
         }
     }
 
+    static boolean isSupportedType(String contentTypeId) {
+        return CONTENT_TYPES.stream().anyMatch(type -> String.valueOf(type).equals(contentTypeId));
+    }
+
     private static int parseType(String value, int requestedType) {
         try {
             int type = Integer.parseInt(value);
