@@ -14,7 +14,8 @@ Masil의 관광 정보·현지인 추천 조회와 회원 API를 제공하는 Sp
 | F201 여행 코스 | 코스·경유지(최대 10개) 저장·상세·수정·삭제, 작성자·공개 연결 기준 조회 권한, 연결 글이 있으면 삭제 거부. TMAP 장소 검색, 방문 순서 추천, 경로·구간별 이동시간 조회 |
 | F301 현지인 동네 인증 | GPS 좌표를 TMAP 역지오코딩으로 시/군/구에 맞춰 인증(회원당 1개 지역, 90일), 좌표는 저장하지 않음. `GET /api/v1/local-verifications/me`, `POST /api/v1/local-verifications`. 다른 기능은 `LocalVerificationQueryService`로 인증 여부를 확인 |
 | F401 현지인 추천 글(일부) | 상세 조회, 작성자의 수정(사진 최대 10장)·삭제. 등록은 현지인 인증(F301) 조회가 준비되면 추가 예정 |
-| F801 파일 저장 | 이미지·파일 업로드(`domainType`별 확장자, 파일당 10MB), 업로더 본인 다운로드, 삭제 대기 표시 후 디스크·행 정리. 추천 글 공개 사진·채팅 참여자 다운로드 권한은 관련 테이블이 생기면 추가 예정 |
+| F701 실시간 채팅 | 1:1 문의방 생성·재사용(두 회원·모집 글당 하나), 그룹방·시스템 메시지(가이드 모집 연동용 `ChatRoomCommandService`), 메시지 이력(최신순 커서), 미읽음 수·읽음 위치, 나가기, STOMP(`/ws-stomp`) 실시간 전송·이미지/파일 첨부, 탈퇴 시 1:1 방 읽기 전용(`ChatWithdrawalService`) |
+| F801 파일 저장 | 이미지·파일 업로드(`domainType`별 확장자, 파일당 10MB), 업로더 본인·채팅방 참여자(`CHAT`) 다운로드, 삭제 대기 표시 후 디스크·행 정리. 추천 글 공개 사진 다운로드 권한은 관련 테이블이 생기면 추가 예정 |
 | F1001-A TourAPI 최초 적재 | 전국 8개 콘텐츠 유형 목록을 `tour_spots`에 한 번 적재(실행 방법은 아래 TourAPI 항목), 실행 이력은 `tour_sync_logs`. 테스트 DB에서 약 5만 건 적재를 확인함 |
 
 ## 로컬 실행
@@ -60,7 +61,7 @@ TOUR_API_KEY=발급받은-디코딩-키
 - properties 형식이라 값에 따옴표를 쓰지 않습니다(따옴표도 값이 됩니다). 백슬래시는 이스케이프 문자이므로 Windows 경로는 `/`나 `\\`로 씁니다. 앞에 `export `를 붙이지 않습니다.
 - `.env`는 실행한 작업 폴더에서 찾습니다. 프로젝트 루트에서 실행하고, STS 실행 구성의 작업 폴더도 프로젝트 루트로 둡니다.
 - `@SpringBootTest` 통합 테스트도 같은 `.env`를 읽습니다.
-- `.env` 값은 `application*.yaml`에 `${KEY}`로 적힌 키(`TMAP_APP_KEY`, `TOUR_API_KEY`, `KAKAO_*`, `GOOGLE_*`, `MASIL_JWT_SECRET`, `MASIL_FILE_UPLOAD_DIR`, `MASIL_DB_PORT`, `MASIL_DB_PASSWORD`)에만 쓰입니다. `SPRING_PROFILES_ACTIVE`, `MASIL_TOURAPI_INITIALLOAD`, `MASIL_RUN_MYSQL_TESTS`는 `.env`에 넣으면 무시되므로 OS 환경 변수(`$env:...`)로 설정합니다.
+- `.env` 값은 `application*.yaml`에 `${KEY}`로 적힌 키(`TMAP_APP_KEY`, `TOUR_API_KEY`, `KAKAO_*`, `GOOGLE_*`, `MASIL_JWT_SECRET`, `MASIL_FILE_UPLOAD_DIR`, `MASIL_DB_PORT`, `MASIL_DB_PASSWORD`)에만 쓰입니다. `SPRING_PROFILES_ACTIVE`, `MASIL_TOURAPI_INITIALLOAD`, `MASIL_RUN_MYSQL_TESTS`는 `.env`에 넣으면 무시되므로 OS 환경 변수(`$env:...`)로 설정합니다. 통합 테스트는 OS 환경 변수 `MASIL_DB_PORT`와 `MASIL_RUN_MYSQL_TESTS`가 있을 때만 실행되므로, `MASIL_DB_PORT`를 `.env`에만 넣으면 통합 테스트는 건너뜁니다.
 
 | 확인할 API | 설명 |
 | --- | --- |
@@ -98,7 +99,15 @@ TOUR_API_KEY=발급받은-디코딩-키
   - 무료 한도는 하루에 순서 추천 50건, 경로 100건(경유지가 없는 경로와 장소 검색은 별도)이고 넘으면 차단됩니다. 그래서 같은 요청의 결과를 서버 메모리에 10분 보관합니다. 자동 테스트는 실제 TMAP을 부르지 않습니다.
   - 가이드 모집 글(F601)이 생기면 공개 모집 글 연결도 코스 공개 조건과 삭제 거부 조건에 더해야 합니다.
 - **현지인 동네 인증(F301)** — `TMAP_APP_KEY`가 필요합니다. 없으면 `POST /api/v1/local-verifications`가 `TMAP_UNAVAILABLE`(503)이고, 인증 상태 조회는 그대로 됩니다. 실제 키로 서울 중구, 수원시 장안구, 광주 서구(`12240`), 세종 좌표가 맞는 시/군/구로 바뀌는 것을 확인했습니다. 현재 위치가 선택한 지역과 다르면 `REGION_MISMATCH`(400), 다른 기능이 쓸 `LocalVerificationQueryService.requireVerified`는 그 지역의 인증이 없거나 만료되면 `LOCAL_VERIFICATION_REQUIRED`(403)를 던집니다. 추천 글(F401)·모집 글(F601) 작성에 연동할 예정이라 아직 이 코드를 돌려주는 API는 없습니다.
-- **회원·마이페이지** — 현지인 인증 상태와 나머지 활동 목록(코스·모집 글·참여 신청)을 각 기능 API에 연결해야 합니다. 탈퇴 시 진행 중 모집 취소와 채팅 데이터 보존은 관련 기능과 연동해야 합니다.
+- **실시간 채팅(F701)** — 외부 키는 필요 없습니다. 서버 한 대의 메모리 브로커(simple broker)를 씁니다.
+  - REST: `GET /api/v1/chat/rooms`(내 방 목록, 최근 활동순), `POST /api/v1/chat/rooms/direct`(`targetUserId`, `recruitId` 선택), `GET /api/v1/chat/rooms/{roomId}/messages?cursor=&size=`(최신순, `size` 기본 30·최대 100, 다음 페이지는 `nextCursor`), `PATCH /api/v1/chat/rooms/{roomId}/read`(`lastReadMessageId`, 앞으로만 이동), `DELETE /api/v1/chat/rooms/{roomId}/leave`. 방이 없거나 참여자가 아니면 `404 NOT_FOUND`입니다.
+  - 방 요약(`roomId`, `roomType`, `title`, `recruitId`, `readOnly`, `otherUser`, `lastMessage`, `lastMessageAt`, `lastReadMessageId`, `unreadCount`)은 목록·방 생성·읽음 응답과 실시간 갱신에 같은 모양입니다. 미읽음 수는 내 읽음 위치 뒤의 메시지 중 내가 보내지 않은 것(시스템 메시지 포함)입니다. 탈퇴한 회원은 `senderId`·`otherUser.userId`가 `null`이고 이름은 `"탈퇴한 회원"`입니다.
+  - WebSocket: `/ws-stomp`(SockJS 없음, 같은 출처만). STOMP `CONNECT`에 `Authorization: Bearer {accessToken}`을 넣습니다. 구독은 `/sub/chat/rooms/{roomId}`(참여자), `/sub/users/{userId}/chat-updates`(본인), `/user/queue/errors`(내 전송 오류)이고, 보내기는 `SEND /pub/chat/messages` 본문 `{ roomId, messageType(TEXT/IMAGE/FILE), content, fileId }`입니다. TEXT는 1~1000자, IMAGE·FILE은 먼저 `domainType=CHAT`으로 올린 내 파일의 `fileId`만 붙이고 `content`는 비웁니다.
+  - 메시지는 DB 트랜잭션이 커밋된 뒤에만 방 구독자와 참여자의 `chat-updates`로 보냅니다. 전송 오류(형식 `400 INVALID_REQUEST`, 방 없음·비참여 `NOT_FOUND`, 읽기 전용 `CHAT_ROOM_READ_ONLY`, 첨부 `FILE_NOT_FOUND`·`UNSUPPORTED_FILE_TYPE`)는 보낸 연결의 `/user/queue/errors`로 공통 응답 형식으로 오고 연결은 유지됩니다.
+  - 연결 인증 실패·허용하지 않은 구독·`/pub/chat/messages` 밖으로의 SEND는 STOMP `ERROR` 프레임(`message` 헤더에 `UNAUTHORIZED`·`NOT_FOUND`·`FORBIDDEN`, 본문은 공통 응답 형식) 뒤 연결이 끊깁니다. 액세스 토큰이 만료되면 서버가 연결을 끊으므로 토큰을 갱신하고 다시 연결합니다. 방을 나가면 이미 한 구독으로도 그 방 메시지를 받지 않습니다.
+  - 가이드 모집(F601)은 `ChatRoomCommandService`의 `createGroupRoom`·`addParticipant`·`sendSystemMessage`·`findRoomIdsByRecruitId`를 씁니다. `chat_rooms.recruit_id`의 FK는 `guide_recruits`를 만드는 마이그레이션에서 추가해야 합니다(`V10__create_chat_tables.sql` 주석). `recruitId`는 지금 존재 여부를 확인하지 않습니다.
+  - 한 연결에서 아주 빠르게 연달아 보낸 메시지는 저장 순서가 바뀔 수 있습니다(수신 순서 보장 옵션을 켜지 않음).
+- **회원·마이페이지** — 현지인 인증 상태와 나머지 활동 목록(코스·모집 글·참여 신청)을 각 기능 API에 연결해야 합니다. 탈퇴 시 진행 중 모집 취소는 모집 기능과 연동해야 하고, 채팅 보존은 탈퇴 트랜잭션에서 `ChatWithdrawalService.handleWithdrawal(userId)`를 회원 행을 잠그기(`findByIdForUpdate`)·지우기 전에, 모집 취소 시스템 메시지처럼 채팅방을 잠그는 다른 채팅 작업 뒤에 불러야 합니다(아직 탈퇴 API에 연결되지 않음).
 - **지역 데이터·DB 변경** — `V4`가 기존 테이블을 `docs/database.md`의 이름(`users`, `refresh_tokens`, `tour_spots`, `local_posts`, `regions`)으로 바꿉니다. `regions`에는 공공데이터포털 '국토교통부_전국 법정동'(2026-07-29 파일) 기준 시/도 16개와 시/군/구 256개가 들어 있습니다. 2026-06-30 광주광역시·전라남도 통합으로 두 지역은 `12`(전남광주통합특별시)입니다. 구가 있는 시(수원시 등)는 구 단위(`수원시 장안구`)로만 고릅니다. 이전 데이터는 지역 이름으로 시/군/구에 연결하고, 찾지 못하면 시/도에 연결합니다. 로컬 샘플은 `db/local/R__local_samples.sql`(반복 실행 마이그레이션)에 있습니다.
 
 ## 백엔드 검증
@@ -123,7 +132,7 @@ $env:MASIL_RUN_MYSQL_TESTS = 'true'
 .\mvnw.cmd verify
 ```
 
-개발 DB를 건드리지 않도록 `MASIL_DB_PORT`를 설정하지 않으면 통합 테스트는 실행되지 않습니다. 통합 테스트는 목록 필터·페이지 범위와 숨김 항목, 모의 OAuth 가입, JWT 갱신·재사용 감지·로그아웃·탈퇴, 프록시 헤더 기준 Origin 검사, TourAPI 적재의 저장·이력 SQL, 현지인 인증의 저장·교체·만료를 확인합니다. 끝나면 `docker stop masil-backend-test-db`로 테스트 컨테이너를 종료합니다.
+개발 DB를 건드리지 않도록 `MASIL_DB_PORT`를 설정하지 않으면 통합 테스트는 실행되지 않습니다. 통합 테스트는 목록 필터·페이지 범위와 숨김 항목, 모의 OAuth 가입, JWT 갱신·재사용 감지·로그아웃·탈퇴, 프록시 헤더 기준 Origin 검사, TourAPI 적재의 저장·이력 SQL, 현지인 인증의 저장·교체·만료, 채팅 REST(방 생성·재사용·이력·미읽음·읽음·나가기)와 STOMP(연결 인증·출처 검사·구독 권한·실시간 전송·전송 오류·읽기 전용 거부·토큰 만료 시 연결 종료), 탈퇴 시 채팅 보존·첨부 정리, 채팅방 참여자의 첨부 다운로드를 확인합니다. 끝나면 `docker stop masil-backend-test-db`로 테스트 컨테이너를 종료합니다.
 
 ## 에러 응답
 
@@ -152,7 +161,7 @@ $env:MASIL_RUN_MYSQL_TESTS = 'true'
 | `LOCAL_VERIFICATION_REQUIRED` | 403 | 해당 지역의 현지인 인증이 없거나 만료됨(추천 글·모집 글 작성에 연동 예정) |
 | `PLACE_NOT_FOUND` | 404 | 없거나 비공개인 장소, 추천 글에 보낸 TourAPI `contentId`가 저장된 관광 정보에 없음 |
 | `ROUTE_NOT_FOUND` | 404 | 바다 건너처럼 자동차로 갈 수 있는 경로가 없음 |
-| `NOT_FOUND` | 404 | 존재하지 않는 경로, 없거나 볼 수 없는(공개 연결이 없는 남의) 여행 코스, 없거나 숨김 처리된 남의 추천 글 |
+| `NOT_FOUND` | 404 | 존재하지 않는 경로, 없거나 볼 수 없는(공개 연결이 없는 남의) 여행 코스, 없거나 숨김 처리된 남의 추천 글, 없거나 참여하지 않은 채팅방, 1:1 채팅 상대 회원 없음 |
 | `FILE_NOT_FOUND` | 404 | 없거나 삭제 대기이거나 다운로드 권한이 없는 파일, DB 행은 있으나 디스크에 파일이 없는 파일 |
 | `METHOD_NOT_ALLOWED` | 405 | 지원하지 않는 HTTP 메서드 |
 | `NOT_ACCEPTABLE` | 406 | 요청한 Accept 형식을 제공할 수 없음 |
@@ -162,6 +171,7 @@ $env:MASIL_RUN_MYSQL_TESTS = 'true'
 | `DUPLICATE_NICKNAME` | 409 | 이미 사용 중인 닉네임 |
 | `NICKNAME_GENERATION_FAILED` | 409 | 가입 시 사용 가능한 닉네임을 만들지 못함 |
 | `COURSE_IN_USE` | 409 | 추천 글(숨김 글 포함)에 연결된 코스 삭제 시도 |
+| `CHAT_ROOM_READ_ONLY` | 409 | 상대가 탈퇴해 읽기 전용이 된 1:1 채팅방에 메시지 전송(STOMP `/user/queue/errors`로 받음) |
 | `TMAP_UNAVAILABLE` | 503 | TMAP 키 없음·한도 초과·시간 초과·알 수 없는 응답 |
 | `INTERNAL_ERROR` | 500 | 처리되지 않은 서버 오류 |
 
