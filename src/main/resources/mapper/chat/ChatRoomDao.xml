@@ -40,6 +40,14 @@
     </select>
 
     <!--
+        1:1 방을 열기 전에 모집 글이 있는지 봅니다(F601 테이블을 읽기만 함). 기본 키 같음 조건의 공유 잠금이라 그 행만 잠그고,
+        방을 넣는 INSERT까지 글이 지워지지 않습니다(FK 확인과 같은 잠금).
+    -->
+    <select id="existsRecruitForShare" resultType="boolean">
+        SELECT COUNT(*) FROM guide_recruits WHERE recruit_id = #{recruitId} FOR SHARE
+    </select>
+
+    <!--
         참여자 한 명 기준의 방 요약입니다.
         - 미읽음 수: 내 읽음 위치(last_read_message_id) 뒤의 메시지 중 내가 보내지 않은 것(SYSTEM 포함)
         - 1:1 상대: user_low_id·user_high_id 중 내가 아닌 쪽. 상대가 방을 나가도 보이고, 탈퇴했으면 users 행이 없어 NULL

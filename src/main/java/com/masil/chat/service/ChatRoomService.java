@@ -11,8 +11,6 @@ import org.springframework.transaction.annotation.Transactional;
 import com.masil.chat.dao.ChatMessageDao;
 import com.masil.chat.dao.ChatParticipantDao;
 import com.masil.chat.dao.ChatRoomDao;
-import com.masil.chat.domain.ChatDisplay;
-import com.masil.chat.domain.ChatMessageType;
 import com.masil.chat.domain.ChatRoom;
 import com.masil.chat.domain.ChatRoomKeys;
 import com.masil.chat.domain.ChatRoomType;
@@ -21,7 +19,6 @@ import com.masil.chat.dto.ChatDirectRoomRequest;
 import com.masil.chat.dto.ChatMessagePageResponse;
 import com.masil.chat.dto.ChatMessageResponse;
 import com.masil.chat.dto.ChatMessageRow;
-import com.masil.chat.dto.ChatMessageWrite;
 import com.masil.chat.dto.ChatReadRequest;
 import com.masil.chat.dto.ChatRoomResponse;
 import com.masil.chat.dto.ChatRoomWrite;
@@ -58,7 +55,17 @@ public class ChatRoomService {
 
     /**
      * 나와 targetUserId의 1:1 방(recruitId별로 하나)을 만들거나 기존 방을 돌려줍니다. 둘 중 방을 나갔던 회원은 다시 참여자가 됩니다.
-     * 자기 자신은 400 INVALID_REQUEST, 없는 회원(탈퇴해 읽기 전용이 된 방 포함)은 404 NOT_FOUND입니다.
+     * 자기 자신은 400 INVALID_REQUEST, 없는 회원(탈퇴해 읽기 전용이 된 방 포함)과 없는 모집 글은 404 NOT_FOUND입니다.
+     * 숨김·취소된 모집 글도 있으면 열 수 있습니다. 모집 글이 지워지면 방은 남고 recruit_id만 NULL이 되며(FK SET NULL),
+     * room_key에는 그 ID가 남습니다. 모집 글 ID는 다시 쓰이지 않으므로 같은 키의 방이 있으면 그 글로 만든 방이고 그대로
+     * 돌려줍니다. 글이 지워진 뒤에는 그 recruitId로 열 수 없고(404), 남은 방은 채팅 목록에서 씁니다.
+     * <p>
+     * 모집 글 확인은 이 트랜잭션의 첫 잠금으로, 공유 잠금 읽기입니다(확인과 방 INSERT 사이에 글이 지워지지 않도록).
+     * 잠금 순서는 모집 글 → 방 행 → 참여자이고, 모집 글을 배타 잠금한 채 채팅방을 잠그는 F601 쪽(승인·신청 취소·모집 취소·
+     * 탈퇴의 취소 알림)과 같은 순서라 교착하지 않습니다. 탈퇴는 REPEATABLE READ에서 그 회원의 모집 글을 인덱스로 잠글 때
+     * 지난·취소된 글까지 모두 잠급니다. 그래서 탈퇴에서도 모집 글이 1:1 방보다 먼저 잠기고, 마지막의 CASCADE 삭제는
+     * 이미 쥔 잠금입니다.
+     * 앞선 잠금 없이 기다리므로 글이 잠겨 있으면 그 커밋만 기다립니다.
      * <p>
      * 같은 두 회원·recruitId의 방은 room_key UNIQUE로 하나만 생깁니다. 동시에 만들면 늦은 쪽의 INSERT가
      * 먼저 만든 트랜잭션의 커밋을 기다린 뒤 중복 키로 실패하고, 그 방을 다시 찾습니다.
@@ -76,6 +83,9 @@ public class ChatRoomService {
         }
         long targetUserId = request.getTargetUserId();
         if (users.findById(targetUserId).isEmpty()) {
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+        }
+        if (request.getRecruitId() != null && !rooms.existsRecruitForShare(request.getRecruitId())) {
             throw new BusinessException(ErrorCode.NOT_FOUND);
         }
         String key = ChatRoomKeys.direct(userId, targetUserId, request.getRecruitId());
@@ -150,16 +160,17 @@ public class ChatRoomService {
     @Transactional
     public void leave(long userId, long roomId) {
         ChatRoom room = rooms.findByIdForUpdate(roomId).orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        if (room.getRoomType() == ChatRoomType.GROUP) {
+            // 가이드 모집의 신청 취소(ChatRoomCommandService.leaveGroupRoom)와 같은 처리입니다.
+            if (!support.leaveGroup(room, userId, users.findById(userId).map(User::getNickname).orElse(null))) {
+                throw new BusinessException(ErrorCode.NOT_FOUND);
+            }
+            return;
+        }
         if (participants.delete(roomId, userId) == 0) {
             throw new BusinessException(ErrorCode.NOT_FOUND);
         }
         events.publishEvent(new ChatAccessEvent(ChatAccessEvent.Type.REVOKE, userId, roomId));
-        if (room.getRoomType() == ChatRoomType.GROUP) {
-            String nickname = users.findById(userId).map(User::getNickname).orElse(null);
-            support.saveMessage(ChatMessageWrite.builder().roomId(roomId).messageType(ChatMessageType.SYSTEM)
-                    .content(ChatDisplay.leftMessage(nickname)).build());
-            return;
-        }
         if (room.isReadOnly() && !support.hasOtherDirectParticipant(room, userId)) {
             List<Long> attachments = support.lockAttachmentsOf(List.of(roomId));
             support.deleteRooms(List.of(roomId));

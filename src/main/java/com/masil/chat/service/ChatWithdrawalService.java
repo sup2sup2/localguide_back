@@ -34,6 +34,9 @@ import lombok.RequiredArgsConstructor;
  * ({@link ChatRoomSupport#lockAttachmentsOf} 참고). 어느 경우든 InnoDB가 감지해 한쪽을 롤백합니다.
  * 모집 취소 시스템 메시지처럼 채팅방을 잠그는 다른 채팅 작업은 이 메서드보다 먼저 부르는 것이 좋습니다
  * (이 메서드가 잡은 파일·메시지 잠금을 쥔 채 다른 방 잠금을 기다리지 않도록).
+ * 예외로, users 행을 지울 때 그 회원 모집 글의 CASCADE 삭제가 그 글에 연결된 방의 recruit_id를 SET NULL로 바꾸며 방 행을
+ * 잠급니다(V13). 취소 알림을 보내지 않은 지난·취소된 글의 방은 이때 처음 잠기므로, 그 방에서 이 트랜잭션의 잠금을 기다리는
+ * 메시지 전송과 드물게 교착할 수 있고 InnoDB가 한쪽을 롤백합니다.
  */
 @Service
 @RequiredArgsConstructor

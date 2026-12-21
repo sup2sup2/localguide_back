@@ -11,6 +11,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -23,8 +24,11 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.masil.chat.dao.ChatMessageDao;
 import com.masil.chat.dao.ChatParticipantDao;
@@ -58,6 +62,7 @@ class ChatRoomCommandServiceTest {
         events = new RecordingEvents();
         // Mockito는 Long 반환에 0을 돌려주므로, 방이 없을 때의 MyBatis 결과(null)를 맞춥니다.
         when(rooms.findIdByKey(org.mockito.ArgumentMatchers.anyString())).thenReturn(null);
+        when(rooms.existsRecruitForShare(7L)).thenReturn(true);
         service = new ChatRoomCommandService(rooms, users,
                 new ChatRoomSupport(rooms, participants, messages, events));
         when(users.findById(OWNER)).thenReturn(Optional.of(user(OWNER, "가이드")));
@@ -99,6 +104,39 @@ class ChatRoomCommandServiceTest {
     }
 
     @Test
+    void createGroupRoomChecksRecruitBeforeTouchingRooms() {
+        doAnswer(invocation -> {
+            ReflectionTestUtils.setField((Object) invocation.getArgument(0), "roomId", ROOM);
+            return null;
+        }).when(rooms).insert(any());
+        when(rooms.findByIdForUpdate(ROOM)).thenReturn(Optional.of(groupRoom(ROOM, null)));
+
+        service.createGroupRoom(7L, "북촌 산책 모임", OWNER);
+
+        // 모집 글 공유 잠금 → 방 찾기·생성 → 방 행 배타 잠금(openDirectRoom과 같은 모집 글 → 방 순서)
+        InOrder order = inOrder(rooms);
+        order.verify(rooms).existsRecruitForShare(7L);
+        order.verify(rooms).findIdByKey("group:7");
+        order.verify(rooms).insert(any());
+        order.verify(rooms).findByIdForUpdate(ROOM);
+    }
+
+    @Test
+    void createGroupRoomForMissingRecruitIsNotFoundEvenIfItsRoomRemains() {
+        // 지워진 모집 글의 방이 room_key로 남아 있어도 돌려주지 않습니다.
+        when(rooms.findIdByKey("group:8")).thenReturn(ROOM);
+
+        assertError(() -> service.createGroupRoom(8L, "지워진 모임", OWNER), ErrorCode.NOT_FOUND);
+
+        verify(rooms).existsRecruitForShare(8L);
+        verify(rooms, never()).findIdByKey(any());
+        verify(rooms, never()).insert(any());
+        verify(rooms, never()).findByIdForUpdate(anyLong());
+        verify(participants, never()).insert(anyLong(), anyLong(), any());
+        assertThat(events.events).isEmpty();
+    }
+
+    @Test
     void concurrentGroupRoomCreationUsesTheWinnersRoomWithSharedLockingRead() {
         doThrow(new DuplicateKeyException("dup")).when(rooms).insert(any());
         when(rooms.findIdByKeyForShare("group:7")).thenReturn(ROOM);
@@ -118,6 +156,8 @@ class ChatRoomCommandServiceTest {
         assertError(() -> service.createGroupRoom(7L, "가".repeat(101), OWNER), ErrorCode.INVALID_REQUEST);
         assertError(() -> service.createGroupRoom(7L, "모임", 99L), ErrorCode.NOT_FOUND);
         verify(rooms, never()).insert(any());
+        // 형식·방장 확인이 먼저이고, 그때는 모집 글을 잠그지 않습니다.
+        verify(rooms, never()).existsRecruitForShare(anyLong());
     }
 
     @Test
@@ -171,5 +211,63 @@ class ChatRoomCommandServiceTest {
         assertError(() -> service.sendSystemMessage(51L, "안내"), ErrorCode.NOT_FOUND);
         verify(messages).insert(any());
         verify(participants, never()).insert(anyLong(), anyLong(), any());
+    }
+
+    @Test
+    void leaveGroupRoomRemovesMemberLikeLeavingAndLeavesSystemMessage() {
+        when(rooms.findIdByKey("group:7")).thenReturn(ROOM);
+        when(rooms.findByIdForUpdate(ROOM)).thenReturn(Optional.of(groupRoom(ROOM, 40L)));
+        when(participants.delete(ROOM, MEMBER)).thenReturn(1);
+        doAnswer(invocation -> {
+            ReflectionTestUtils.setField((Object) invocation.getArgument(0), "messageId", 300L);
+            return null;
+        }).when(messages).insert(any());
+        when(messages.findById(300L)).thenReturn(Optional.of(
+                messageRow(300L, ROOM, null, null, ChatMessageType.SYSTEM, "참여자님이 나갔습니다.")));
+
+        assertThat(service.leaveGroupRoom(7L, MEMBER)).isTrue();
+
+        // 방 행을 배타 잠금한 뒤 참여자를 지웁니다(ChatRoomService.leave의 GROUP 방과 같음).
+        InOrder order = inOrder(rooms, participants);
+        order.verify(rooms).findByIdForUpdate(ROOM);
+        order.verify(participants).delete(ROOM, MEMBER);
+        ArgumentCaptor<ChatMessageWrite> write = ArgumentCaptor.forClass(ChatMessageWrite.class);
+        verify(messages).insert(write.capture());
+        assertThat(write.getValue().getMessageType()).isEqualTo(ChatMessageType.SYSTEM);
+        assertThat(write.getValue().getSenderId()).isNull();
+        assertThat(write.getValue().getContent()).isEqualTo("참여자님이 나갔습니다.");
+        verify(rooms).updateLastMessageId(ROOM, 300L);
+        verify(rooms, never()).deleteById(anyLong());
+        // 나간 회원의 구독을 먼저 끊고, 시스템 메시지를 보냅니다.
+        assertThat(events.events).hasSize(2);
+        assertThat(events.events.get(0)).isInstanceOfSatisfying(ChatAccessEvent.class, event -> {
+            assertThat(event.getType()).isEqualTo(ChatAccessEvent.Type.REVOKE);
+            assertThat(event.getUserId()).isEqualTo(MEMBER);
+        });
+        assertThat(events.events.get(1)).isInstanceOf(ChatBroadcastEvent.class);
+    }
+
+    @Test
+    void leaveGroupRoomDoesNothingWithoutRoomOrMembership() {
+        // 그룹방이 아직 없음(승인 전 취소)
+        assertThat(service.leaveGroupRoom(7L, MEMBER)).isFalse();
+        verify(rooms, never()).findByIdForUpdate(anyLong());
+
+        // 그룹방은 있으나 참여 중이 아님(대기 중 취소, 이미 나감)
+        when(rooms.findIdByKey("group:7")).thenReturn(ROOM);
+        when(rooms.findByIdForUpdate(ROOM)).thenReturn(Optional.of(groupRoom(ROOM, 40L)));
+        assertThat(service.leaveGroupRoom(7L, MEMBER)).isFalse();
+        verify(participants).delete(ROOM, MEMBER);
+
+        verify(messages, never()).insert(any());
+        assertThat(events.events).isEmpty();
+        assertError(() -> service.leaveGroupRoom(0L, MEMBER), ErrorCode.INVALID_REQUEST);
+    }
+
+    @Test
+    void leaveGroupRoomJoinsTheCallersTransaction() throws Exception {
+        Transactional tx = ChatRoomCommandService.class.getMethod("leaveGroupRoom", long.class, long.class)
+                .getAnnotation(Transactional.class);
+        assertThat(tx.propagation()).isEqualTo(Propagation.REQUIRED);
     }
 }

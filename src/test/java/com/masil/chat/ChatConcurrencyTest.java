@@ -88,6 +88,7 @@ class ChatConcurrencyTest {
     private final List<Long> userIds = new ArrayList<>();
     private final List<Long> groupRoomIds = new ArrayList<>();
     private final List<Long> fileIds = new ArrayList<>();
+    private final List<Long> recruitIds = new ArrayList<>();
 
     @DynamicPropertySource
     static void uploadDir(DynamicPropertyRegistry registry) {
@@ -103,6 +104,7 @@ class ChatConcurrencyTest {
         jdbc.sql("DELETE FROM chat_rooms WHERE user_low_id IN (:ids) OR user_high_id IN (:ids)").param("ids", ids)
                 .update();
         groupRoomIds.forEach(id -> jdbc.sql("DELETE FROM chat_rooms WHERE room_id = :id").param("id", id).update());
+        ChatFixtures.deleteRecruits(jdbc, recruitIds);
         fileIds.forEach(id -> jdbc.sql("DELETE FROM files WHERE file_id = :id").param("id", id).update());
         userIds.forEach(id -> jdbc.sql("DELETE FROM users WHERE user_id = :id").param("id", id).update());
     }
@@ -237,7 +239,8 @@ class ChatConcurrencyTest {
         long b = newUser("나간아");
         long c = newUser("다시자");
         long lonelyRoom = openDirect(w, b);
-        long rejoinRoom = Long.parseLong(roomService.openDirectRoom(w, direct(c, 5L)).getRoomId());
+        long recruitId = newRecruit(c);
+        long rejoinRoom = Long.parseLong(roomService.openDirectRoom(w, direct(c, recruitId)).getRoomId());
         long keptRoom = openDirect(w, c);
         long sharedFile = upload(w, "공유.txt");
         long lateFile = upload(w, "나중.txt");
@@ -261,7 +264,7 @@ class ChatConcurrencyTest {
         });
         await(snapshotTaken);
         // 스냅숏 뒤에 커밋되는 변경
-        roomService.openDirectRoom(c, direct(w, 5L));
+        roomService.openDirectRoom(c, direct(w, recruitId));
         sendFile(w, keptRoom, sharedFile);
         sendFile(w, keptRoom, lateFile);
         proceed.countDown();
@@ -333,7 +336,7 @@ class ChatConcurrencyTest {
         long owner = newUser("모임장");
         long first = newUser("첫째");
         long second = newUser("둘째");
-        long recruitId = 9_000_000_000_000L + System.nanoTime() % 1_000_000_000L;
+        long recruitId = newRecruit(owner);
         long roomId = commands.createGroupRoom(recruitId, "동시 승인", owner);
         groupRoomIds.add(roomId);
         long welcome = commands.sendSystemMessage(roomId, "모임방이 열렸습니다");
@@ -382,7 +385,7 @@ class ChatConcurrencyTest {
         assertThat(openDirect(b, a)).isEqualTo(direct);
         assertThat(count("SELECT COUNT(*) FROM chat_participants WHERE room_id = " + direct)).isEqualTo(2);
 
-        long recruitId = 9_000_000_000_000L + System.nanoTime() % 1_000_000_000L;
+        long recruitId = newRecruit(a);
         long group = commands.createGroupRoom(recruitId, "남는 모임", a);
         groupRoomIds.add(group);
         commands.addParticipant(group, b);
@@ -411,6 +414,12 @@ class ChatConcurrencyTest {
         LocalDateTime now = LocalDateTime.now();
         long id = users.signUp("google", UUID.randomUUID().toString(), nickname, now, now).getUserId();
         userIds.add(id);
+        return id;
+    }
+
+    private long newRecruit(long guideId) {
+        long id = ChatFixtures.insertRecruit(jdbc, guideId, "채팅 동시성 모집");
+        recruitIds.add(id);
         return id;
     }
 

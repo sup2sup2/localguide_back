@@ -15,6 +15,8 @@ import org.springframework.stereotype.Component;
 import com.masil.chat.dao.ChatMessageDao;
 import com.masil.chat.dao.ChatParticipantDao;
 import com.masil.chat.dao.ChatRoomDao;
+import com.masil.chat.domain.ChatDisplay;
+import com.masil.chat.domain.ChatMessageType;
 import com.masil.chat.domain.ChatRoom;
 import com.masil.chat.dto.ChatAccessEvent;
 import com.masil.chat.dto.ChatBroadcastEvent;
@@ -33,6 +35,8 @@ import lombok.RequiredArgsConstructor;
  * <p>
  * 잠금 순서: 방 행(chat_rooms, FOR UPDATE) → 참여자 행(고유 키 잠금 읽기·삭제) → 파일 행(files, FOR UPDATE)
  * → 메시지(chat_messages) 잠금 읽기·INSERT·삭제. 예외는 {@link #lockAttachmentsOf}의 3단계입니다(드문 교착, javadoc 참고).
+ * 모집 글 행(guide_recruits)은 방 행보다 먼저 잠급니다. F601이 모집 글을 배타 잠금한 채 채팅방을 다루고,
+ * {@code ChatRoomService.openDirectRoom}도 방보다 먼저 모집 글을 공유 잠금합니다.
  * 메시지 저장·참여자 추가·나가기·탈퇴는 모두 방 행을 먼저 배타 잠금해 방 단위로 줄을 세웁니다. 탈퇴가 잠그는 방은 그 회원의
  * 1:1 방뿐입니다. GROUP 방 참여자 행은 users 행을 지울 때 FK CASCADE로 지워지고 메시지의 sender_id는 SET NULL이 되며,
  * 둘 다 방 잠금 없이 처리됩니다.
@@ -74,6 +78,22 @@ class ChatRoomSupport {
             return false;
         }
         events.publishEvent(new ChatAccessEvent(ChatAccessEvent.Type.GRANT, userId, roomId));
+        return true;
+    }
+
+    /**
+     * 그룹방에서 회원을 뺍니다. 참여 중이 아니면 아무것도 하지 않고 false입니다. 빼면 그 회원의 구독을 끊고(커밋 후)
+     * "{닉네임}님이 나갔습니다." 시스템 메시지를 남깁니다. 방은 남은 참여자가 없어도 지우지 않습니다.
+     * lockedRoom은 이 트랜잭션에서 {@code findByIdForUpdate}로 잠근 GROUP 방이어야 합니다. 참여자 삭제는 최신 커밋을 봅니다.
+     */
+    boolean leaveGroup(ChatRoom lockedRoom, long userId, String nickname) {
+        long roomId = lockedRoom.getRoomId();
+        if (participants.delete(roomId, userId) == 0) {
+            return false;
+        }
+        events.publishEvent(new ChatAccessEvent(ChatAccessEvent.Type.REVOKE, userId, roomId));
+        saveMessage(ChatMessageWrite.builder().roomId(roomId).messageType(ChatMessageType.SYSTEM)
+                .content(ChatDisplay.leftMessage(nickname)).build());
         return true;
     }
 
