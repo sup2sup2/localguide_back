@@ -57,7 +57,7 @@ class FileServiceTest {
         storage = mock(FileStorageService.class);
         FileCleanupService cleanup = new FileCleanupService(files, storage, mock(PlatformTransactionManager.class));
         service = new FileService(files, storage, cleanup,
-                List.of(new LocalPostFileAccessPolicy(), new ChatFileAccessPolicy()));
+                List.of(new LocalPostFileAccessPolicy(), new ChatFileAccessPolicy(files)));
         doAnswer(invocation -> {
             FileWrite write = invocation.getArgument(0);
             ReflectionTestUtils.setField(write, "fileId", FILE);
@@ -178,8 +178,23 @@ class FileServiceTest {
     }
 
     @Test
+    void chatRoomParticipantCanDownloadChatAttachmentButLocalPostIsNotShared() {
+        var resource = new ByteArrayResource(new byte[] {1});
+        when(storage.load(anyString())).thenReturn(resource);
+        when(files.existsChatParticipantAccess(FILE, OTHER)).thenReturn(true);
+
+        // 업로더가 탈퇴해 uploader_id가 NULL이어도 메시지가 있는 방의 참여자는 받을 수 있습니다.
+        when(files.findById(FILE)).thenReturn(Optional.of(file(null, FileDomainType.CHAT, null)));
+        assertThat(service.download(OTHER, FILE).getResource()).isSameAs(resource);
+        assertError(() -> service.download(null, FILE), ErrorCode.FILE_NOT_FOUND);
+
+        when(files.findById(FILE)).thenReturn(Optional.of(file(OWNER, FileDomainType.LOCAL_POST, null)));
+        assertError(() -> service.download(OTHER, FILE), ErrorCode.FILE_NOT_FOUND);
+    }
+
+    @Test
     void domainWithoutPolicyIsDenied() {
-        var onlyChat = new FileService(files, storage, mock(FileCleanupService.class), List.of(new ChatFileAccessPolicy()));
+        var onlyChat = new FileService(files, storage, mock(FileCleanupService.class), List.of(new ChatFileAccessPolicy(files)));
         when(files.findById(FILE)).thenReturn(Optional.of(file(OWNER, FileDomainType.LOCAL_POST, null)));
 
         assertError(() -> onlyChat.download(OWNER, FILE), ErrorCode.FILE_NOT_FOUND);
@@ -188,7 +203,7 @@ class FileServiceTest {
     @Test
     void duplicatePolicyForSameDomainFailsFast() {
         assertThatThrownBy(() -> new FileService(files, storage, mock(FileCleanupService.class),
-                List.of(new ChatFileAccessPolicy(), new ChatFileAccessPolicy())))
+                List.of(new ChatFileAccessPolicy(files), new ChatFileAccessPolicy(files))))
                 .isInstanceOf(IllegalStateException.class);
     }
 

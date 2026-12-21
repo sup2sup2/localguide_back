@@ -100,7 +100,9 @@ class SecurityConfig {
                                       OAuthLoginSuccessHandler successHandler) throws Exception {
         http.securityContext(context -> context.securityContextRepository(new NullSecurityContextRepository()))
                 .authorizeHttpRequests(requests -> requests
-                        .requestMatchers("/oauth2/authorization/*", "/login/oauth2/code/*", "/error").permitAll()
+                        // The STOMP handshake is public; the CONNECT frame carries the bearer token (chat STOMP interceptor).
+                        .requestMatchers("/oauth2/authorization/*", "/login/oauth2/code/*", "/error",
+                                "/ws-stomp").permitAll()
                         .anyRequest().denyAll());
         if (!providers.ids().isEmpty()) {
             http.oauth2Login(login -> login.loginPage("/login").clientRegistrationRepository(providers)

@@ -34,6 +34,7 @@ public enum ErrorCode {
     DUPLICATE_NICKNAME(HttpStatus.CONFLICT, "DUPLICATE_NICKNAME", "이미 사용 중인 닉네임입니다."),
     NICKNAME_GENERATION_FAILED(HttpStatus.CONFLICT, "NICKNAME_GENERATION_FAILED", "사용 가능한 닉네임을 만들지 못했습니다."),
     COURSE_IN_USE(HttpStatus.CONFLICT, "COURSE_IN_USE", "글에 연결된 코스는 삭제할 수 없습니다. 글에서 코스 연결을 바꾸거나 글을 삭제한 뒤 다시 시도해 주세요."),
+    CHAT_ROOM_READ_ONLY(HttpStatus.CONFLICT, "CHAT_ROOM_READ_ONLY", "읽기 전용 채팅방에는 메시지를 보낼 수 없습니다."),
     TMAP_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "TMAP_UNAVAILABLE", "지도 서비스를 지금 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "서버 오류가 발생했습니다.");
 

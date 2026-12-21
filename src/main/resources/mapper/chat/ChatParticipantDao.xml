@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.masil.chat.dao.ChatParticipantDao">
+    <select id="exists" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM chat_participants WHERE room_id = #{roomId} AND user_id = #{userId})
+    </select>
+
+    <!--
+        고유 키(room_id, user_id) 전체의 같음 조건이라 행이 있으면 그 행만 공유 잠금합니다.
+        잠금 읽기라 이 트랜잭션의 스냅숏보다 늦게 커밋된 참여(다시 열기)도 봅니다.
+    -->
+    <select id="findUserIdForShare" resultType="long">
+        SELECT user_id FROM chat_participants WHERE room_id = #{roomId} AND user_id = #{userId} FOR SHARE
+    </select>
+
+    <!-- 읽음 위치는 호출한 쪽이 방 행을 잠근 채 읽은 마지막 메시지 ID입니다(chat_messages를 잠그지 않습니다). -->
+    <insert id="insert">
+        INSERT INTO chat_participants (room_id, user_id, last_read_message_id)
+        VALUES (#{roomId}, #{userId}, #{lastReadMessageId})
+    </insert>
+
+    <delete id="delete">
+        DELETE FROM chat_participants WHERE room_id = #{roomId} AND user_id = #{userId}
+    </delete>
+
+    <select id="findUserIds" resultType="long">
+        SELECT user_id FROM chat_participants WHERE room_id = #{roomId} ORDER BY user_id
+    </select>
+
+    <update id="updateLastRead">
+        UPDATE chat_participants
+        SET last_read_message_id = #{messageId}
+        WHERE room_id = #{roomId} AND user_id = #{userId}
+          AND (last_read_message_id IS NULL OR last_read_message_id &lt; #{messageId})
+    </update>
+</mapper>
