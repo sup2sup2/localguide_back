@@ -20,6 +20,9 @@ public interface LocalVerificationDao {
     /** 회원당 한 행입니다. 이미 있으면 지역·인증 시각·만료 시각을 바꿉니다. */
     void upsert(LocalVerification verification);
 
+    /** 회원의 인증을 지웁니다(관리자 강제 해제). 지운 행 수를 돌려줍니다. */
+    int deleteByUserId(@Param("userId") long userId);
+
     // ---- regions (읽기 전용) ----
 
     Optional<VerificationRegion> findSigungu(@Param("regionCode") String regionCode);

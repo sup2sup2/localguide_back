@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.masil.admin.dao.AdminDao">
+    <!-- 인증 상태: NONE은 인증 행이 없음, VERIFIED는 만료 전, EXPIRED는 만료 시각이 now와 같거나 지남 -->
+    <sql id="userConditions">
+        <where>
+            <if test="condition.nicknamePattern != null">
+                u.nickname LIKE #{condition.nicknamePattern} ESCAPE '!'
+            </if>
+            <choose>
+                <when test="condition.verificationStatus == 'NONE'">
+                    AND v.user_id IS NULL
+                </when>
+                <when test="condition.verificationStatus == 'VERIFIED'">
+                    AND v.expires_at &gt; #{condition.now}
+                </when>
+                <when test="condition.verificationStatus == 'EXPIRED'">
+                    AND v.expires_at &lt;= #{condition.now}
+                </when>
+            </choose>
+        </where>
+    </sql>
+
+    <select id="findUsers" resultType="com.masil.admin.dto.AdminUserRow">
+        SELECT u.user_id, u.nickname, u.provider, u.role, u.created_at,
+               v.region_code, CONCAT_WS(' ', r.sido_name, r.sigungu_name) AS region_name,
+               v.verified_at, v.expires_at
+        FROM users u
+        LEFT JOIN local_verifications v ON v.user_id = u.user_id
+        LEFT JOIN regions r ON r.region_code = v.region_code
+        <include refid="userConditions"/>
+        ORDER BY u.created_at DESC, u.user_id DESC
+        LIMIT #{condition.size} OFFSET #{condition.offset}
+    </select>
+
+    <select id="countUsers" resultType="long">
+        SELECT COUNT(*)
+        FROM users u
+        LEFT JOIN local_verifications v ON v.user_id = u.user_id
+        <include refid="userConditions"/>
+    </select>
+
+    <!-- updated_at은 ON UPDATE CURRENT_TIMESTAMP이므로, 관리자 숨김이 글의 수정 시각을 바꾸지 않게 그대로 다시 넣습니다. -->
+    <update id="updatePostHidden">
+        UPDATE local_posts SET is_hidden = #{hidden}, updated_at = updated_at WHERE post_id = #{postId}
+    </update>
+
+    <update id="updateCommentHidden">
+        UPDATE comments SET is_hidden = #{hidden} WHERE comment_id = #{commentId}
+    </update>
+
+    <update id="updateRecruitHidden">
+        UPDATE guide_recruits SET is_hidden = #{hidden} WHERE recruit_id = #{recruitId}
+    </update>
+
+    <delete id="deleteRecruit">
+        DELETE FROM guide_recruits WHERE recruit_id = #{recruitId}
+    </delete>
+
+    <select id="findTourSyncLogs" resultType="com.masil.admin.dto.TourSyncLogResponse">
+        SELECT CAST(sync_id AS CHAR) AS sync_id, sync_type, target_date, status, inserted_count, updated_count,
+               hidden_count, error_message, started_at, finished_at
+        FROM tour_sync_logs
+        ORDER BY started_at DESC, sync_id DESC
+        LIMIT #{page.size} OFFSET #{page.offset}
+    </select>
+
+    <select id="countTourSyncLogs" resultType="long">
+        SELECT COUNT(*) FROM tour_sync_logs
+    </select>
+</mapper>

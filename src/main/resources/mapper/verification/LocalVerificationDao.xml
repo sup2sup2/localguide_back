@@ -22,6 +22,10 @@
                                 expires_at = new_row.expires_at
     </insert>
 
+    <delete id="deleteByUserId">
+        DELETE FROM local_verifications WHERE user_id = #{userId}
+    </delete>
+
     <select id="findSigungu" resultType="com.masil.verification.dto.VerificationRegion">
         SELECT region_code, sido_code, sido_name, sigungu_name
         FROM regions
