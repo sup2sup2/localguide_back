@@ -12,6 +12,7 @@ Masil의 관광 정보·현지인 추천 조회와 회원 API를 제공하는 Sp
 | F104 마이페이지 API | 내 정보, 내 추천 콘텐츠, 내 여행 코스 조회. 현지인 인증과 그 밖의 활동 목록은 각 기능과 연동 예정 |
 | F105 로그인 작업본 | 카카오·구글 OAuth 진입과 콜백, 신규 사용자 가입 동의(`POST /api/v1/auth/agreements`), JWT 발급·갱신·로그아웃. 모의 OAuth로 검증했으며 실제 제공자 연동은 검증하지 않음 |
 | F201 여행 코스 | 코스·경유지(최대 10개) 저장·상세·수정·삭제, 작성자·공개 연결 기준 조회 권한, 연결 글이 있으면 삭제 거부. TMAP 장소 검색, 방문 순서 추천, 경로·구간별 이동시간 조회 |
+| F301 현지인 동네 인증 | GPS 좌표를 TMAP 역지오코딩으로 시/군/구에 맞춰 인증(회원당 1개 지역, 90일), 좌표는 저장하지 않음. `GET /api/v1/local-verifications/me`, `POST /api/v1/local-verifications`. 다른 기능은 `LocalVerificationQueryService`로 인증 여부를 확인 |
 | F401 현지인 추천 글(일부) | 상세 조회, 작성자의 수정(사진 최대 10장)·삭제. 등록은 현지인 인증(F301) 조회가 준비되면 추가 예정 |
 | F801 파일 저장 | 이미지·파일 업로드(`domainType`별 확장자, 파일당 10MB), 업로더 본인 다운로드, 삭제 대기 표시 후 디스크·행 정리. 추천 글 공개 사진·채팅 참여자 다운로드 권한은 관련 테이블이 생기면 추가 예정 |
 | F1001-A TourAPI 최초 적재 | 전국 8개 콘텐츠 유형 목록을 `tour_spots`에 한 번 적재(실행 방법은 아래 TourAPI 항목), 실행 이력은 `tour_sync_logs`. 테스트 DB에서 약 5만 건 적재를 확인함 |
@@ -45,6 +46,22 @@ $env:SPRING_PROFILES_ACTIVE = 'local'
 - 업로드 파일은 `MASIL_FILE_UPLOAD_DIR`(기본 `./uploads`) 폴더 아래에 저장합니다.
 - `local` 프로필을 시작하면 Flyway가 테이블을 만들고 개발용 샘플을 넣습니다. 외부 API 키 없이 샘플을 확인할 수 있습니다.
 
+### API 키와 `.env`
+
+`TMAP_APP_KEY`, `TOUR_API_KEY`, `KAKAO_CLIENT_ID`·`KAKAO_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`, `MASIL_JWT_SECRET` 같은 키는 OS 환경 변수로 설정하거나, 프로젝트 루트(`pom.xml`이 있는 폴더)의 `.env`에 `KEY=value` 형식으로 한 줄씩 적습니다.
+
+```properties
+TMAP_APP_KEY=발급받은-앱키
+TOUR_API_KEY=발급받은-디코딩-키
+```
+
+- `.env`는 git이 추적하지 않습니다. `application.yaml`의 `spring.config.import: optional:file:.env[.properties]`로 읽고, 파일이 없으면 건너뜁니다.
+- 같은 키가 OS 환경 변수에도 있으면 환경 변수 값을 씁니다.
+- properties 형식이라 값에 따옴표를 쓰지 않습니다(따옴표도 값이 됩니다). 백슬래시는 이스케이프 문자이므로 Windows 경로는 `/`나 `\\`로 씁니다. 앞에 `export `를 붙이지 않습니다.
+- `.env`는 실행한 작업 폴더에서 찾습니다. 프로젝트 루트에서 실행하고, STS 실행 구성의 작업 폴더도 프로젝트 루트로 둡니다.
+- `@SpringBootTest` 통합 테스트도 같은 `.env`를 읽습니다.
+- `.env` 값은 `application*.yaml`에 `${KEY}`로 적힌 키(`TMAP_APP_KEY`, `TOUR_API_KEY`, `KAKAO_*`, `GOOGLE_*`, `MASIL_JWT_SECRET`, `MASIL_FILE_UPLOAD_DIR`, `MASIL_DB_PORT`, `MASIL_DB_PASSWORD`)에만 쓰입니다. `SPRING_PROFILES_ACTIVE`, `MASIL_TOURAPI_INITIALLOAD`, `MASIL_RUN_MYSQL_TESTS`는 `.env`에 넣으면 무시되므로 OS 환경 변수(`$env:...`)로 설정합니다.
+
 | 확인할 API | 설명 |
 | --- | --- |
 | [`GET /api/health`](http://127.0.0.1:8080/api/health) | `UP` 반환 시 백엔드와 MySQL 연결 확인 |
@@ -65,12 +82,14 @@ $env:SPRING_PROFILES_ACTIVE = 'local'
 
 ## 외부 연동과 남은 작업
 
+아래 키는 OS 환경 변수나 `.env`에 설정합니다(위 "API 키와 `.env`").
+
 - **TourAPI** — `TOUR_API_KEY`에 공공데이터포털 '한국관광공사_국문 관광정보 서비스_GW' 디코딩 키를 설정합니다. 이 키로 캐시되지 않은 관광지 설명을 조회합니다.
   - **최초 적재(F1001-A)**: `TOUR_API_KEY`와 함께 `$env:MASIL_TOURAPI_INITIALLOAD = 'true'`를 설정하고 서버를 시작하면, 시작 직후 8개 유형 목록을 1,000건씩 받아 `content_id` 기준으로 넣거나 갱신합니다. API 호출은 약 55회이고 1분 안에 끝납니다.
   - 결과는 서버 로그(`TourAPI initial load finished`)와 `tour_sync_logs`(`sync_type = 'INITIAL'`)에서 확인합니다. 성공 이력이 있으면 변수를 켜 두어도 다시 실행하지 않습니다. 적재가 실패해도 서버는 계속 동작하고, 이력에 `FAILED`와 원인이 남습니다. 받은 페이지까지는 저장되어 있으므로 다시 시작하면 이어서 갱신합니다.
   - 지역은 TourAPI 법정동 코드(`lDongRegnCd` + `lDongSignguCd`)로 연결하고, 지역 마스터에 없으면 주소로 찾습니다. 시/도도 알 수 없는 항목(주로 주소가 없는 여행코스)은 저장하지 않고 이력에 건수만 남깁니다.
   - 목록 응답에는 표출 중인 항목만 오므로 최초 적재는 숨김(`show_flag = 0`) 처리를 하지 않습니다. 매일 03:00 변경분 동기화(F1001-B)는 아직 없습니다.
-- **소셜 로그인** — 카카오는 `KAKAO_CLIENT_ID`와 `KAKAO_CLIENT_SECRET`, 구글은 `GOOGLE_CLIENT_ID`와 `GOOGLE_CLIENT_SECRET`을 실행 환경에 설정합니다. 제공자를 켜려면 무작위 32바이트 이상을 Base64로 인코딩한 `MASIL_JWT_SECRET`이 필요합니다. 기존 Vue 프록시를 쓰는 경우 제공자 콘솔에 `http://localhost:5173/login/oauth2/code/kakao` 또는 `http://localhost:5173/login/oauth2/code/google`을 등록합니다. 카카오는 콘솔에서 닉네임 동의항목을 켜야 닉네임을 받을 수 있고, 켜지 않으면 닉네임이 기본값 `마실회원`(중복이면 `마실회원#1`처럼 접미사)으로 만들어집니다. 회원·토큰 스키마, 콜백 주소, 쿠키 규칙은 로그인 담당 브랜치와 맞춰야 합니다.
+- **소셜 로그인** — 카카오는 `KAKAO_CLIENT_ID`와 `KAKAO_CLIENT_SECRET`, 구글은 `GOOGLE_CLIENT_ID`와 `GOOGLE_CLIENT_SECRET`을 설정합니다. 제공자를 켜려면 무작위 32바이트 이상을 Base64로 인코딩한 `MASIL_JWT_SECRET`이 필요합니다. 기존 Vue 프록시를 쓰는 경우 제공자 콘솔에 `http://localhost:5173/login/oauth2/code/kakao` 또는 `http://localhost:5173/login/oauth2/code/google`을 등록합니다. 카카오는 콘솔에서 닉네임 동의항목을 켜야 닉네임을 받을 수 있고, 켜지 않으면 닉네임이 기본값 `마실회원`(중복이면 `마실회원#1`처럼 접미사)으로 만들어집니다. 회원·토큰 스키마, 콜백 주소, 쿠키 규칙은 로그인 담당 브랜치와 맞춰야 합니다.
 - **여행 코스(F201)** — `TMAP_APP_KEY`에 SK open API(openapi.sk.com) 앱키를 설정합니다. 없으면 장소 검색·순서 추천·경로 조회만 `TMAP_UNAVAILABLE`(503)이고, 코스 저장·조회는 그대로 됩니다.
   - `GET /api/v1/tmap/places?keyword=&page=`: 한 페이지 20건(`page` 1~200). 결과의 필드 이름은 코스 저장 요청의 `stops`와 같고, 좌표는 자동차로 들어가는 입구 기준입니다.
   - `POST /api/v1/courses/optimize`(경유지 2~10개), `POST /api/v1/courses/route`(0~10개): `departure`, `arrival`, `departureTime`, `stops`를 코스 저장 요청과 같은 모양으로 보냅니다. 장소는 `lat`, `lng`만 씁니다.
@@ -78,6 +97,7 @@ $env:SPRING_PROFILES_ACTIVE = 'local'
   - 경로의 `legs`는 방문 순서대로 경유지 수 + 1개이고 마지막이 도착지까지의 구간입니다. `routePolyline`은 `[경도, 위도]` 쌍이며 최대 5,000개로 솎아 줍니다. 긴 코스는 응답에 20초 가까이 걸릴 수 있습니다.
   - 무료 한도는 하루에 순서 추천 50건, 경로 100건(경유지가 없는 경로와 장소 검색은 별도)이고 넘으면 차단됩니다. 그래서 같은 요청의 결과를 서버 메모리에 10분 보관합니다. 자동 테스트는 실제 TMAP을 부르지 않습니다.
   - 가이드 모집 글(F601)이 생기면 공개 모집 글 연결도 코스 공개 조건과 삭제 거부 조건에 더해야 합니다.
+- **현지인 동네 인증(F301)** — `TMAP_APP_KEY`가 필요합니다. 없으면 `POST /api/v1/local-verifications`가 `TMAP_UNAVAILABLE`(503)이고, 인증 상태 조회는 그대로 됩니다. 실제 키로 서울 중구, 수원시 장안구, 광주 서구(`12240`), 세종 좌표가 맞는 시/군/구로 바뀌는 것을 확인했습니다. 현재 위치가 선택한 지역과 다르면 `REGION_MISMATCH`(400), 다른 기능이 쓸 `LocalVerificationQueryService.requireVerified`는 그 지역의 인증이 없거나 만료되면 `LOCAL_VERIFICATION_REQUIRED`(403)를 던집니다. 추천 글(F401)·모집 글(F601) 작성에 연동할 예정이라 아직 이 코드를 돌려주는 API는 없습니다.
 - **회원·마이페이지** — 현지인 인증 상태와 나머지 활동 목록(코스·모집 글·참여 신청)을 각 기능 API에 연결해야 합니다. 탈퇴 시 진행 중 모집 취소와 채팅 데이터 보존은 관련 기능과 연동해야 합니다.
 - **지역 데이터·DB 변경** — `V4`가 기존 테이블을 `docs/database.md`의 이름(`users`, `refresh_tokens`, `tour_spots`, `local_posts`, `regions`)으로 바꿉니다. `regions`에는 공공데이터포털 '국토교통부_전국 법정동'(2026-07-29 파일) 기준 시/도 16개와 시/군/구 256개가 들어 있습니다. 2026-06-30 광주광역시·전라남도 통합으로 두 지역은 `12`(전남광주통합특별시)입니다. 구가 있는 시(수원시 등)는 구 단위(`수원시 장안구`)로만 고릅니다. 이전 데이터는 지역 이름으로 시/군/구에 연결하고, 찾지 못하면 시/도에 연결합니다. 로컬 샘플은 `db/local/R__local_samples.sql`(반복 실행 마이그레이션)에 있습니다.
 
@@ -103,7 +123,7 @@ $env:MASIL_RUN_MYSQL_TESTS = 'true'
 .\mvnw.cmd verify
 ```
 
-개발 DB를 건드리지 않도록 `MASIL_DB_PORT`를 설정하지 않으면 통합 테스트는 실행되지 않습니다. 통합 테스트는 목록 필터·페이지 범위와 숨김 항목, 모의 OAuth 가입, JWT 갱신·재사용 감지·로그아웃·탈퇴, 프록시 헤더 기준 Origin 검사, TourAPI 적재의 저장·이력 SQL을 확인합니다. 끝나면 `docker stop masil-backend-test-db`로 테스트 컨테이너를 종료합니다.
+개발 DB를 건드리지 않도록 `MASIL_DB_PORT`를 설정하지 않으면 통합 테스트는 실행되지 않습니다. 통합 테스트는 목록 필터·페이지 범위와 숨김 항목, 모의 OAuth 가입, JWT 갱신·재사용 감지·로그아웃·탈퇴, 프록시 헤더 기준 Origin 검사, TourAPI 적재의 저장·이력 SQL, 현지인 인증의 저장·교체·만료를 확인합니다. 끝나면 `docker stop masil-backend-test-db`로 테스트 컨테이너를 종료합니다.
 
 ## 에러 응답
 
@@ -115,19 +135,21 @@ $env:MASIL_RUN_MYSQL_TESTS = 'true'
 
 | code | status | 발생 상황 |
 | --- | --- | --- |
-| `INVALID_REQUEST` | 400 | 파라미터 타입 오류, 필수 값 누락, 읽을 수 없는 요청 본문, 코스 입력값(길이·좌표 범위·경유지 10개 초과 등) 오류 |
+| `INVALID_REQUEST` | 400 | 파라미터 타입 오류, 필수 값 누락, 읽을 수 없는 요청 본문, 코스 입력값(길이·좌표 범위·경유지 10개 초과 등) 오류, 현지인 인증의 좌표 범위·시/군/구가 아닌 지역 코드 |
 | `INVALID_PAGE_REQUEST` | 400 | 목록 조회의 page·size·source·sort·contentTypeId·지역 코드 조건 오류 |
 | `KEYWORD_TOO_LONG` | 400 | 검색어가 100자 초과 |
 | `INVALID_NICKNAME` | 400 | 닉네임이 한글·영문·숫자 2~12자 형식이 아님 |
 | `EMPTY_FILE` | 400 | 업로드한 파일이 비어 있음 |
 | `UNSUPPORTED_FILE_TYPE` | 400 | 확장자가 없거나 `domainType`에서 허용하지 않는 확장자 |
 | `PLACE_REGION_MISMATCH` | 400 | 추천 글의 장소가 글의 지역 밖이거나 주소로 지역을 찾을 수 없음 |
+| `REGION_MISMATCH` | 400 | 현지인 인증 시 TMAP으로 확인한 현재 위치의 시/군/구가 선택한 지역과 다르거나 확인할 수 없음 |
 | `UNAUTHORIZED` | 401 | 액세스 토큰이 없거나 유효하지 않음, 회원 없음 |
 | `INVALID_REFRESH_TOKEN` | 401 | 리프레시 쿠키가 없거나 유효하지 않음 |
 | `REFRESH_TOKEN_REUSED` | 401 | 이미 사용된 리프레시 토큰 재사용, 해당 세션 폐기 |
 | `SIGNUP_SESSION_EXPIRED` | 401 | 가입 동의 임시 세션이 없거나 만료됐거나 이미 사용됨 |
 | `FORBIDDEN` | 403 | 권한 없음 |
 | `INVALID_ORIGIN` | 403 | 쿠키 엔드포인트의 Origin 불일치 |
+| `LOCAL_VERIFICATION_REQUIRED` | 403 | 해당 지역의 현지인 인증이 없거나 만료됨(추천 글·모집 글 작성에 연동 예정) |
 | `PLACE_NOT_FOUND` | 404 | 없거나 비공개인 장소, 추천 글에 보낸 TourAPI `contentId`가 저장된 관광 정보에 없음 |
 | `ROUTE_NOT_FOUND` | 404 | 바다 건너처럼 자동차로 갈 수 있는 경로가 없음 |
 | `NOT_FOUND` | 404 | 존재하지 않는 경로, 없거나 볼 수 없는(공개 연결이 없는 남의) 여행 코스, 없거나 숨김 처리된 남의 추천 글 |

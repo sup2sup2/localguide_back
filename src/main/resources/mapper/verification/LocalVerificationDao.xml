@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.masil.verification.dao.LocalVerificationDao">
+    <select id="findByUserId" resultType="com.masil.verification.domain.LocalVerification">
+        SELECT verification_id, user_id, region_code, verified_at, expires_at
+        FROM local_verifications
+        WHERE user_id = #{userId}
+    </select>
+
+    <select id="findStatusByUserId" resultType="com.masil.verification.dto.LocalVerificationRow">
+        SELECT v.region_code, r.sido_name, r.sigungu_name, v.verified_at, v.expires_at
+        FROM local_verifications v
+        JOIN regions r ON r.region_code = v.region_code
+        WHERE v.user_id = #{userId}
+    </select>
+
+    <insert id="upsert">
+        INSERT INTO local_verifications (user_id, region_code, verified_at, expires_at)
+        VALUES (#{userId}, #{regionCode}, #{verifiedAt}, #{expiresAt}) AS new_row
+        ON DUPLICATE KEY UPDATE region_code = new_row.region_code,
+                                verified_at = new_row.verified_at,
+                                expires_at = new_row.expires_at
+    </insert>
+
+    <select id="findSigungu" resultType="com.masil.verification.dto.VerificationRegion">
+        SELECT region_code, sido_code, sido_name, sigungu_name
+        FROM regions
+        WHERE level = 2 AND region_code = #{regionCode}
+    </select>
+
+    <select id="findSidoCodeByName" resultType="string">
+        SELECT sido_code FROM regions WHERE level = 1 AND sido_name = #{sidoName}
+    </select>
+
+    <select id="findSigungusBySido" resultType="com.masil.verification.dto.VerificationRegion">
+        SELECT region_code, sido_code, sido_name, sigungu_name
+        FROM regions
+        WHERE level = 2 AND sido_code = #{sidoCode}
+        ORDER BY region_code
+    </select>
+</mapper>
