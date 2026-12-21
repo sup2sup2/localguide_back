@@ -12,8 +12,12 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.masil.course.dto.CourseIdResponse;
+import com.masil.course.dto.CourseOptimizeResponse;
 import com.masil.course.dto.CourseRequest;
 import com.masil.course.dto.CourseResponse;
+import com.masil.course.dto.CourseRouteRequest;
+import com.masil.course.dto.CourseRouteResponse;
+import com.masil.course.service.CourseRouteService;
 import com.masil.course.service.CourseService;
 import com.masil.global.web.ApiResponse;
 
@@ -24,10 +28,23 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class CourseController {
     private final CourseService courseService;
+    private final CourseRouteService courseRouteService;
 
     @PostMapping
     public ApiResponse<CourseIdResponse> create(@AuthenticationPrincipal Jwt jwt, @RequestBody CourseRequest request) {
         return ApiResponse.ok(courseService.create(userId(jwt), request));
+    }
+
+    /** 경유지(2~10개)를 어떤 순서로 돌면 좋은지 추천합니다. 저장하지 않습니다. */
+    @PostMapping("/optimize")
+    public ApiResponse<CourseOptimizeResponse> optimize(@RequestBody CourseRouteRequest request) {
+        return ApiResponse.ok(courseRouteService.optimize(request));
+    }
+
+    /** 보낸 순서대로 갈 때의 지도 경로와 구간별 거리·시간입니다. 저장하지 않습니다. */
+    @PostMapping("/route")
+    public ApiResponse<CourseRouteResponse> route(@RequestBody CourseRouteRequest request) {
+        return ApiResponse.ok(courseRouteService.route(request));
     }
 
     /** 비회원도 호출할 수 있습니다. 공개 연결이 없는 남의 코스는 404입니다. */

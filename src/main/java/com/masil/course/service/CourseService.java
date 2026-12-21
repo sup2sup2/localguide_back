@@ -139,11 +139,11 @@ public class CourseService {
                 .userId(userId)
                 .title(text(request.getTitle(), 100))
                 .departureName(text(departure.getName(), 150))
-                .departureLat(coordinate(departure.getLat(), MAX_LAT))
-                .departureLng(coordinate(departure.getLng(), MAX_LNG))
+                .departureLat(latitude(departure.getLat()))
+                .departureLng(longitude(departure.getLng()))
                 .arrivalName(text(arrival.getName(), 150))
-                .arrivalLat(coordinate(arrival.getLat(), MAX_LAT))
-                .arrivalLng(coordinate(arrival.getLng(), MAX_LNG))
+                .arrivalLat(latitude(arrival.getLat()))
+                .arrivalLng(longitude(arrival.getLng()))
                 .departureTime(departureTime)
                 .totalDistanceM(nonNegative(request.getTotalDistanceM(), 0))
                 .totalDurationSec(nonNegative(request.getTotalDurationSec(), 0))
@@ -169,8 +169,8 @@ public class CourseService {
                     .externalPlaceId(text(stop.getExternalPlaceId(), 50))
                     .placeName(text(stop.getPlaceName(), 150))
                     .address(optionalText(stop.getAddress(), 255))
-                    .lat(coordinate(stop.getLat(), MAX_LAT))
-                    .lng(coordinate(stop.getLng(), MAX_LNG))
+                    .lat(latitude(stop.getLat()))
+                    .lng(longitude(stop.getLng()))
                     .legDistanceM(nonNegative(stop.getLegDistanceM(), null))
                     .legDurationSec(nonNegative(stop.getLegDurationSec(), null))
                     .build());
@@ -207,6 +207,14 @@ public class CourseService {
         return value == null || value.isBlank() ? null : text(value, max);
     }
 
+    static BigDecimal latitude(BigDecimal value) {
+        return coordinate(value, MAX_LAT);
+    }
+
+    static BigDecimal longitude(BigDecimal value) {
+        return coordinate(value, MAX_LNG);
+    }
+
     /** DECIMAL(10,7)·(11,7)에 맞게 소수 7자리로 반올림합니다. 범위를 넘으면 400입니다. */
     private static BigDecimal coordinate(BigDecimal value, BigDecimal limit) {
         if (value == null || value.abs().compareTo(limit) > 0) {
@@ -225,7 +233,7 @@ public class CourseService {
         return value;
     }
 
-    private static <T> T require(T value) {
+    static <T> T require(T value) {
         if (Objects.isNull(value)) {
             throw invalid();
         }

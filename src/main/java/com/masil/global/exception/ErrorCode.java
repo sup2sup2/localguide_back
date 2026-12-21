@@ -21,6 +21,7 @@ public enum ErrorCode {
     FORBIDDEN(HttpStatus.FORBIDDEN, "FORBIDDEN", "접근 권한이 없습니다."),
     INVALID_ORIGIN(HttpStatus.FORBIDDEN, "INVALID_ORIGIN", "허용되지 않은 요청 출처입니다."),
     PLACE_NOT_FOUND(HttpStatus.NOT_FOUND, "PLACE_NOT_FOUND", "장소를 찾을 수 없습니다."),
+    ROUTE_NOT_FOUND(HttpStatus.NOT_FOUND, "ROUTE_NOT_FOUND", "자동차로 갈 수 있는 경로를 찾지 못했습니다. 장소를 바꿔 다시 시도해 주세요."),
     NOT_FOUND(HttpStatus.NOT_FOUND, "NOT_FOUND", "요청한 리소스를 찾을 수 없습니다."),
     FILE_NOT_FOUND(HttpStatus.NOT_FOUND, "FILE_NOT_FOUND", "파일을 찾을 수 없습니다."),
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "지원하지 않는 요청 방식입니다."),
@@ -31,6 +32,7 @@ public enum ErrorCode {
     DUPLICATE_NICKNAME(HttpStatus.CONFLICT, "DUPLICATE_NICKNAME", "이미 사용 중인 닉네임입니다."),
     NICKNAME_GENERATION_FAILED(HttpStatus.CONFLICT, "NICKNAME_GENERATION_FAILED", "사용 가능한 닉네임을 만들지 못했습니다."),
     COURSE_IN_USE(HttpStatus.CONFLICT, "COURSE_IN_USE", "글에 연결된 코스는 삭제할 수 없습니다. 글에서 코스 연결을 바꾸거나 글을 삭제한 뒤 다시 시도해 주세요."),
+    TMAP_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "TMAP_UNAVAILABLE", "지도 서비스를 지금 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "서버 오류가 발생했습니다.");
 
     private final HttpStatus status;
