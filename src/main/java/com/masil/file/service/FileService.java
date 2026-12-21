@@ -209,8 +209,8 @@ public class FileService {
      * uploaderId가 올린 domainType 파일을 모두 {@link #markForDeletion(Collection)}과 같은 방식으로 삭제 대기로 표시합니다.
      * 회원 탈퇴에서 회원 행을 지우기 전에(uploader_id가 NULL이 되기 전에) 같은 트랜잭션 안에서 부릅니다.
      *
-     * <p>TODO(F701): CHAT은 보존되는 메시지가 참조하는 첨부를 남겨야 하므로, chat_messages가 생기면
-     * 메시지에 연결되지 않은 업로드만 고르도록 바꿉니다. 그 전까지 탈퇴에서는 LOCAL_POST만 넘기세요.
+     * <p>CHAT은 남는 메시지가 참조하는 첨부를 보존해야 하므로 이 메서드에 넘기지 않습니다. 탈퇴의 CHAT 파일 정리는
+     * {@code ChatWithdrawalService.handleWithdrawal}이 메시지에 붙지 않은 업로드만 골라 {@link #markForDeletion}으로 합니다.
      *
      * @return 삭제 대기로 표시한 파일 수
      */

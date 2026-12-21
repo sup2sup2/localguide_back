@@ -27,4 +27,7 @@ public interface FileDao {
     List<StoredFile> findPendingDelete(@Param("limit") int limit);
 
     int deletePending(@Param("fileId") long fileId);
+
+    /** 이 파일을 첨부한 채팅 메시지가 있는 방에 userId가 참여 중이면 true입니다. */
+    boolean existsChatParticipantAccess(@Param("fileId") long fileId, @Param("userId") long userId);
 }

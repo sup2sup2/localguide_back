@@ -30,15 +30,15 @@
   - 업로드 폴더는 `masil.file.upload-dir`(환경 변수 `MASIL_FILE_UPLOAD_DIR`, 기본 `./uploads`)입니다.
 - **F801 다운로드 권한**
   - 다운로드 API는 비회원도 호출할 수 있고, 권한은 서버가 `domainType`별로 확인합니다.
-  - 현재는 `LOCAL_POST`, `CHAT` 모두 업로더 본인만 받을 수 있습니다.
-  - 숨김이 아닌 추천 글에 연결된 사진(`LOCAL_POST`)의 공개 다운로드와 채팅방 참여자(`CHAT`)의 다운로드는 `local_post_images`, `chat_participants` 테이블이 생기면 `FileAccessPolicy`에 추가할 예정입니다.
+  - `CHAT`은 업로더 본인과, 그 파일을 첨부한 메시지가 있는 채팅방의 참여자가 받을 수 있습니다. 방을 나간 회원은 받을 수 없고, 업로더가 탈퇴해도 남은 참여자는 계속 받을 수 있습니다.
+  - `LOCAL_POST`는 현재 업로더 본인만 받을 수 있습니다. 숨김이 아닌 추천 글에 연결된 사진의 공개 다운로드는 `local_post_images` 테이블이 생기면 `FileAccessPolicy`에 추가할 예정입니다.
   - 남의 파일, 비회원 요청, 삭제 대기 파일, 없는 파일은 파일이 있는지 알리지 않도록 모두 `404 FILE_NOT_FOUND`입니다. `files` 행은 있으나 디스크에 파일이 없을 때도 `404 FILE_NOT_FOUND`입니다(서버 로그에 경고를 남김).
 - **F801 파일 삭제 흐름**
   - 삭제할 파일에 삭제 대기(`pending_delete_at`)를 표시해 바로 다운로드를 막습니다.
   - 트랜잭션이 커밋되면 디스크 파일을 지우고 `files` 행을 삭제합니다. 롤백되면 표시도 취소되고 아무것도 지우지 않습니다.
   - 디스크 삭제가 실패하면 행과 삭제 대기 표시를 남깁니다. `FileCleanupService.retryPendingDeletes`로 다시 정리하며, 이때 디스크에 파일이 없으면 삭제된 것으로 봅니다. 재시도를 자동으로 실행하는 스케줄러는 아직 없습니다.
 - 회원 탈퇴 시 채팅 보존 예외(작성자 익명화, 1:1 방 읽기 전용)와 파일 삭제 규칙은 `users.md` "회원 탈퇴 정책"을 따릅니다.
-  - 임시 예외: F701(채팅) 전까지 탈퇴 시 파일 정리(`markForDeletionByUploader`)는 `LOCAL_POST` 파일만 대상으로 합니다. 탈퇴 회원의 `CHAT` 업로드는 `chat_messages`가 생겨 메시지에 연결되지 않은 업로드를 가릴 수 있을 때 정리 대상에 넣습니다.
+  - 탈퇴 시 `markForDeletionByUploader`에는 `LOCAL_POST`만 넘깁니다. 탈퇴 회원의 `CHAT` 업로드는 `ChatWithdrawalService.handleWithdrawal`이 어떤 메시지에도 붙지 않은 파일만 골라 삭제 대기로 표시하고, 남는 메시지가 참조하는 첨부는 보존합니다.
 
 ## 관련 화면
 
@@ -57,7 +57,7 @@
 | `PATCH` | `/api/v1/chat/rooms/{roomId}/read` | 참여자 | 마지막 읽은 메시지 위치(`lastReadMessageId`) 갱신 |
 | `DELETE` | `/api/v1/chat/rooms/{roomId}/leave` | 참여자 | 채팅방 나가기 (남은 회원이 없는 1:1 읽기전용 방이면 방·메시지 최종 삭제) |
 | `POST` | `/api/v1/files` | 회원 | 이미지·파일 업로드. `multipart/form-data`로 `file`과 `domainType`(`LOCAL_POST`/`CHAT`)을 보냄. 확장자·용량 검증 후 로컬 저장. 응답 `data`: `{ fileId(문자열), domainType, originalName, contentType, fileSize }`. 오류: 빈 파일 `400 EMPTY_FILE`, 허용하지 않는 확장자 `400 UNSUPPORTED_FILE_TYPE`, 크기 초과 `413 PAYLOAD_TOO_LARGE`, `file` 파트 없음 `400 INVALID_REQUEST`, `domainType`이 없거나 잘못된 값 `400 INVALID_REQUEST`, `multipart/form-data`가 아님 `415 UNSUPPORTED_MEDIA_TYPE` |
-| `GET` | `/api/v1/files/{fileId}/download` | 권한 보유자 (비회원 호출 가능) | 권한 확인 후 파일 내용을 `Content-Disposition: attachment`(UTF-8 파일 이름)로 응답. 현재는 업로더 본인만 받을 수 있고, 공개 추천 이미지·채팅방 참여자 권한은 추가 예정. 남의 파일·비회원·삭제 대기·없는 파일, DB 행은 있으나 디스크에 파일이 없음은 `404 FILE_NOT_FOUND` |
+| `GET` | `/api/v1/files/{fileId}/download` | 권한 보유자 (비회원 호출 가능) | 권한 확인 후 파일 내용을 `Content-Disposition: attachment`(UTF-8 파일 이름)로 응답. `CHAT`은 업로더 본인과 첨부 메시지가 있는 방의 참여자, `LOCAL_POST`는 현재 업로더 본인만 받을 수 있고 공개 추천 이미지 권한은 추가 예정. 남의 파일·비회원·삭제 대기·없는 파일, DB 행은 있으나 디스크에 파일이 없음은 `404 FILE_NOT_FOUND` |
 
 ## WebSocket (STOMP)
 

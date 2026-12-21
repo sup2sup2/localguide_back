@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.masil.chat.dao.ChatMessageDao">
+    <!-- 삭제 대기 파일은 내려받을 수 없으므로 첨부 정보를 보이지 않습니다. -->
+    <sql id="selectMessage">
+        SELECT m.message_id, m.room_id, m.sender_id, u.nickname AS sender_nickname, m.message_type, m.content,
+               f.file_id, f.original_name AS file_original_name, f.content_type AS file_content_type,
+               f.file_size, m.created_at
+        FROM chat_messages m
+        LEFT JOIN users u ON u.user_id = m.sender_id
+        LEFT JOIN files f ON f.file_id = m.file_id AND f.pending_delete_at IS NULL
+    </sql>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="messageId" keyColumn="message_id">
+        INSERT INTO chat_messages (room_id, sender_id, message_type, content, file_id)
+        VALUES (#{roomId}, #{senderId}, #{messageType}, #{content}, #{fileId})
+    </insert>
+
+    <select id="findById" resultType="com.masil.chat.dto.ChatMessageRow">
+        <include refid="selectMessage"/> WHERE m.message_id = #{messageId}
+    </select>
+
+    <select id="findPage" resultType="com.masil.chat.dto.ChatMessageRow">
+        <include refid="selectMessage"/>
+        WHERE m.room_id = #{roomId}
+        <if test="cursor != null">AND m.message_id &lt; #{cursor}</if>
+        ORDER BY m.message_id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="existsInRoom" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM chat_messages WHERE message_id = #{messageId} AND room_id = #{roomId})
+    </select>
+
+    <!-- 지울 방(호출한 쪽이 방 행을 배타 잠금)의 첨부 파일 후보입니다. 이 방들에는 새 메시지가 들어올 수 없습니다. -->
+    <select id="findFileIdsInRooms" resultType="long">
+        SELECT DISTINCT file_id
+        FROM chat_messages
+        WHERE file_id IS NOT NULL
+          AND room_id IN <foreach collection="roomIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY file_id
+    </select>
+
+    <!--
+        지울 방의 첨부 파일 ID를 잠금 읽기로 다시 읽습니다(중복 가능). 스냅숏보다 늦게 커밋된 첨부도 봅니다.
+        room_id 범위의 next-key 잠금과 그 뒤 간격 잠금이 걸려, 인덱스에서 앞뒤로 이웃한 방(메시지가 있는 앞쪽 방 포함)의
+        메시지 INSERT가 이 트랜잭션이 끝날 때까지 기다립니다. CASCADE 삭제는 뒤쪽 간격만 잠그므로 이 쿼리가 더 넓습니다.
+        그래서 파일 행을 잠근 뒤에만 부릅니다(메시지 전송과 같은 방 → 파일 → 메시지 순서). 인덱스는 room_id 인덱스로
+        고정합니다(file_id 인덱스를 타면 모든 방의 첨부 메시지를 잠급니다).
+    -->
+    <select id="findFileIdsInRoomsForShare" resultType="long">
+        SELECT file_id
+        FROM chat_messages FORCE INDEX (idx_chat_messages_room_message)
+        WHERE file_id IS NOT NULL
+          AND room_id IN <foreach collection="roomIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        FOR SHARE
+    </select>
+
+    <!--
+        파일 행을 배타 잠금합니다(파일 ID 순). 메시지에 파일을 붙이는 쪽(FileService.requireUsable)도 같은 행을 잠그므로,
+        잠근 뒤에는 그 파일을 붙이는 다른 트랜잭션이 끝나 있거나 기다립니다. 없는 파일은 빠집니다.
+    -->
+    <select id="lockFiles" resultType="long">
+        SELECT file_id
+        FROM files
+        WHERE file_id IN <foreach collection="fileIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY file_id
+        FOR UPDATE
+    </select>
+
+    <!-- uploaderId가 올린 CHAT 파일 행을 모두 배타 잠금합니다(idx_files_uploader). -->
+    <select id="lockChatUploads" resultType="long">
+        SELECT file_id
+        FROM files
+        WHERE uploader_id = #{uploaderId} AND domain_type = 'CHAT'
+        ORDER BY file_id
+        FOR UPDATE
+    </select>
+
+    <!--
+        아직 메시지가 참조하는 파일 ID입니다. 잠금 읽기라 이 트랜잭션의 스냅숏보다 늦게 커밋된 메시지와
+        이 트랜잭션에서 지운 메시지(지운 것으로 봄)까지 반영합니다. 파일 행을 먼저 잠근 뒤 부릅니다.
+    -->
+    <select id="findReferencedFileIdsForShare" resultType="long">
+        SELECT file_id
+        FROM chat_messages
+        WHERE file_id IN <foreach collection="fileIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        FOR SHARE
+    </select>
+</mapper>

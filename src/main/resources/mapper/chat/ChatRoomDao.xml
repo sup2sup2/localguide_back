@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.masil.chat.dao.ChatRoomDao">
+    <sql id="roomColumns">
+        room_id, room_type, recruit_id, title, room_key, user_low_id, user_high_id, last_message_id,
+        is_read_only AS read_only, created_at
+    </sql>
+
+    <sql id="selectRoom">
+        SELECT <include refid="roomColumns"/> FROM chat_rooms
+    </sql>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="roomId" keyColumn="room_id">
+        INSERT INTO chat_rooms (room_type, recruit_id, title, room_key, user_low_id, user_high_id)
+        VALUES (#{roomType}, #{recruitId}, #{title}, #{roomKey}, #{userLowId}, #{userHighId})
+    </insert>
+
+    <select id="findIdByKey" resultType="long">
+        SELECT room_id FROM chat_rooms WHERE room_key = #{roomKey}
+    </select>
+
+    <!--
+        중복 키 뒤에 이긴 트랜잭션의 방을 찾습니다. 실패한 INSERT가 이미 그 room_key 항목에 공유 잠금을 걸었으므로
+        여기서도 공유 잠금(FOR SHARE)으로 읽습니다. 배타 잠금으로 올리면 같은 키에서 진 트랜잭션 둘이 서로를 기다려 교착합니다.
+    -->
+    <select id="findIdByKeyForShare" resultType="long">
+        SELECT room_id FROM chat_rooms WHERE room_key = #{roomKey} FOR SHARE
+    </select>
+
+    <select id="findById" resultType="com.masil.chat.domain.ChatRoom">
+        <include refid="selectRoom"/> WHERE room_id = #{roomId}
+    </select>
+
+    <select id="findByIdForUpdate" resultType="com.masil.chat.domain.ChatRoom">
+        <include refid="selectRoom"/> WHERE room_id = #{roomId} FOR UPDATE
+    </select>
+
+    <select id="findIdsByRecruitId" resultType="long">
+        SELECT room_id FROM chat_rooms WHERE recruit_id = #{recruitId} ORDER BY room_id
+    </select>
+
+    <!--
+        참여자 한 명 기준의 방 요약입니다.
+        - 미읽음 수: 내 읽음 위치(last_read_message_id) 뒤의 메시지 중 내가 보내지 않은 것(SYSTEM 포함)
+        - 1:1 상대: user_low_id·user_high_id 중 내가 아닌 쪽. 상대가 방을 나가도 보이고, 탈퇴했으면 users 행이 없어 NULL
+        - 정렬: 마지막 메시지(없으면 방 생성) 시각이 최근인 방부터
+    -->
+    <select id="findSummaries" resultType="com.masil.chat.dto.ChatRoomRow">
+        SELECT r.room_id, r.room_type, r.recruit_id, r.title, r.is_read_only AS read_only, r.created_at,
+               p.user_id AS viewer_id, p.last_read_message_id,
+               ou.user_id AS other_user_id, ou.nickname AS other_nickname,
+               lm.message_id AS last_message_id, lm.message_type AS last_message_type, lm.content AS last_content,
+               su.user_id AS last_sender_id, su.nickname AS last_sender_nickname, lm.created_at AS last_message_at,
+               (SELECT COUNT(*)
+                FROM chat_messages um
+                WHERE um.room_id = p.room_id
+                  AND um.message_id &gt; COALESCE(p.last_read_message_id, 0)
+                  AND (um.sender_id IS NULL OR um.sender_id &lt;&gt; p.user_id)) AS unread_count
+        FROM chat_participants p
+        JOIN chat_rooms r ON r.room_id = p.room_id
+        LEFT JOIN chat_messages lm
+               ON lm.message_id = (SELECT MAX(x.message_id) FROM chat_messages x WHERE x.room_id = p.room_id)
+        LEFT JOIN users su ON su.user_id = lm.sender_id
+            <if test="withdrawnUserId != null">AND su.user_id &lt;&gt; #{withdrawnUserId}</if>
+        LEFT JOIN users ou ON r.room_type = 'DIRECT'
+            AND ou.user_id = CASE WHEN r.user_low_id = p.user_id THEN r.user_high_id ELSE r.user_low_id END
+            <if test="withdrawnUserId != null">AND ou.user_id &lt;&gt; #{withdrawnUserId}</if>
+        <where>
+            <if test="userId != null">p.user_id = #{userId}</if>
+            <if test="roomId != null">AND p.room_id = #{roomId}</if>
+        </where>
+        ORDER BY COALESCE(lm.created_at, r.created_at) DESC, COALESCE(lm.message_id, 0) DESC, r.room_id DESC
+    </select>
+
+    <!--
+        탈퇴할 회원의 DIRECT 방을 잠급니다. idx_chat_rooms_user_low·idx_chat_rooms_user_high의 같음 조건으로 읽어
+        그 회원의 인덱스 항목(과 앞뒤 간격)과 해당 방 행만 잠그고 다른 방은 잠그지 않습니다.
+        행이 적을 때 옵티마이저가 전체 스캔을 고르면 모든 행이 잠기므로 인덱스를 강제하고, OR 대신 두 쿼리로 나눕니다.
+    -->
+    <select id="findDirectRoomsOfLowUserForUpdate" resultType="com.masil.chat.domain.ChatRoom">
+        SELECT <include refid="roomColumns"/>
+        FROM chat_rooms FORCE INDEX (idx_chat_rooms_user_low)
+        WHERE user_low_id = #{userId}
+        ORDER BY room_id
+        FOR UPDATE
+    </select>
+
+    <select id="findDirectRoomsOfHighUserForUpdate" resultType="com.masil.chat.domain.ChatRoom">
+        SELECT <include refid="roomColumns"/>
+        FROM chat_rooms FORCE INDEX (idx_chat_rooms_user_high)
+        WHERE user_high_id = #{userId}
+        ORDER BY room_id
+        FOR UPDATE
+    </select>
+
+    <!-- 메시지를 저장한 트랜잭션이 방 행을 배타 잠금한 채 부릅니다. -->
+    <update id="updateLastMessageId">
+        UPDATE chat_rooms SET last_message_id = #{messageId}
+        WHERE room_id = #{roomId} AND (last_message_id IS NULL OR last_message_id &lt; #{messageId})
+    </update>
+
+    <update id="markReadOnly">
+        UPDATE chat_rooms SET is_read_only = 1
+        WHERE room_id IN
+        <foreach collection="roomIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </update>
+
+    <delete id="deleteById">
+        DELETE FROM chat_rooms WHERE room_id = #{roomId}
+    </delete>
+</mapper>

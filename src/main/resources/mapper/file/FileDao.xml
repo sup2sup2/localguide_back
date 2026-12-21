@@ -54,4 +54,12 @@
     <delete id="deletePending">
         DELETE FROM files WHERE file_id = #{fileId} AND pending_delete_at IS NOT NULL
     </delete>
+
+    <!-- 채팅 첨부 다운로드 권한: 이 파일이 붙은 메시지의 방 참여자입니다(chat_messages·chat_participants 읽기). -->
+    <select id="existsChatParticipantAccess" resultType="boolean">
+        SELECT EXISTS (SELECT 1
+                       FROM chat_messages m
+                       JOIN chat_participants p ON p.room_id = m.room_id
+                       WHERE m.file_id = #{fileId} AND p.user_id = #{userId})
+    </select>
 </mapper>
