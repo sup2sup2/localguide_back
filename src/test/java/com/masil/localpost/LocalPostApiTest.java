@@ -151,6 +151,12 @@ class LocalPostApiTest {
         long first = upload(ownerId);
         long second = upload(ownerId);
         long third = upload(ownerId);
+        String firstPhoto = "/api/v1/files/" + first + "/download";
+
+        // 아직 글에 붙이지 않은 사진은 업로더만 받을 수 있습니다.
+        assertThat(send("GET", firstPhoto, owner, null).statusCode()).isEqualTo(200);
+        assertError(send("GET", firstPhoto, other, null), 404, "FILE_NOT_FOUND");
+        assertError(send("GET", firstPhoto, null, null), 404, "FILE_NOT_FOUND");
 
         // 비회원 상세 조회
         JsonNode detail = data(send("GET", path, null, null));
@@ -165,6 +171,10 @@ class LocalPostApiTest {
         assertThat(updated.path("editable").asBoolean()).isTrue();
         assertThat(updated.path("place").path("sourceType").asString()).isEqualTo("TMAP");
         assertThat(imageIds(updated)).containsExactly(Long.toString(second), Long.toString(first));
+
+        // 공개 글에 붙은 사진은 다른 회원과 비회원도 받을 수 있습니다.
+        assertThat(send("GET", firstPhoto, other, null).statusCode()).isEqualTo(200);
+        assertThat(send("GET", firstPhoto, null, null).statusCode()).isEqualTo(200);
 
         // 순서를 바꾸고 하나를 새 사진으로 바꾸면, 빠진 사진은 파일까지 지워집니다.
         updated = data(send("PUT", path, owner, body("고친 글", "서울 종로구 사직로 1", first, third)));
@@ -182,11 +192,14 @@ class LocalPostApiTest {
                 400, "INVALID_REQUEST");
         assertThat(imageIds(data(send("GET", path, null, null)))).hasSize(2);
 
-        // 숨김 글은 작성자에게만 보입니다.
+        // 숨김 글과 그 사진은 작성자에게만 보입니다.
         jdbc.sql("UPDATE local_posts SET is_hidden = 1 WHERE post_id = :id").param("id", postId).update();
         assertError(send("GET", path, null, null), 404, "NOT_FOUND");
         assertError(send("GET", path, other, null), 404, "NOT_FOUND");
         assertThat(data(send("GET", path, owner, null)).path("hidden").asBoolean()).isTrue();
+        assertError(send("GET", firstPhoto, null, null), 404, "FILE_NOT_FOUND");
+        assertError(send("GET", firstPhoto, other, null), 404, "FILE_NOT_FOUND");
+        assertThat(send("GET", firstPhoto, owner, null).statusCode()).isEqualTo(200);
 
         // 삭제하면 사진 파일도 정리됩니다.
         assertThat(send("DELETE", path, owner, null).statusCode()).isEqualTo(200);
