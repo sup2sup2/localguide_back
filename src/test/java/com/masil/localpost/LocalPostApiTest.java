@@ -1,6 +1,7 @@
 package com.masil.localpost;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
 
 import java.io.IOException;
 import java.net.URI;
@@ -10,6 +11,8 @@ import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -112,6 +115,9 @@ class LocalPostApiTest {
         assertThat(imageIds(detail)).containsExactly(Long.toString(second), Long.toString(first));
         JsonNode list = data(send("GET", "/api/v1/contents?source=LOCAL&sigunguCode=11110&sidoCode=11", null, null));
         assertThat(list.path("content").path(0).path("id").asString()).isEqualTo(postId);
+        assertThat(list.path("content").path(0).path("thumbnailUrl").asString())
+                .isEqualTo("/api/v1/files/" + second + "/download");
+        assertThat(list.path("content").path(0).path("commentCount").asInt()).isZero();
 
         // 코스 추천을 등록하면 연결한 코스가 공개됩니다.
         long courseId = insertCourse(ownerId, "내 코스");
@@ -151,6 +157,12 @@ class LocalPostApiTest {
         long first = upload(ownerId);
         long second = upload(ownerId);
         long third = upload(ownerId);
+        String firstPhoto = "/api/v1/files/" + first + "/download";
+
+        // 아직 글에 붙이지 않은 사진은 업로더만 받을 수 있습니다.
+        assertThat(send("GET", firstPhoto, owner, null).statusCode()).isEqualTo(200);
+        assertError(send("GET", firstPhoto, other, null), 404, "FILE_NOT_FOUND");
+        assertError(send("GET", firstPhoto, null, null), 404, "FILE_NOT_FOUND");
 
         // 비회원 상세 조회
         JsonNode detail = data(send("GET", path, null, null));
@@ -165,6 +177,10 @@ class LocalPostApiTest {
         assertThat(updated.path("editable").asBoolean()).isTrue();
         assertThat(updated.path("place").path("sourceType").asString()).isEqualTo("TMAP");
         assertThat(imageIds(updated)).containsExactly(Long.toString(second), Long.toString(first));
+
+        // 공개 글에 붙은 사진은 다른 회원과 비회원도 받을 수 있습니다.
+        assertThat(send("GET", firstPhoto, other, null).statusCode()).isEqualTo(200);
+        assertThat(send("GET", firstPhoto, null, null).statusCode()).isEqualTo(200);
 
         // 순서를 바꾸고 하나를 새 사진으로 바꾸면, 빠진 사진은 파일까지 지워집니다.
         updated = data(send("PUT", path, owner, body("고친 글", "서울 종로구 사직로 1", first, third)));
@@ -182,11 +198,14 @@ class LocalPostApiTest {
                 400, "INVALID_REQUEST");
         assertThat(imageIds(data(send("GET", path, null, null)))).hasSize(2);
 
-        // 숨김 글은 작성자에게만 보입니다.
+        // 숨김 글과 그 사진은 작성자에게만 보입니다.
         jdbc.sql("UPDATE local_posts SET is_hidden = 1 WHERE post_id = :id").param("id", postId).update();
         assertError(send("GET", path, null, null), 404, "NOT_FOUND");
         assertError(send("GET", path, other, null), 404, "NOT_FOUND");
         assertThat(data(send("GET", path, owner, null)).path("hidden").asBoolean()).isTrue();
+        assertError(send("GET", firstPhoto, null, null), 404, "FILE_NOT_FOUND");
+        assertError(send("GET", firstPhoto, other, null), 404, "FILE_NOT_FOUND");
+        assertThat(send("GET", firstPhoto, owner, null).statusCode()).isEqualTo(200);
 
         // 삭제하면 사진 파일도 정리됩니다.
         assertThat(send("DELETE", path, owner, null).statusCode()).isEqualTo(200);
@@ -286,12 +305,18 @@ class LocalPostApiTest {
         assertThat(list.path(0).path("commentId").asString()).isEqualTo(first);
         assertThat(list.path(0).path("content").asString()).isEqualTo("첫 댓글");
         assertThat(list.path(0).path("nickname").asString()).startsWith("추천회원");
-        assertThat(list.path(0).path("createdAt").asString()).isNotBlank();
+        // DB 서버가 UTC여도 작성 시각은 한국 시간입니다.
+        assertThat(LocalDateTime.parse(list.path(0).path("createdAt").asString()))
+                .isCloseTo(LocalDateTime.now(ZoneId.of("Asia/Seoul")), within(1, ChronoUnit.MINUTES));
         assertThat(list.path(0).path("deletable").asBoolean()).isTrue();
         assertThat(list.path(0).path("parentCommentId").isNull()).isTrue();
         assertThat(list.path(0).path("replies").path(0).path("commentId").asString()).isEqualTo(reply);
         assertThat(list.path(0).path("replies").path(0).path("parentCommentId").asString()).isEqualTo(first);
         assertThat(list.path(0).path("replies").path(0).path("deletable").asBoolean()).isFalse();
+
+        // 목록의 댓글 수에는 대댓글도 들어갑니다.
+        assertThat(commentCountInList(postId)).isEqualTo(4);
+        assertThat(commentCountInList(otherPostId)).isZero();
 
         // 비회원도 볼 수 있지만 쓰거나 지울 수는 없습니다.
         JsonNode anonymous = data(send("GET", path, null, null));
@@ -312,6 +337,9 @@ class LocalPostApiTest {
         jdbc.sql("UPDATE comments SET is_hidden = 1 WHERE comment_id = :id").param("id", second).update();
         assertThat(data(send("GET", path, writer, null)).size()).isEqualTo(1);
         assertThat(data(send("GET", path, owner, null)).path(1).path("hidden").asBoolean()).isTrue();
+
+        // 숨김 댓글과 그 대댓글은 목록의 댓글 수에서 빠집니다.
+        assertThat(commentCountInList(postId)).isEqualTo(2);
 
         // 댓글을 지우면 남이 쓴 대댓글도 함께 지워집니다.
         assertThat(send("DELETE", "/api/v1/comments/" + first, writer, null).statusCode()).isEqualTo(200);
@@ -374,6 +402,16 @@ class LocalPostApiTest {
         assertLikeCount(postId, 7);
         assertLikeCount(otherPostId, 7);
         assertThat(count("SELECT COUNT(*) FROM comments WHERE post_id = " + postId)).isZero();
+    }
+
+    private int commentCountInList(long postId) throws Exception {
+        JsonNode list = data(send("GET", "/api/v1/contents?source=LOCAL&sigunguCode=11110&sidoCode=11", null, null));
+        for (JsonNode item : list.path("content")) {
+            if (item.path("id").asString().equals(Long.toString(postId))) {
+                return item.path("commentCount").asInt(-1);
+            }
+        }
+        throw new AssertionError("목록에 글이 없습니다: " + postId);
     }
 
     private void assertLikeCount(long postId, int expected) {

@@ -62,4 +62,12 @@
                        JOIN chat_participants p ON p.room_id = m.room_id
                        WHERE m.file_id = #{fileId} AND p.user_id = #{userId})
     </select>
+
+    <!-- 추천 글 사진 다운로드 권한: 숨김이 아닌 글에 붙은 사진입니다(local_post_images·local_posts 읽기). -->
+    <select id="existsPublicLocalPostImage" resultType="boolean">
+        SELECT EXISTS (SELECT 1
+                       FROM local_post_images i
+                       JOIN local_posts p ON p.post_id = i.post_id
+                       WHERE i.file_id = #{fileId} AND p.is_hidden = 0)
+    </select>
 </mapper>

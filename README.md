@@ -17,7 +17,7 @@ Masil의 관광 정보·현지인 추천 조회와 회원 API를 제공하는 Sp
 | F501 댓글·좋아요 | 추천 글의 댓글·1단계 대댓글 작성·목록·삭제, 좋아요 토글과 좋아요 수 동기화 |
 | F601 가이드 모집 | 인증한 지역의 모집 글 등록·목록·상세·수정·마감·취소, 참여 신청·취소, 신청 승인(정원 확인)·거절. 승인하면 그룹 채팅방에 초대하고, 취소·탈퇴하면 연결된 채팅방에 알림 |
 | F701 실시간 채팅 | 1:1 문의방 생성·재사용(두 회원·모집 글당 하나), 그룹방·시스템 메시지(가이드 모집 연동용 `ChatRoomCommandService`), 메시지 이력(최신순 커서), 미읽음 수·읽음 위치, 나가기, STOMP(`/ws-stomp`) 실시간 전송·이미지/파일 첨부, 탈퇴 시 1:1 방 읽기 전용(`ChatWithdrawalService`) |
-| F801 파일 저장 | 이미지·파일 업로드(`domainType`별 확장자, 파일당 10MB), 업로더 본인·채팅방 참여자(`CHAT`) 다운로드, 삭제 대기 표시 후 디스크·행 정리. 추천 글 공개 사진 다운로드 권한은 관련 테이블이 생기면 추가 예정 |
+| F801 파일 저장 | 이미지·파일 업로드(`domainType`별 확장자, 파일당 10MB), 업로더 본인·채팅방 참여자(`CHAT`)·공개 추천 글의 사진(`LOCAL_POST`, 비회원 포함) 다운로드, 삭제 대기 표시 후 디스크·행 정리 |
 | F1001-A TourAPI 최초 적재 | 전국 8개 콘텐츠 유형 목록을 `tour_spots`에 한 번 적재(실행 방법은 아래 TourAPI 항목), 실행 이력은 `tour_sync_logs`. 테스트 DB에서 약 5만 건 적재를 확인함 |
 | F1001-B TourAPI 변경분 동기화 | 매일 03:00(한국 시간)에 바뀐 관광 정보만 반영하고, 비표출로 바뀐 항목은 `show_flag = 0`으로 숨김. 실행 이력은 `tour_sync_logs`. 테스트 DB에서 실제 TourAPI로 닷새 치(약 6,760건) 반영을 확인함 |
 
@@ -47,6 +47,7 @@ $env:SPRING_PROFILES_ACTIVE = 'local'
 - `mvnw.cmd -v`에서 Maven이 Java 21을 사용하는지 확인합니다. 다른 버전이면 `JAVA_HOME`을 JDK 21 설치 경로로 설정합니다. macOS와 Linux에서는 `SPRING_PROFILES_ACTIVE=local ./mvnw spring-boot:run`으로 실행합니다.
 - STS에서는 **File → Import → Maven → Existing Maven Projects**에서 `pom.xml`이 있는 폴더를 선택합니다. `MasilApplication` 실행 구성에서 JDK 21을 선택하고 **Program arguments**에 `--spring.profiles.active=local`을 추가합니다.
 - 설치형 MySQL을 쓴다면 `masil` DB와 접근 계정을 만든 뒤 `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`를 설정합니다. Docker에서 호스트 포트를 바꿨다면 `MASIL_DB_PORT`도 같은 값으로 설정합니다.
+- `local` 프로필은 DB 연결의 시간대를 한국 시간(`+09:00`)으로 맞춥니다. `SPRING_DATASOURCE_URL`을 직접 설정할 때는 주소 끝에 `?connectionTimeZone=%2B09:00&forceConnectionTimeZoneToSession=true`를 붙입니다. 빠뜨리면 DB 시간대가 UTC일 때 작성 시각이 9시간 이르게 저장됩니다.
 - 업로드 파일은 `MASIL_FILE_UPLOAD_DIR`(기본 `./uploads`) 폴더 아래에 저장합니다.
 - `local` 프로필을 시작하면 Flyway가 테이블을 만들고 개발용 샘플을 넣습니다. 외부 API 키 없이 샘플을 확인할 수 있습니다.
 
@@ -80,7 +81,7 @@ TOUR_API_KEY=발급받은-디코딩-키
 - 여행 코스는 `POST /api/v1/courses`로 저장하고 `GET`·`PUT`·`DELETE /api/v1/courses/{courseId}`로 조회·수정·삭제합니다. 경유지는 배열 순서가 방문 순서이고, 수정하면 경유지를 통째로 바꿉니다. 거리·시간·경로 좌표(`routePolyline`, `[경도, 위도]` 쌍 배열)는 프런트가 경로 조회 결과를 그대로 보냅니다.
 - 코스 상세는 작성자에게 전체를 보여 줍니다. 남(비회원 포함)에게는 숨김이 아닌 추천 글이나 모집 글에 연결된 코스만 출발 시각을 빼고 보여 주고, 아니면 `404`입니다. 남이 공개 코스를 수정·삭제하면 `403`, 추천 글이나 취소하지 않은 모집 글(숨김 글 포함)에 연결된 코스를 지우면 `409 COURSE_IN_USE`입니다.
 - 추천 글은 `POST /api/v1/local-posts`로 등록하고 `postId`를 받습니다. 수정과 같은 값에 `postType`(`PLACE`·`COURSE`)과 `regionCode`(시/군/구 5자리)를 더해 보내며, 그 지역의 현지인 인증이 없거나 만료되면 `LOCAL_VERIFICATION_REQUIRED`(403)입니다. 지역과 `postType`은 등록한 뒤 바꿀 수 없습니다.
-- 추천 글은 `GET`·`PUT`·`DELETE /api/v1/local-posts/{postId}`로 조회·수정·삭제합니다. 수정은 글 전체를 바꾸며, 장소 추천은 `title`·`content`·`contentTypeId`·`place`·`fileIds`를, 코스 추천은 `title`·`content`·`courseId`를 보냅니다. `fileIds`에서 빠진 사진은 파일까지 지워지고, 사진이 없으면 빈 배열을 보냅니다(생략하면 `400`). 사진은 아직 업로더 본인만 받을 수 있습니다.
+- 추천 글은 `GET`·`PUT`·`DELETE /api/v1/local-posts/{postId}`로 조회·수정·삭제합니다. 수정은 글 전체를 바꾸며, 장소 추천은 `title`·`content`·`contentTypeId`·`place`·`fileIds`를, 코스 추천은 `title`·`content`·`courseId`를 보냅니다. `fileIds`에서 빠진 사진은 파일까지 지워지고, 사진이 없으면 빈 배열을 보냅니다(생략하면 `400`). 글에 붙은 사진은 비회원도 받을 수 있고, 숨김 글의 사진은 작성자만 받을 수 있습니다.
 - 댓글은 `GET`·`POST /api/v1/local-posts/{postId}/comments`로 조회·작성하고 `DELETE /api/v1/comments/{commentId}`로 지웁니다. 내용은 1,000자까지이고, `parentCommentId`를 보내면 대댓글입니다. 대댓글에는 답글을 달 수 없습니다(`INVALID_REQUEST`). 목록은 작성 순서이고 대댓글은 각 댓글의 `replies`에 담습니다. 댓글을 지우면 대댓글도 함께 지워지고, 숨김 댓글은 작성자에게만 보입니다.
 - 좋아요는 `POST /api/v1/local-posts/{postId}/likes`를 부를 때마다 누르기와 취소가 바뀌며, 바뀐 `liked`와 `likeCount`를 돌려줍니다. 추천 글 상세의 `liked`는 보는 회원이 눌렀는지입니다.
 - 가이드 모집 글은 `POST /api/v1/guide-recruits`로 등록하고 `recruitId`를 받습니다. `regionCode`(시/군/구 5자리, 그 지역의 현지인 인증 필요), `title`, `description`, `meetingAt`(미래 시각), `meetingPlace`, `maxParticipants`(1~100), `feeAmount`(표시 전용, 생략하면 0), `courseId`(내 코스, 생략 가능)를 보냅니다. `PUT /api/v1/guide-recruits/{recruitId}`는 지역을 뺀 전체를 바꿉니다. 승인된 참여자가 있으면 일시·장소·참가비를 바꾸거나 정원을 승인 인원보다 줄일 수 없습니다(`RECRUIT_EDIT_RESTRICTED`).

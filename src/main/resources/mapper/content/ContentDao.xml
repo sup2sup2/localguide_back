@@ -6,7 +6,7 @@
         SELECT 'TOUR' AS source, s.spot_id AS id, s.title, s.region_code, r.sido_code,
                CONCAT_WS(' ', r.sido_name, r.sigungu_name) AS region_name, s.content_type_id,
                s.addr1 AS address, s.first_image AS thumbnail_url, s.modified_at AS sort_at,
-               NULL AS like_count, NULL AS comment_count
+               NULL AS like_count
         FROM tour_spots s
         JOIN regions r ON r.region_code = s.region_code
         WHERE s.show_flag = 1
@@ -14,7 +14,7 @@
         SELECT 'LOCAL', p.post_id, p.title, p.region_code, r.sido_code,
                CONCAT_WS(' ', r.sido_name, r.sigungu_name), p.content_type_id,
                p.address, NULL, p.created_at,
-               p.like_count, NULL
+               p.like_count
         FROM local_posts p
         JOIN regions r ON r.region_code = p.region_code
         WHERE p.is_hidden = 0
@@ -35,9 +35,24 @@
         </where>
     </sql>
 
+    <!-- 추천 글의 대표 사진(첫 사진)과 댓글 수는 목록 결과에만 붙입니다. 댓글 수는 비회원에게 보이는 댓글과 대댓글입니다. -->
     <select id="findContents" resultType="com.masil.content.dto.ContentItem">
         SELECT c.source, CAST(c.id AS CHAR) AS id, c.title, c.region_code, c.region_name, c.content_type_id,
-               c.address, c.thumbnail_url, c.sort_at, c.like_count, c.comment_count
+               c.address,
+               CASE WHEN c.source = 'LOCAL' THEN (
+                   SELECT CONCAT('/api/v1/files/', i.file_id, '/download')
+                   FROM local_post_images i
+                   WHERE i.post_id = c.id
+                   ORDER BY i.sort_order
+                   LIMIT 1
+               ) ELSE c.thumbnail_url END AS thumbnail_url,
+               c.sort_at, c.like_count,
+               CASE WHEN c.source = 'LOCAL' THEN (
+                   SELECT COUNT(*)
+                   FROM comments m
+                   LEFT JOIN comments parent ON parent.comment_id = m.parent_comment_id
+                   WHERE m.post_id = c.id AND m.is_hidden = 0 AND COALESCE(parent.is_hidden, 0) = 0
+               ) END AS comment_count
         <include refid="filteredContents"/>
         <choose>
             <when test="sort == 'title'">
