@@ -2,7 +2,7 @@
 
 > 팀 기획서(1210 최종)를 기능 단위로 나눈 개발 기준 문서입니다. 기획이 바뀌면 이 문서를 고칩니다.
 
-## 전체 ERD (18개 테이블)
+## 전체 ERD (18개 테이블, `payments` 제외)
 
 ![Masil ERD](images/erd.png)
 
@@ -15,9 +15,9 @@ ERD는 테이블과 외래 키 관계를 요약합니다. 가입 동의 시각, 
 3. **법정동 지역 마스터(`regions`):** 내부 지역 코드의 형식은 `features/contents.md` "통합 목록 정렬·응답 및 지역 코드"에서 정의합니다. TourAPI와 TMAP의 응답은 확인한 매핑 규칙으로 내부 코드에 연결합니다.
 4. **개인정보 및 탈퇴 보존 정합성:**
    - `local_verifications`에는 GPS 좌표를 두지 않고 `region_code`, `verified_at`, `expires_at`만 저장합니다.
-   - 회원 삭제 시 사용자 보유 데이터는 `ON DELETE CASCADE`로 정리하고 남는 게시물의 `like_count`는 같은 트랜잭션에서 갱신합니다. `users` 행 삭제 시 `chat_messages.sender_id`와 `files.uploader_id`는 `SET NULL`이 됩니다. `guide_recruits` 행 삭제 시(탈퇴에 따른 연쇄 삭제 포함) `chat_rooms.recruit_id`가 `SET NULL`이 됩니다. 삭제 대상 파일은 `features/users.md` "회원 탈퇴 정책"의 파일 삭제 규칙으로 정리합니다.
+   - 회원 삭제 시 사용자 보유 데이터는 `ON DELETE CASCADE`로 정리하고 남는 게시물의 `like_count`는 같은 트랜잭션에서 갱신합니다. `users` 행 삭제 시 `chat_messages.sender_id`, `files.uploader_id`, `payments.user_id`는 `SET NULL`이 됩니다. 결제 기록은 지우지 않습니다. `guide_recruits` 행 삭제 시(탈퇴에 따른 연쇄 삭제 포함) `chat_rooms.recruit_id`가 `SET NULL`이 됩니다. 삭제 대상 파일은 `features/users.md` "회원 탈퇴 정책"의 파일 삭제 규칙으로 정리합니다.
 
-## 전체 테이블 목록 요약 (18개 테이블)
+## 전체 테이블 목록 요약 (19개 테이블)
 
 | 도메인 | 테이블명 | 설명 | 비고 |
 | --- | --- | --- | --- |
@@ -33,8 +33,9 @@ ERD는 테이블과 외래 키 관계를 요약합니다. 가입 동의 시각, 
 | **추천 · 소통** | `local_post_images` | 추천 콘텐츠 첨부 이미지 매핑 | 최대 10장 (`sort_order`) |
 | **추천 · 소통** | `comments` | 추천 콘텐츠 댓글 및 1단계 대댓글 | `parent_comment_id` 자기 참조 |
 | **추천 · 소통** | `likes` | 추천 콘텐츠 좋아요 | `UK(post_id, user_id)` 중복 방지 |
-| **가이드 모집** | `guide_recruits` | 인증 현지인의 가이드 동행 모집 글 | `fee_amount` 표시 전용 |
+| **가이드 모집** | `guide_recruits` | 인증 현지인의 가이드 동행 모집 글 | `fee_amount`는 결제 금액 |
 | **가이드 모집** | `guide_applications` | 회원의 가이드 참여 신청 및 승인 상태 | `UK(recruit_id, user_id)` |
+| **가이드 모집** | `payments` | 참가비 결제·환불 기록 (V14에서 추가) | 탈퇴·삭제 후에도 보존 (`SET NULL`) |
 | **채팅 · 파일** | `chat_rooms` | 1:1 문의 및 모집 그룹 채팅방 | `is_read_only` (상대 탈퇴 1:1 방) |
 | **채팅 · 파일** | `chat_participants` | 채팅방 참여자 및 마지막 읽은 메시지 ID | 미읽음 메시지 수 계산 |
 | **채팅 · 파일** | `chat_messages` | 채팅 메시지 (텍스트·이미지·파일·시스템) | `sender_id NULL` → `"탈퇴한 회원"` |
@@ -179,7 +180,7 @@ ERD는 테이블과 외래 키 관계를 요약합니다. 가입 동의 시각, 
 | `comments` | `comment_id`(PK), `post_id`(FK CASCADE), `user_id`(FK CASCADE), `parent_comment_id`(FK self CASCADE NULL), `content`(TEXT), `is_hidden`(TINYINT) | 댓글 및 1단계 대댓글 (부모 댓글의 `parent_comment_id`가 `NULL`일 때만 대댓글 허용) |
 | `likes` | `like_id`(PK), `post_id`(FK CASCADE), `user_id`(FK CASCADE), `UK(post_id, user_id)`, `created_at` | 회원당 1회 좋아요 중복 방지 |
 
-### 가이드 모집 도메인 (`guide_recruits`, `guide_applications`)
+### 가이드 모집 도메인 (`guide_recruits`, `guide_applications`, `payments`)
 
 - **`guide_recruits`**
 
@@ -192,7 +193,7 @@ ERD는 테이블과 외래 키 관계를 요약합니다. 가입 동의 시각, 
 | `title` / `description` | `VARCHAR(150)` / `TEXT` | `NOT NULL` | 모집 제목 / 소개 |
 | `meeting_at` / `meeting_place` | `DATETIME` / `VARCHAR(200)` | `NOT NULL` | 모임 일시 / 집결 장소 |
 | `max_participants` | `INT` | `NOT NULL` | 모집 정원 |
-| `fee_amount` | `INT` | `NOT NULL, DEFAULT 0` | 참가비 (단순 안내 표시 전용, 결제 기능 없음) |
+| `fee_amount` | `INT` | `NOT NULL, DEFAULT 0` | 참가비(원). 0이면 결제하지 않음 |
 | `status` | `VARCHAR(20)` | `NOT NULL, DEFAULT 'OPEN'` | `OPEN`(모집중) / `CLOSED`(마감) / `CANCELED`(취소) |
 | `is_hidden` | `TINYINT` | `NOT NULL, DEFAULT 0` | 관리자 숨김 여부 |
 | `created_at` / `updated_at` | `DATETIME` | `NOT NULL` | 작성 / 수정 일시 |
@@ -207,6 +208,27 @@ ERD는 테이블과 외래 키 관계를 요약합니다. 가입 동의 시각, 
 | `message` | `VARCHAR(500)` | `NULL` | 신청 한마디 |
 | `status` | `VARCHAR(20)` | `NOT NULL, DEFAULT 'PENDING'` | `PENDING` / `APPROVED` / `REJECTED` / `CANCELED` |
 | `created_at` / `updated_at` | `DATETIME` | `NOT NULL` | 신청 / 상태 변경 일시 |
+
+- **`payments`**
+
+| 컬럼명 | 데이터 타입 | 제약 조건 | 설명 |
+| --- | --- | --- | --- |
+| `payment_id` | `BIGINT` | `PK, AUTO_INCREMENT` | 결제 PK |
+| `order_id` | `VARCHAR(64)` | `NOT NULL, UNIQUE` | 토스에 보내는 주문번호 (`masil-UUID`) |
+| `user_id` | `BIGINT` | `NULL, FK(users.user_id) SET NULL` | 결제한 회원 |
+| `recruit_id` | `BIGINT` | `NULL, FK(guide_recruits.recruit_id) SET NULL` | 모집 글 |
+| `application_id` | `BIGINT` | `NULL, FK(guide_applications.application_id) SET NULL` | 참여 신청. 취소 후 다시 신청하면 결제가 여러 건일 수 있음 |
+| `order_name` | `VARCHAR(100)` | `NOT NULL` | 결제할 때의 모집 제목(100자로 줄임) |
+| `amount` | `INT` | `NOT NULL` | 결제 금액(원) |
+| `status` | `VARCHAR(20)` | `NOT NULL, DEFAULT 'READY'` | `READY` / `CONFIRMING` / `PAID` / `FAILED` / `REFUNDING` / `REFUNDED` (`features/payments.md`) |
+| `payment_key` | `VARCHAR(200)` | `NULL` | 토스 결제 키 |
+| `method` / `receipt_url` | `VARCHAR(30)` / `VARCHAR(500)` | `NULL` | 결제 수단 / 영수증 주소 |
+| `cancel_reason` | `VARCHAR(200)` | `NULL` | 환불 이유 |
+| `approved_at` / `refunded_at` | `DATETIME` | `NULL` | 토스가 알려 준 승인 / 취소 시각(한국 시간) |
+| `created_at` / `updated_at` | `DATETIME` | `NOT NULL` | 주문 / 상태 변경 일시 |
+
+- 카드 번호 같은 결제 수단 정보는 저장하지 않습니다.
+- 인덱스: `idx_payments_user(user_id)`, `idx_payments_recruit(recruit_id)`, `idx_payments_application(application_id)`, `idx_payments_status_updated(status, updated_at)`
 
 ### 채팅 · 파일 도메인 (`chat_rooms`, `chat_participants`, `chat_messages`, `files`)
 

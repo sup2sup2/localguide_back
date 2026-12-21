@@ -1,0 +1,478 @@
+package com.masil.payment;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.stream.IntStream;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.ApplicationContext;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import com.masil.auth.service.AuthService;
+import com.masil.user.service.UserService;
+
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+/** 참가비 결제와 환불을 실제 서버·MySQL과 가짜 토스 서버로 돌려 봅니다. 테스트 DB(MASIL_DB_PORT=23306)에서만 돌립니다. */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+        "masil.auth.jwt-secret=YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXphYmNkZWY=",
+        "masil.toss.client-key=test_ck_fake", "masil.toss.secret-key=test_sk_fake"})
+@ActiveProfiles("local")
+@EnabledIfEnvironmentVariable(named = "MASIL_RUN_MYSQL_TESTS", matches = "true")
+// Without an explicit port the local profile falls back to the development DB, which these tests write to.
+@EnabledIfEnvironmentVariable(named = "MASIL_DB_PORT", matches = "\\d+")
+class PaymentApiTest {
+    private static final FakeToss TOSS = new FakeToss();
+    private static final int FEE = 5000;
+    private static final String RECRUITS = "/api/v1/guide-recruits";
+    private static final String PAYMENTS = "/api/v1/payments";
+
+    @LocalServerPort
+    int port;
+
+    @Autowired
+    UserService users;
+
+    @Autowired
+    AuthService sessions;
+
+    @Autowired
+    JdbcClient jdbc;
+
+    @Autowired
+    ObjectMapper json;
+
+    @Autowired
+    ApplicationContext context;
+
+    private final HttpClient http = HttpClient.newHttpClient();
+    private final List<Long> userIds = new ArrayList<>();
+    private final List<String> recruitIds = new ArrayList<>();
+    private final List<String> orderIds = new ArrayList<>();
+    private String guide;
+
+    @DynamicPropertySource
+    static void toss(DynamicPropertyRegistry registry) {
+        registry.add("masil.toss.base-url", TOSS::baseUrl);
+    }
+
+    @BeforeEach
+    void setUp() {
+        TOSS.reset();
+        long guideId = newUser("가이드");
+        LocalDateTime now = LocalDateTime.now();
+        jdbc.sql("INSERT INTO local_verifications (user_id, region_code, verified_at, expires_at)"
+                        + " VALUES (:id, '11110', :now, :end)")
+                .param("id", guideId).param("now", now).param("end", now.plusDays(90)).update();
+        guide = token(guideId);
+    }
+
+    @AfterEach
+    void cleanUp() {
+        // 결제 기록은 회원이 지워져도 남으므로 주문번호로, 그룹방은 모집 글이 지워지면 recruit_id가 비므로 room_key로 지웁니다.
+        orderIds.forEach(id -> jdbc.sql("DELETE FROM payments WHERE order_id = :id").param("id", id).update());
+        recruitIds.forEach(id -> jdbc.sql("DELETE FROM chat_rooms WHERE room_key = :key").param("key", "group:" + id)
+                .update());
+        userIds.forEach(id -> jdbc.sql("DELETE FROM users WHERE user_id = :id").param("id", id).update());
+    }
+
+    @Test
+    void approvedApplicantPaysOnceForTheRecruitFee() throws Exception {
+        String recruit = recruit(FEE);
+        String traveler = token(newUser("여행자"));
+        String application = join(recruit, traveler);
+
+        JsonNode order = order(traveler, application);
+        String orderId = order.path("orderId").asString();
+        assertThat(order.path("amount").asInt()).isEqualTo(FEE);
+        assertThat(order.path("orderName").asString()).isEqualTo("북촌 산책");
+        assertThat(order.path("clientKey").asString()).isEqualTo("test_ck_fake");
+        // 결제창을 다시 열어도 주문은 하나입니다.
+        assertThat(order(traveler, application).path("orderId").asString()).isEqualTo(orderId);
+
+        // 금액을 바꾸거나 남의 주문을 승인할 수 없고, 토스를 부르지도 않습니다.
+        assertError(confirm(traveler, orderId, 100), 400, "INVALID_REQUEST");
+        assertError(confirm(token(newUser("남")), orderId, FEE), 404, "NOT_FOUND");
+        assertError(confirm(null, orderId, FEE), 401, "UNAUTHORIZED");
+        assertThat(TOSS.approvals).hasValue(0);
+
+        JsonNode paid = data(confirm(traveler, orderId, FEE));
+        assertThat(paid.path("status").asString()).isEqualTo("PAID");
+        assertThat(paid.path("method").asString()).isEqualTo("카드");
+        assertThat(paid.path("receiptUrl").asString()).isEqualTo("https://example.test/receipt");
+        // 토스가 준 시각(UTC 03:04:05)을 한국 시간으로 저장합니다.
+        assertThat(paid.path("approvedAt").asString()).isEqualTo("2026-12-21T12:04:05");
+
+        // 결과 화면을 새로 고쳐도 같은 결과이고 다시 결제되지 않습니다.
+        assertThat(data(confirm(traveler, orderId, FEE)).path("status").asString()).isEqualTo("PAID");
+        assertThat(TOSS.approvals).hasValue(1);
+        assertError(openOrder(traveler, application), 409, "ALREADY_PAID");
+
+        assertThat(data(send("GET", RECRUITS + "/" + recruit + "/applications", guide, null)).path(0)
+                .path("paymentStatus").asString()).isEqualTo("PAID");
+        assertThat(data(send("GET", RECRUITS + "/" + recruit, traveler, null)).path("myApplication")
+                .path("paymentStatus").asString()).isEqualTo("PAID");
+        JsonNode mine = data(send("GET", "/api/v1/users/me/applications", traveler, null)).path(0);
+        assertThat(mine.path("paymentStatus").asString()).isEqualTo("PAID");
+        assertThat(mine.path("feeAmount").asInt()).isEqualTo(FEE);
+        JsonNode history = data(send("GET", "/api/v1/users/me/payments", traveler, null));
+        assertThat(history.size()).isEqualTo(1);
+        assertThat(history.path(0).path("recruitId").asString()).isEqualTo(recruit);
+        assertThat(data(send("GET", "/api/v1/users/me/payments", guide, null)).size()).isZero();
+    }
+
+    @Test
+    void onlyMyApprovedApplicationOfAnActivePaidRecruitCanBePaid() throws Exception {
+        String recruit = recruit(FEE);
+        String traveler = token(newUser("여행자"));
+        String application = apply(recruit, traveler);
+        assertError(openOrder(traveler, application), 409, "PAYMENT_NOT_ALLOWED");
+        approve(application);
+        assertError(openOrder(guide, application), 404, "NOT_FOUND");
+        assertError(send("POST", PAYMENTS, null, "{\"applicationId\":\"" + application + "\"}"), 401, "UNAUTHORIZED");
+        assertError(send("POST", PAYMENTS, traveler, "{}"), 400, "INVALID_REQUEST");
+
+        assertError(openOrder(traveler, join(recruit(0), traveler)), 409, "PAYMENT_NOT_ALLOWED");
+
+        String orderId = order(traveler, application).path("orderId").asString();
+        // 관리자가 숨긴 모집은 주문도 승인도 되지 않습니다.
+        hide(recruit, true);
+        assertError(openOrder(traveler, application), 404, "NOT_FOUND");
+        assertError(confirm(traveler, orderId, FEE), 404, "NOT_FOUND");
+        hide(recruit, false);
+
+        // 주문을 만든 뒤 신청이 취소됐으면 승인하지 않습니다.
+        data(send("DELETE", RECRUITS + "/" + recruit + "/applications/me", traveler, null));
+        assertError(confirm(traveler, orderId, FEE), 409, "PAYMENT_NOT_ALLOWED");
+        String other = token(newUser("동행자"));
+        String otherOrder = order(other, join(recruit, other)).path("orderId").asString();
+        startMeeting(recruit);
+        assertError(confirm(other, otherOrder, FEE), 409, "RECRUIT_NOT_OPEN");
+        assertThat(TOSS.approvals).hasValue(0);
+    }
+
+    @Test
+    void cancelingBeforeTheMeetingRefundsAndAllowsPayingAgain() throws Exception {
+        String recruit = recruit(FEE);
+        String traveler = token(newUser("여행자"));
+        String application = join(recruit, traveler);
+        String first = pay(traveler, application);
+
+        data(send("DELETE", RECRUITS + "/" + recruit + "/applications/me", traveler, null));
+        awaitStatus(first, "REFUNDED");
+        assertThat(TOSS.status(first)).isEqualTo("CANCELED");
+        JsonNode refunded = data(send("GET", "/api/v1/users/me/payments", traveler, null)).path(0);
+        assertThat(refunded.path("cancelReason").asString()).isEqualTo("참여 신청 취소");
+        assertThat(refunded.path("refundedAt").asString()).isEqualTo("2026-12-22T01:00:00");
+        // 환불한 결제를 다시 승인할 수 없습니다.
+        assertThat(data(confirm(traveler, first, FEE)).path("status").asString()).isEqualTo("REFUNDED");
+
+        assertThat(join(recruit, traveler)).isEqualTo(application);
+        String second = pay(traveler, application);
+        assertThat(second).isNotEqualTo(first);
+
+        // 모임이 시작한 뒤에 취소하면 돌려주지 않습니다.
+        startMeeting(recruit);
+        data(send("DELETE", RECRUITS + "/" + recruit + "/applications/me", traveler, null));
+        assertThat(status(second)).isEqualTo("PAID");
+        assertThat(TOSS.cancels).hasValue(1);
+    }
+
+    @Test
+    void cancelingTheRecruitRefundsEveryPayer() throws Exception {
+        String recruit = recruit(FEE);
+        List<String> orders = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            String traveler = token(newUser("여행자"));
+            orders.add(pay(traveler, join(recruit, traveler)));
+        }
+        String unpaid = token(newUser("미결제"));
+        String unpaidOrder = order(unpaid, join(recruit, unpaid)).path("orderId").asString();
+
+        data(send("PATCH", RECRUITS + "/" + recruit + "/cancel", guide, null));
+        for (String order : orders) {
+            awaitStatus(order, "REFUNDED");
+        }
+        assertThat(TOSS.cancels).hasValue(3);
+        assertError(confirm(unpaid, unpaidOrder, FEE), 409, "RECRUIT_NOT_OPEN");
+    }
+
+    @Test
+    void withdrawalRefundsUpcomingPaymentsAndKeepsTheRecords() throws Exception {
+        // 신청자 탈퇴: 앞으로 할 모임만 환불하고, 이미 시작한 모임의 결제는 그대로 남깁니다.
+        String upcoming = recruit(FEE);
+        String started = recruit(FEE);
+        String leaving = token(newUser("탈퇴자"));
+        String staying = token(newUser("여행자"));
+        String refunded = pay(leaving, join(upcoming, leaving));
+        String kept = pay(leaving, join(started, leaving));
+        String others = pay(staying, join(upcoming, staying));
+        startMeeting(started);
+        data(send("DELETE", "/api/v1/users/me", leaving, null));
+        awaitStatus(refunded, "REFUNDED");
+        assertThat(status(kept)).isEqualTo("PAID");
+        assertThat(status(others)).isEqualTo("PAID");
+        assertThat(count("SELECT COUNT(*) FROM payments WHERE user_id IS NULL AND application_id IS NULL"
+                + " AND order_id IN ('" + refunded + "','" + kept + "')")).isEqualTo(2);
+
+        // 가이드 탈퇴: 모집 글이 지워져도 받은 참가비를 돌려주고, 낸 사람의 내역에 남습니다.
+        data(send("DELETE", "/api/v1/users/me", guide, null));
+        awaitStatus(others, "REFUNDED");
+        JsonNode mine = data(send("GET", "/api/v1/users/me/payments", staying, null)).path(0);
+        assertThat(mine.path("recruitId").isNull()).isTrue();
+        assertThat(mine.path("orderName").asString()).isEqualTo("북촌 산책");
+        assertThat(mine.path("cancelReason").asString()).isEqualTo("가이드의 모집 취소");
+    }
+
+    @Test
+    void lostResponseIsNeverTreatedAsFailureOrPaidTwice() throws Exception {
+        String traveler = token(newUser("여행자"));
+        String application = join(recruit(FEE), traveler);
+        String orderId = order(traveler, application).path("orderId").asString();
+        TOSS.confirm = FakeToss.Confirm.APPROVE_BUT_LOSE_RESPONSE;
+        assertError(confirm(traveler, orderId, FEE), 503, "PAYMENT_UNAVAILABLE");
+        assertThat(status(orderId)).isEqualTo("CONFIRMING");
+        // 결과를 모르는 동안에는 새로 결제할 수 없습니다.
+        assertError(openOrder(traveler, application), 409, "PAYMENT_IN_PROGRESS");
+
+        TOSS.confirm = FakeToss.Confirm.APPROVE;
+        assertThat(data(confirm(traveler, orderId, FEE)).path("status").asString()).isEqualTo("PAID");
+        assertThat(TOSS.approvals).hasValue(1);
+    }
+
+    @Test
+    void rejectedCardChargesNothingAndANewOrderIsNeeded() throws Exception {
+        String traveler = token(newUser("여행자"));
+        String application = join(recruit(FEE), traveler);
+        String orderId = order(traveler, application).path("orderId").asString();
+        TOSS.confirm = FakeToss.Confirm.REJECT;
+        assertError(confirm(traveler, orderId, FEE), 409, "PAYMENT_REJECTED");
+        assertThat(status(orderId)).isEqualTo("FAILED");
+        TOSS.confirm = FakeToss.Confirm.APPROVE;
+        assertError(confirm(traveler, orderId, FEE), 409, "PAYMENT_REJECTED");
+        assertThat(data(send("GET", "/api/v1/users/me/payments", traveler, null)).size()).isZero();
+        assertThat(pay(traveler, application)).isNotEqualTo(orderId);
+        assertThat(TOSS.approvals).hasValue(1);
+    }
+
+    /** 토스가 승인하는 동안 신청을 취소하면 PAID로 남지 않고 바로 환불됩니다. */
+    @Test
+    void cancelingWhileTossApprovesEndsInARefund() throws Exception {
+        String recruit = recruit(FEE);
+        String traveler = token(newUser("여행자"));
+        String orderId = order(traveler, join(recruit, traveler)).path("orderId").asString();
+        TOSS.beforeApproval = () -> {
+            try {
+                data(send("DELETE", RECRUITS + "/" + recruit + "/applications/me", traveler, null));
+            } catch (Exception ex) {
+                throw new IllegalStateException(ex);
+            }
+        };
+        assertThat(data(confirm(traveler, orderId, FEE)).path("status").asString()).isIn("REFUNDING", "REFUNDED");
+        awaitStatus(orderId, "REFUNDED");
+        assertThat(TOSS.status(orderId)).isEqualTo("CANCELED");
+    }
+
+    @Test
+    void concurrentConfirmsAndCancelNeverLoseMoney() throws Exception {
+        String recruit = recruit(FEE);
+        for (int round = 0; round < 5; round++) {
+            TOSS.reset();
+            String traveler = token(newUser("동시"));
+            String orderId = order(traveler, join(recruit, traveler)).path("orderId").asString();
+            String body = confirmBody(orderId, FEE);
+            List<CompletableFuture<HttpResponse<String>>> calls = new ArrayList<>(IntStream.range(0, 5)
+                    .mapToObj(i -> http.sendAsync(request("POST", PAYMENTS + "/confirm", traveler, body),
+                            HttpResponse.BodyHandlers.ofString())).toList());
+            calls.add(http.sendAsync(request("DELETE", RECRUITS + "/" + recruit + "/applications/me", traveler, null),
+                    HttpResponse.BodyHandlers.ofString()));
+            assertThat(calls.stream().map(call -> call.join().statusCode())).allMatch(code -> code == 200 || code == 409);
+
+            // 신청은 취소됐으므로, 승인됐다면 반드시 환불되고 아니면 돈이 나가지 않았어야 합니다.
+            assertThat(TOSS.approvals.get()).isLessThanOrEqualTo(1);
+            if (TOSS.approvals.get() == 1) {
+                awaitStatus(orderId, "REFUNDED");
+                assertThat(TOSS.status(orderId)).isEqualTo("CANCELED");
+            } else {
+                assertThat(status(orderId)).isIn("READY", "FAILED");
+            }
+        }
+    }
+
+    @Test
+    void unfinishedPaymentsAreSettledLater() throws Exception {
+        String recruit = recruit(FEE);
+        // 환불 요청이 실패하면 REFUNDING으로 남습니다.
+        String refunding = token(newUser("환불"));
+        String refundOrder = pay(refunding, join(recruit, refunding));
+        TOSS.cancelFailures = 1;
+        data(send("DELETE", RECRUITS + "/" + recruit + "/applications/me", refunding, null));
+        await(() -> TOSS.cancelFailures == 0);
+        // 승인됐지만 응답을 받지 못했고 다시 확인하지도 않았습니다.
+        String lost = token(newUser("끊김"));
+        String lostOrder = order(lost, join(recruit, lost)).path("orderId").asString();
+        TOSS.confirm = FakeToss.Confirm.APPROVE_BUT_LOSE_RESPONSE;
+        assertError(confirm(lost, lostOrder, FEE), 503, "PAYMENT_UNAVAILABLE");
+        // 토스까지 가지 못했습니다.
+        String missing = token(newUser("미도달"));
+        String missingOrder = order(missing, join(recruit, missing)).path("orderId").asString();
+        TOSS.confirm = FakeToss.Confirm.LOSE_REQUEST;
+        assertError(confirm(missing, missingOrder, FEE), 503, "PAYMENT_UNAVAILABLE");
+
+        // 방금 바뀐 결제는 아직 건드리지 않습니다.
+        recover();
+        assertThat(List.of(status(refundOrder), status(lostOrder), status(missingOrder)))
+                .containsExactly("REFUNDING", "CONFIRMING", "CONFIRMING");
+        List.of(refundOrder, lostOrder, missingOrder).forEach(id -> jdbc.sql(
+                "UPDATE payments SET updated_at = CURRENT_TIMESTAMP - INTERVAL 16 MINUTE WHERE order_id = :id")
+                .param("id", id).update());
+        recover();
+        assertThat(List.of(status(refundOrder), status(lostOrder), status(missingOrder)))
+                .containsExactly("REFUNDED", "PAID", "FAILED");
+    }
+
+    // ---- helpers ----
+
+    private void recover() {
+        ReflectionTestUtils.invokeMethod(context.getBean("paymentRecoveryScheduler"), "recover");
+    }
+
+    private String recruit(int fee) throws Exception {
+        String id = data(send("POST", RECRUITS, guide, """
+                {"regionCode":"11110","title":"북촌 산책","description":"함께 걸어요","meetingAt":"%s",
+                 "meetingPlace":"경복궁역 3번 출구","maxParticipants":10,"feeAmount":%d}
+                """.formatted(LocalDateTime.now().plusDays(3).truncatedTo(ChronoUnit.SECONDS), fee)))
+                .path("recruitId").asString();
+        recruitIds.add(id);
+        return id;
+    }
+
+    private String apply(String recruit, String token) throws Exception {
+        return data(send("POST", RECRUITS + "/" + recruit + "/applications", token, null)).path("applicationId")
+                .asString();
+    }
+
+    private void approve(String application) throws Exception {
+        data(send("PATCH", "/api/v1/guide-applications/" + application + "/approve", guide, null));
+    }
+
+    private String join(String recruit, String token) throws Exception {
+        String application = apply(recruit, token);
+        approve(application);
+        return application;
+    }
+
+    private void startMeeting(String recruit) {
+        jdbc.sql("UPDATE guide_recruits SET meeting_at = '2026-01-01 10:00:00' WHERE recruit_id = :id")
+                .param("id", recruit).update();
+    }
+
+    private void hide(String recruit, boolean hidden) {
+        jdbc.sql("UPDATE guide_recruits SET is_hidden = :hidden WHERE recruit_id = :id").param("hidden", hidden)
+                .param("id", recruit).update();
+    }
+
+    private HttpResponse<String> openOrder(String token, String application) throws Exception {
+        return send("POST", PAYMENTS, token, "{\"applicationId\":\"" + application + "\"}");
+    }
+
+    private JsonNode order(String token, String application) throws Exception {
+        JsonNode order = data(openOrder(token, application));
+        orderIds.add(order.path("orderId").asString());
+        return order;
+    }
+
+    private String pay(String token, String application) throws Exception {
+        String orderId = order(token, application).path("orderId").asString();
+        assertThat(data(confirm(token, orderId, FEE)).path("status").asString()).isEqualTo("PAID");
+        return orderId;
+    }
+
+    private HttpResponse<String> confirm(String token, String orderId, int amount) throws Exception {
+        return send("POST", PAYMENTS + "/confirm", token, confirmBody(orderId, amount));
+    }
+
+    private static String confirmBody(String orderId, int amount) {
+        return "{\"paymentKey\":\"key-%s\",\"orderId\":\"%s\",\"amount\":%d}".formatted(orderId, orderId, amount);
+    }
+
+    private String status(String orderId) {
+        return jdbc.sql("SELECT status FROM payments WHERE order_id = :id").param("id", orderId).query(String.class)
+                .single();
+    }
+
+    private void awaitStatus(String orderId, String expected) throws InterruptedException {
+        await(() -> status(orderId).equals(expected));
+        assertThat(status(orderId)).isEqualTo(expected);
+    }
+
+    private static void await(java.util.function.BooleanSupplier done) throws InterruptedException {
+        long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+        while (!done.getAsBoolean() && System.nanoTime() < deadline) {
+            Thread.sleep(50);
+        }
+    }
+
+    private long newUser(String nickname) {
+        LocalDateTime now = LocalDateTime.now();
+        long id = users.signUp("google", UUID.randomUUID().toString(), nickname, now, now).getUserId();
+        userIds.add(id);
+        return id;
+    }
+
+    private String token(long userId) {
+        return sessions.open(userId).getAccessToken();
+    }
+
+    private long count(String sql) {
+        return jdbc.sql(sql).query(Long.class).single();
+    }
+
+    private HttpResponse<String> send(String method, String path, String token, String body) throws Exception {
+        return http.send(request(method, path, token, body), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpRequest request(String method, String path, String token, String body) {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).method(method,
+                body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body));
+        if (body != null) {
+            request.header("Content-Type", "application/json");
+        }
+        if (token != null) {
+            request.header("Authorization", "Bearer " + token);
+        }
+        return request.build();
+    }
+
+    private JsonNode data(HttpResponse<String> response) {
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        return json.readTree(response.body()).path("data");
+    }
+
+    private void assertError(HttpResponse<String> response, int status, String code) {
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(status);
+        assertThat(json.readTree(response.body()).path("code").asString()).isEqualTo(code);
+    }
+}

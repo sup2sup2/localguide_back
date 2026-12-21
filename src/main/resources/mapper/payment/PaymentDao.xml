@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.masil.payment.dao.PaymentDao">
+    <sql id="select">
+        SELECT payment_id, order_id, user_id, recruit_id, application_id, order_name, amount, status, payment_key,
+               method, receipt_url, cancel_reason, approved_at, refunded_at, created_at
+        FROM payments
+    </sql>
+
+    <insert id="insertOrder">
+        INSERT INTO payments (order_id, user_id, recruit_id, application_id, order_name, amount)
+        VALUES (#{orderId}, #{userId}, #{recruitId}, #{applicationId}, #{orderName}, #{amount})
+    </insert>
+
+    <select id="findById" resultType="com.masil.payment.dto.PaymentRow">
+        <include refid="select"/> WHERE payment_id = #{paymentId}
+    </select>
+
+    <select id="findByOrderId" resultType="com.masil.payment.dto.PaymentRow">
+        <include refid="select"/> WHERE order_id = #{orderId}
+    </select>
+
+    <!-- 결제를 바꾸는 요청은 모집 글 → 결제 순서로 잠급니다. 모집 글을 먼저 잠근 뒤 부릅니다. -->
+    <select id="findByOrderIdForUpdate" resultType="com.masil.payment.dto.PaymentRow">
+        <include refid="select"/> WHERE order_id = #{orderId} FOR UPDATE
+    </select>
+
+    <select id="findActiveByApplicationForUpdate" resultType="com.masil.payment.dto.PaymentRow">
+        <include refid="select"/>
+        WHERE application_id = #{applicationId} AND status IN ('READY', 'CONFIRMING', 'PAID')
+        ORDER BY payment_id DESC
+        LIMIT 1
+        FOR UPDATE
+    </select>
+
+    <!-- 결제창만 열었거나 승인되지 않은 주문은 돈이 오가지 않아 내역에서 뺍니다. -->
+    <select id="findMine" resultType="com.masil.payment.dto.PaymentRow">
+        <include refid="select"/>
+        WHERE user_id = #{userId} AND status NOT IN ('READY', 'FAILED')
+        ORDER BY payment_id DESC
+    </select>
+
+    <update id="markConfirming">
+        UPDATE payments SET status = 'CONFIRMING', payment_key = #{paymentKey}, updated_at = CURRENT_TIMESTAMP
+        WHERE payment_id = #{paymentId}
+    </update>
+
+    <update id="markFailed">
+        UPDATE payments SET status = 'FAILED', updated_at = CURRENT_TIMESTAMP WHERE payment_id = #{paymentId}
+    </update>
+
+    <update id="markApproved">
+        UPDATE payments
+        SET status = #{status}, payment_key = #{paymentKey}, method = #{method}, receipt_url = #{receiptUrl},
+            approved_at = #{approvedAt}, cancel_reason = #{cancelReason}, updated_at = CURRENT_TIMESTAMP
+        WHERE payment_id = #{paymentId}
+    </update>
+
+    <select id="findPaidIdsByApplicationForUpdate" resultType="long">
+        SELECT payment_id FROM payments
+        WHERE application_id = #{applicationId} AND status = 'PAID'
+        ORDER BY payment_id
+        FOR UPDATE
+    </select>
+
+    <select id="findPaidIdsByRecruitForUpdate" resultType="long">
+        SELECT payment_id FROM payments
+        WHERE recruit_id = #{recruitId} AND status = 'PAID'
+        ORDER BY payment_id
+        FOR UPDATE
+    </select>
+
+    <select id="lockByUser" resultType="long">
+        SELECT payment_id FROM payments WHERE user_id = #{userId} ORDER BY payment_id FOR UPDATE
+    </select>
+
+    <!-- 남의 모집 글까지 잠그지 않도록 결제 행만 잠급니다(OF p). -->
+    <select id="findUpcomingPaidIdsByUserForUpdate" resultType="long">
+        SELECT p.payment_id
+        FROM payments p
+        JOIN guide_recruits g ON g.recruit_id = p.recruit_id
+        WHERE p.user_id = #{userId} AND p.status = 'PAID' AND g.meeting_at > #{now}
+        ORDER BY p.payment_id
+        FOR UPDATE OF p
+    </select>
+
+    <update id="markRefunding">
+        UPDATE payments SET status = 'REFUNDING', cancel_reason = #{reason}, updated_at = CURRENT_TIMESTAMP
+        WHERE payment_id IN
+        <foreach collection="paymentIds" item="paymentId" open="(" separator="," close=")">#{paymentId}</foreach>
+    </update>
+
+    <update id="markRefunded">
+        UPDATE payments SET status = 'REFUNDED', refunded_at = #{refundedAt}, updated_at = CURRENT_TIMESTAMP
+        WHERE payment_id = #{paymentId} AND status = 'REFUNDING'
+    </update>
+
+    <!-- 서버와 DB의 시간대가 달라도 맞도록 기준 시각도 DB에서 계산합니다. -->
+    <select id="findStale" resultType="com.masil.payment.dto.PaymentRow">
+        <include refid="select"/>
+        WHERE status = #{status} AND updated_at &lt; CURRENT_TIMESTAMP - INTERVAL #{minutes} MINUTE
+        ORDER BY updated_at, payment_id
+        LIMIT #{limit}
+    </select>
+</mapper>

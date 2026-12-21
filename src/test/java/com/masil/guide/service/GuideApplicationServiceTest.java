@@ -21,10 +21,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import com.masil.chat.dao.ChatParticipantDao;
-import com.masil.chat.dao.ChatRoomDao;
 import com.masil.chat.service.ChatRoomCommandService;
-import com.masil.chat.service.ChatRoomService;
 import com.masil.content.dao.RegionDao;
 import com.masil.course.service.CourseService;
 import com.masil.global.exception.BusinessException;
@@ -34,6 +31,7 @@ import com.masil.guide.dao.GuideRecruitDao;
 import com.masil.guide.dto.GuideApplicationRequest;
 import com.masil.guide.dto.GuideApplicationRow;
 import com.masil.guide.dto.GuideRecruitRow;
+import com.masil.payment.service.PaymentRefundService;
 import com.masil.verification.service.LocalVerificationQueryService;
 
 class GuideApplicationServiceTest {
@@ -46,9 +44,7 @@ class GuideApplicationServiceTest {
     private GuideApplicationDao applications;
     private GuideRecruitDao recruits;
     private ChatRoomCommandService chatCommands;
-    private ChatRoomService chatRooms;
-    private ChatRoomDao rooms;
-    private ChatParticipantDao participants;
+    private PaymentRefundService refunds;
     private GuideApplicationService service;
 
     @BeforeEach
@@ -56,13 +52,10 @@ class GuideApplicationServiceTest {
         applications = mock(GuideApplicationDao.class);
         recruits = mock(GuideRecruitDao.class);
         chatCommands = mock(ChatRoomCommandService.class);
-        chatRooms = mock(ChatRoomService.class);
-        rooms = mock(ChatRoomDao.class);
-        participants = mock(ChatParticipantDao.class);
+        refunds = mock(PaymentRefundService.class);
         var recruitService = new GuideRecruitService(recruits, applications, mock(CourseService.class),
-                mock(RegionDao.class), mock(LocalVerificationQueryService.class), chatCommands);
-        service = new GuideApplicationService(applications, recruits, recruitService, chatCommands, chatRooms, rooms,
-                participants);
+                mock(RegionDao.class), mock(LocalVerificationQueryService.class), chatCommands, refunds);
+        service = new GuideApplicationService(applications, recruits, recruitService, chatCommands, refunds);
     }
 
     @Test
@@ -100,18 +93,18 @@ class GuideApplicationServiceTest {
     }
 
     @Test
-    void approvedMemberLeavesRoomOnCancelOnlyIfStillInIt() {
-        givenRecruit("OPEN", LocalDateTime.now().plusDays(1));
+    void cancelLeavesRoomAndRefundsOnlyBeforeTheMeeting() {
         givenApplication("APPROVED");
-        when(rooms.findIdByKey("group:" + RECRUIT)).thenReturn(ROOM);
 
-        // 채팅방을 이미 나갔으면 신청만 취소합니다.
+        // 모임이 시작했으면 돌려주지 않습니다.
+        givenRecruit("OPEN", LocalDateTime.now().minusMinutes(1));
         service.cancelMine(USER, RECRUIT);
-        verify(chatRooms, never()).leave(anyLong(), anyLong());
+        verify(refunds, never()).refundApplication(anyLong());
+        verify(chatCommands).leaveGroupRoom(RECRUIT, USER);
 
-        when(participants.exists(ROOM, USER)).thenReturn(true);
+        givenRecruit("OPEN", LocalDateTime.now().plusDays(1));
         service.cancelMine(USER, RECRUIT);
-        verify(chatRooms).leave(USER, ROOM);
+        verify(refunds).refundApplication(APPLICATION);
     }
 
     @Test

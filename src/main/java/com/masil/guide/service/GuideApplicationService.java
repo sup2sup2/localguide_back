@@ -7,11 +7,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
-import com.masil.chat.dao.ChatParticipantDao;
-import com.masil.chat.dao.ChatRoomDao;
-import com.masil.chat.domain.ChatRoomKeys;
 import com.masil.chat.service.ChatRoomCommandService;
-import com.masil.chat.service.ChatRoomService;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
 import com.masil.guide.dao.GuideApplicationDao;
@@ -21,6 +17,7 @@ import com.masil.guide.dto.GuideApplicationResponse;
 import com.masil.guide.dto.GuideApplicationRow;
 import com.masil.guide.dto.GuideRecruitRow;
 import com.masil.guide.dto.MyGuideApplicationResponse;
+import com.masil.payment.service.PaymentRefundService;
 
 import lombok.RequiredArgsConstructor;
 
@@ -43,9 +40,7 @@ public class GuideApplicationService {
     private final GuideRecruitDao recruits;
     private final GuideRecruitService recruitService;
     private final ChatRoomCommandService chatCommands;
-    private final ChatRoomService chatRooms;
-    private final ChatRoomDao rooms;
-    private final ChatParticipantDao participants;
+    private final PaymentRefundService refunds;
 
     /** 자기 글에는 신청할 수 없습니다. 스스로 취소했으면 다시 신청할 수 있고, 거절됐으면 다시 신청할 수 없습니다. */
     @Transactional
@@ -73,19 +68,24 @@ public class GuideApplicationService {
                 .orElseThrow(GuideApplicationService::notFound);
     }
 
-    /** 대기 중이거나 승인된 내 신청을 취소합니다. 승인된 신청이면 그룹 채팅방에서도 나갑니다. */
+    /**
+     * 대기 중이거나 승인된 내 신청을 취소합니다. 승인된 신청이면 그룹 채팅방에서도 나갑니다.
+     * 모임이 시작하기 전이면 낸 참가비를 전액 돌려주고, 시작한 뒤에는 돌려주지 않습니다.
+     */
     @Transactional
     public void cancelMine(long userId, long recruitId) {
         // 글이 숨겨져도 신청자는 취소할 수 있습니다.
-        recruits.findRecruitForUpdate(recruitId, LocalDateTime.now()).orElseThrow(GuideApplicationService::notFound);
+        LocalDateTime now = LocalDateTime.now();
+        GuideRecruitRow recruit = recruits.findRecruitForUpdate(recruitId, now)
+                .orElseThrow(GuideApplicationService::notFound);
         GuideApplicationRow application = applications.findByUser(recruitId, userId)
                 .filter(row -> PENDING.equals(row.getStatus()) || APPROVED.equals(row.getStatus()))
                 .orElseThrow(GuideApplicationService::notFound);
         applications.updateStatus(application.getApplicationId(), CANCELED);
-        Long roomId = rooms.findIdByKey(ChatRoomKeys.group(recruitId));
-        if (roomId != null && participants.exists(roomId, userId)) {
-            chatRooms.leave(userId, roomId);
+        if (recruit.getMeetingAt().isAfter(now)) {
+            refunds.refundApplication(application.getApplicationId());
         }
+        chatCommands.leaveGroupRoom(recruitId, userId);
     }
 
     /** 작성자만 볼 수 있습니다. 신청한 순서이고 취소·거절된 신청도 들어 있습니다. */

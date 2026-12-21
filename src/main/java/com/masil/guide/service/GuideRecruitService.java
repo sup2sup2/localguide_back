@@ -24,6 +24,7 @@ import com.masil.guide.dto.GuideRecruitResponse;
 import com.masil.guide.dto.GuideRecruitRow;
 import com.masil.guide.dto.GuideRecruitSearchCondition;
 import com.masil.guide.dto.GuideRecruitWrite;
+import com.masil.payment.service.PaymentRefundService;
 import com.masil.verification.service.LocalVerificationQueryService;
 
 import lombok.RequiredArgsConstructor;
@@ -50,6 +51,7 @@ public class GuideRecruitService {
     private final RegionDao regions;
     private final LocalVerificationQueryService verifications;
     private final ChatRoomCommandService chatRooms;
+    private final PaymentRefundService refunds;
 
     /** 최신순입니다. 지역 마스터에 없는 regionCode는 400 INVALID_PAGE_REQUEST입니다. */
     @Transactional(readOnly = true)
@@ -156,23 +158,30 @@ public class GuideRecruitService {
         return get(userId, recruitId);
     }
 
-    /** 모임 전에만 취소할 수 있습니다. 연결된 채팅방(그룹방, 이 글로 연 1:1 문의방)에 취소를 알립니다. */
+    /** 모임 전에만 취소할 수 있습니다. 받은 참가비를 모두 환불하고, 연결된 채팅방(그룹방, 이 글로 연 1:1 문의방)에 취소를 알립니다. */
     @Transactional
     public GuideRecruitResponse cancel(long userId, long recruitId) {
         LocalDateTime now = LocalDateTime.now();
         requireActive(lockOwn(userId, recruitId, now), now);
         recruits.updateStatus(recruitId, CANCELED);
+        refunds.refundRecruit(recruitId);
         notifyCanceled(recruitId);
         return get(userId, recruitId);
     }
 
     /**
-     * 탈퇴하는 회원의 모임 전 모집 글에 연결된 채팅방에 취소를 알립니다. 글과 신청은 회원 행을 지울 때 함께 지워집니다.
+     * 탈퇴하는 회원의 모임 전 모집 글에 연결된 채팅방에 취소를 알리고 받은 참가비를 환불합니다.
+     * 이 회원이 다른 모집에 낸 참가비도 모임 전이면 환불합니다. 글과 신청은 회원 행을 지울 때 함께 지워지고 결제 기록은 남습니다.
      * 채팅방을 잠그므로 {@code ChatWithdrawalService.handleWithdrawal}과 회원 행 잠금보다 먼저 부릅니다.
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void notifyWithdrawal(long userId) {
-        recruits.findUpcomingIdsByUserForUpdate(userId, LocalDateTime.now()).forEach(this::notifyCanceled);
+        LocalDateTime now = LocalDateTime.now();
+        recruits.findUpcomingIdsByUserForUpdate(userId, now).forEach(recruitId -> {
+            refunds.refundRecruit(recruitId);
+            notifyCanceled(recruitId);
+        });
+        refunds.refundWithdrawal(userId, now);
     }
 
     private void notifyCanceled(long recruitId) {
