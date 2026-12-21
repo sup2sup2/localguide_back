@@ -14,6 +14,7 @@ import com.masil.file.domain.FileDomainType;
 import com.masil.file.service.FileService;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
+import com.masil.localpost.service.LikeService;
 import com.masil.user.dao.UserDao;
 import com.masil.user.domain.User;
 import com.masil.user.dto.MyPostResponse;
@@ -33,6 +34,7 @@ public class UserService {
     private static final int MAX_PROVIDER_USER_ID_LENGTH = 100;
     private final UserDao users;
     private final FileService files;
+    private final LikeService likes;
 
     /** 소셜 계정으로 가입한 회원을 찾습니다. provider는 OAuth registration id입니다. */
     public Optional<User> findBySocial(String registrationId, String providerUserId) {
@@ -112,7 +114,8 @@ public class UserService {
     }
 
     /**
-     * 회원을 지우면 local_posts·travel_courses·refresh_tokens는 FK(ON DELETE CASCADE)로 함께 지워집니다.
+     * 회원을 지우면 local_posts·comments·travel_courses·refresh_tokens는 FK(ON DELETE CASCADE)로 함께 지워집니다.
+     * 누른 좋아요는 남는 글의 like_count와 맞도록 먼저 취소합니다.
      * 추천 글 사진은 글에 붙이지 않은 업로드까지 삭제 대기로 표시하고, 커밋되면 디스크에서도 지웁니다.
      * 회원 행을 먼저 잠가 탈퇴 중에 새 파일이 올라와 주인 없이 남지 않게 합니다.
      * 채팅 첨부(CHAT)는 F701에서 보존할 메시지를 가릴 수 있을 때 정리합니다.
@@ -121,6 +124,7 @@ public class UserService {
     public void withdraw(long userId) {
         users.findByIdForUpdate(userId).orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHORIZED));
         files.markForDeletionByUploader(userId, FileDomainType.LOCAL_POST);
+        likes.cancelAll(userId);
         users.deleteById(userId);
     }
 

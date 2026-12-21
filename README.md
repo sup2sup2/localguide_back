@@ -14,6 +14,7 @@ Masil의 관광 정보·현지인 추천 조회와 회원 API를 제공하는 Sp
 | F201 여행 코스 | 코스·경유지(최대 10개) 저장·상세·수정·삭제, 작성자·공개 연결 기준 조회 권한, 연결 글이 있으면 삭제 거부. TMAP 장소 검색, 방문 순서 추천, 경로·구간별 이동시간 조회 |
 | F301 현지인 동네 인증 | GPS 좌표를 TMAP 역지오코딩으로 시/군/구에 맞춰 인증(회원당 1개 지역, 90일), 좌표는 저장하지 않음. `GET /api/v1/local-verifications/me`, `POST /api/v1/local-verifications`. 다른 기능은 `LocalVerificationQueryService`로 인증 여부를 확인 |
 | F401 현지인 추천 글 | 인증한 지역의 장소·코스 추천 등록, 상세 조회, 작성자의 수정(사진 최대 10장)·삭제 |
+| F501 댓글·좋아요 | 추천 글의 댓글·1단계 대댓글 작성·목록·삭제, 좋아요 토글과 좋아요 수 동기화 |
 | F701 실시간 채팅 | 1:1 문의방 생성·재사용(두 회원·모집 글당 하나), 그룹방·시스템 메시지(가이드 모집 연동용 `ChatRoomCommandService`), 메시지 이력(최신순 커서), 미읽음 수·읽음 위치, 나가기, STOMP(`/ws-stomp`) 실시간 전송·이미지/파일 첨부, 탈퇴 시 1:1 방 읽기 전용(`ChatWithdrawalService`) |
 | F801 파일 저장 | 이미지·파일 업로드(`domainType`별 확장자, 파일당 10MB), 업로더 본인·채팅방 참여자(`CHAT`) 다운로드, 삭제 대기 표시 후 디스크·행 정리. 추천 글 공개 사진 다운로드 권한은 관련 테이블이 생기면 추가 예정 |
 | F1001-A TourAPI 최초 적재 | 전국 8개 콘텐츠 유형 목록을 `tour_spots`에 한 번 적재(실행 방법은 아래 TourAPI 항목), 실행 이력은 `tour_sync_logs`. 테스트 DB에서 약 5만 건 적재를 확인함 |
@@ -78,7 +79,9 @@ TOUR_API_KEY=발급받은-디코딩-키
 - 코스 상세는 작성자에게 전체를 보여 줍니다. 남(비회원 포함)에게는 숨김이 아닌 추천 글에 연결된 코스만 출발 시각을 빼고 보여 주고, 아니면 `404`입니다. 남이 공개 코스를 수정·삭제하면 `403`, 추천 글(숨김 글 포함)에 연결된 코스를 지우면 `409 COURSE_IN_USE`입니다.
 - 추천 글은 `POST /api/v1/local-posts`로 등록하고 `postId`를 받습니다. 수정과 같은 값에 `postType`(`PLACE`·`COURSE`)과 `regionCode`(시/군/구 5자리)를 더해 보내며, 그 지역의 현지인 인증이 없거나 만료되면 `LOCAL_VERIFICATION_REQUIRED`(403)입니다. 지역과 `postType`은 등록한 뒤 바꿀 수 없습니다.
 - 추천 글은 `GET`·`PUT`·`DELETE /api/v1/local-posts/{postId}`로 조회·수정·삭제합니다. 수정은 글 전체를 바꾸며, 장소 추천은 `title`·`content`·`contentTypeId`·`place`·`fileIds`를, 코스 추천은 `title`·`content`·`courseId`를 보냅니다. `fileIds`에서 빠진 사진은 파일까지 지워지고, 사진이 없으면 빈 배열을 보냅니다(생략하면 `400`). 사진은 아직 업로더 본인만 받을 수 있습니다.
-- 회원 탈퇴(`DELETE /api/v1/users/me`)는 회원의 추천 글, 여행 코스, 로그인 세션(refresh token)과 추천 글용 업로드 사진(글에 붙이지 않은 것 포함)을 함께 삭제합니다. 채팅 첨부(`CHAT`)는 채팅(F701)이 생길 때까지 남겨 둡니다. 삭제 건수는 `GET /api/v1/users/me/withdrawal-preview`로 미리 확인합니다. (기능 문서에는 없는 보조 API입니다.)
+- 댓글은 `GET`·`POST /api/v1/local-posts/{postId}/comments`로 조회·작성하고 `DELETE /api/v1/comments/{commentId}`로 지웁니다. 내용은 1,000자까지이고, `parentCommentId`를 보내면 대댓글입니다. 대댓글에는 답글을 달 수 없습니다(`INVALID_REQUEST`). 목록은 작성 순서이고 대댓글은 각 댓글의 `replies`에 담습니다. 댓글을 지우면 대댓글도 함께 지워지고, 숨김 댓글은 작성자에게만 보입니다.
+- 좋아요는 `POST /api/v1/local-posts/{postId}/likes`를 부를 때마다 누르기와 취소가 바뀌며, 바뀐 `liked`와 `likeCount`를 돌려줍니다. 추천 글 상세의 `liked`는 보는 회원이 눌렀는지입니다.
+- 회원 탈퇴(`DELETE /api/v1/users/me`)는 회원의 추천 글, 댓글, 좋아요(남는 글의 좋아요 수도 줄임), 여행 코스, 로그인 세션(refresh token)과 추천 글용 업로드 사진(글에 붙이지 않은 것 포함)을 함께 삭제합니다. 채팅 첨부(`CHAT`)는 채팅(F701)이 생길 때까지 남겨 둡니다. 삭제 건수는 `GET /api/v1/users/me/withdrawal-preview`로 미리 확인합니다. (기능 문서에는 없는 보조 API입니다.)
 - `POST /api/v1/auth/refresh`는 한 번에 하나만 보내야 합니다. 여러 탭을 포함해 갱신 요청을 직렬화하지 않으면 동시 갱신이 refresh token 재사용으로 판정되어 해당 로그인 세션 전체가 폐기되고 401이 반환됩니다.
 - 리버스 프록시 뒤에서 실행할 때는 프록시가 내부 주소(사설 대역·루프백)에서 접속하고 `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port`를 보내야 합니다. 프록시는 클라이언트가 보낸 같은 이름의 헤더를 지우고 자기 값으로 덮어써야 합니다. 이 값으로 refresh·logout·agreements의 Origin 검사와 OAuth `redirect_uri`가 공개 주소를 기준으로 동작합니다.
 

@@ -17,6 +17,7 @@ import com.masil.file.domain.FileDomainType;
 import com.masil.file.service.FileService;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
+import com.masil.localpost.dao.LikeDao;
 import com.masil.localpost.dao.LocalPostDao;
 import com.masil.localpost.dto.LocalPostIdResponse;
 import com.masil.localpost.dto.LocalPostImageResponse;
@@ -50,6 +51,7 @@ public class LocalPostService {
     private static final BigDecimal MAX_LNG = BigDecimal.valueOf(180);
 
     private final LocalPostDao posts;
+    private final LikeDao likes;
     private final CourseService courses;
     private final FileService files;
     private final TourSpotDao tourSpots;
@@ -79,7 +81,7 @@ public class LocalPostService {
     public LocalPostResponse get(Long viewerId, long postId) {
         LocalPostRow post = posts.findPost(postId).orElseThrow(LocalPostService::notFound);
         boolean owner = viewerId != null && viewerId == post.getUserId();
-        if (post.isHidden() && !owner) {
+        if (!post.isVisibleTo(viewerId)) {
             throw notFound();
         }
         return toResponse(post, viewerId, owner);
@@ -137,6 +139,7 @@ public class LocalPostService {
                 .course(post.getCourseId() == null ? null : courses.get(viewerId, post.getCourseId()))
                 .images(posts.findImageFileIds(post.getPostId()).stream().map(LocalPostImageResponse::from).toList())
                 .likeCount(post.getLikeCount())
+                .liked(viewerId != null && likes.existsLike(post.getPostId(), viewerId))
                 .createdAt(post.getCreatedAt())
                 .updatedAt(post.getUpdatedAt())
                 .build();

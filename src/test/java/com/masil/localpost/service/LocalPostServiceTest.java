@@ -37,6 +37,7 @@ import com.masil.file.domain.FileDomainType;
 import com.masil.file.service.FileService;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
+import com.masil.localpost.dao.LikeDao;
 import com.masil.localpost.dao.LocalPostDao;
 import com.masil.localpost.dto.LocalPostImageResponse;
 import com.masil.localpost.dto.LocalPostRequest;
@@ -53,6 +54,7 @@ class LocalPostServiceTest {
     private static final long COURSE = 50L;
     private final JsonMapper json = JsonMapper.builder().build();
     private LocalPostDao posts;
+    private LikeDao likes;
     private CourseService courses;
     private FileService files;
     private TourSpotDao tourSpots;
@@ -62,6 +64,7 @@ class LocalPostServiceTest {
     @BeforeEach
     void setUp() {
         posts = mock(LocalPostDao.class);
+        likes = mock(LikeDao.class);
         courses = mock(CourseService.class);
         files = mock(FileService.class);
         tourSpots = mock(TourSpotDao.class);
@@ -70,7 +73,7 @@ class LocalPostServiceTest {
         List<RegionRow> regionRows = List.of(region("11", "서울특별시", null, 1), region("11110", "서울특별시", "종로구", 2),
                 region("11140", "서울특별시", "중구", 2));
         when(regions.findAll()).thenReturn(regionRows);
-        service = new LocalPostService(posts, courses, files, tourSpots, regions, verifications);
+        service = new LocalPostService(posts, likes, courses, files, tourSpots, regions, verifications);
     }
 
     // ---- 등록 ----
@@ -143,6 +146,16 @@ class LocalPostServiceTest {
     }
 
     // ---- 조회 ----
+
+    @Test
+    void getShowsWhetherTheViewerLikedThePost() {
+        givenPost("PLACE", false);
+        when(likes.existsLike(POST, OTHER)).thenReturn(true);
+
+        assertThat(service.get(OTHER, POST).isLiked()).isTrue();
+        assertThat(service.get(OWNER, POST).isLiked()).isFalse();
+        assertThat(service.get(null, POST).isLiked()).isFalse();
+    }
 
     @Test
     void anyoneSeesPublicPostAndOnlyOwnerCanEdit() {

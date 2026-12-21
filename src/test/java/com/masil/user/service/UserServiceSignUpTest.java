@@ -22,6 +22,7 @@ import org.springframework.dao.DuplicateKeyException;
 import com.masil.file.service.FileService;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
+import com.masil.localpost.service.LikeService;
 import com.masil.user.dao.UserDao;
 import com.masil.user.domain.User;
 
@@ -36,7 +37,7 @@ class UserServiceSignUpTest {
     @BeforeEach
     void setUp() {
         dao = mock(UserDao.class);
-        service = new UserService(dao, mock(FileService.class));
+        service = new UserService(dao, mock(FileService.class), mock(LikeService.class));
         // Behaves like the users table: a taken nickname is a unique-key violation, otherwise the row is stored.
         doAnswer(call -> {
             String nickname = call.getArgument(2);

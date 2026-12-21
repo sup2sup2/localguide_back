@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -42,7 +43,7 @@ import com.masil.verification.service.LocalVerificationQueryService;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-/** 추천 글 등록·상세·수정·삭제를 실제 서버·MySQL로 돌려 봅니다. 테스트 DB(MASIL_DB_PORT=23306)에서만 돌립니다. */
+/** 추천 글 등록·상세·수정·삭제와 댓글·좋아요를 실제 서버·MySQL로 돌려 봅니다. 테스트 DB(MASIL_DB_PORT=23306)에서만 돌립니다. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties =
         "masil.auth.jwt-secret=YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXphYmNkZWY=")
 @ActiveProfiles("local")
@@ -255,6 +256,130 @@ class LocalPostApiTest {
                 + others + ")")).isEqualTo(2);
     }
 
+    @Test
+    void commentsAndRepliesLifecycle() throws Exception {
+        long ownerId = newUser();
+        long writerId = newUser();
+        String owner = token(ownerId);
+        String writer = token(writerId);
+        long postId = insertPost(ownerId, "PLACE", null);
+        long otherPostId = insertPost(ownerId, "PLACE", null);
+        String path = "/api/v1/local-posts/" + postId + "/comments";
+
+        String first = comment(path, writer, "첫 댓글", null);
+        String second = comment(path, owner, "둘째 댓글", null);
+        String reply = comment(path, owner, "고마워요", first);
+        String ownReply = comment(path, writer, "내 답글", second);
+
+        JsonNode list = data(send("GET", path, writer, null));
+        assertThat(list.size()).isEqualTo(2);
+        assertThat(list.path(0).path("commentId").asString()).isEqualTo(first);
+        assertThat(list.path(0).path("content").asString()).isEqualTo("첫 댓글");
+        assertThat(list.path(0).path("nickname").asString()).startsWith("추천회원");
+        assertThat(list.path(0).path("createdAt").asString()).isNotBlank();
+        assertThat(list.path(0).path("deletable").asBoolean()).isTrue();
+        assertThat(list.path(0).path("parentCommentId").isNull()).isTrue();
+        assertThat(list.path(0).path("replies").path(0).path("commentId").asString()).isEqualTo(reply);
+        assertThat(list.path(0).path("replies").path(0).path("parentCommentId").asString()).isEqualTo(first);
+        assertThat(list.path(0).path("replies").path(0).path("deletable").asBoolean()).isFalse();
+
+        // 비회원도 볼 수 있지만 쓰거나 지울 수는 없습니다.
+        JsonNode anonymous = data(send("GET", path, null, null));
+        assertThat(anonymous.size()).isEqualTo(2);
+        assertThat(anonymous.path(0).path("deletable").asBoolean()).isFalse();
+        assertThat(anonymous.path(0).path("replies").size()).isEqualTo(1);
+
+        // 권한·검증
+        assertError(send("POST", path, null, commentBody("비회원", null)), 401, "UNAUTHORIZED");
+        assertError(send("POST", path, writer, commentBody(" ", null)), 400, "INVALID_REQUEST");
+        assertError(send("POST", path, writer, commentBody("대대댓글", reply)), 400, "INVALID_REQUEST");
+        assertError(send("POST", "/api/v1/local-posts/" + otherPostId + "/comments", writer,
+                commentBody("다른 글의 댓글에 답글", first)), 404, "NOT_FOUND");
+        assertError(send("DELETE", "/api/v1/comments/" + first, owner, null), 403, "FORBIDDEN");
+        assertError(send("DELETE", "/api/v1/comments/" + first, null, null), 401, "UNAUTHORIZED");
+
+        // 숨김 댓글은 작성자에게만 보입니다.
+        jdbc.sql("UPDATE comments SET is_hidden = 1 WHERE comment_id = :id").param("id", second).update();
+        assertThat(data(send("GET", path, writer, null)).size()).isEqualTo(1);
+        assertThat(data(send("GET", path, owner, null)).path(1).path("hidden").asBoolean()).isTrue();
+
+        // 댓글을 지우면 남이 쓴 대댓글도 함께 지워집니다.
+        assertThat(send("DELETE", "/api/v1/comments/" + first, writer, null).statusCode()).isEqualTo(200);
+        assertThat(count("SELECT COUNT(*) FROM comments WHERE comment_id IN (" + first + "," + reply + ")")).isZero();
+        assertError(send("DELETE", "/api/v1/comments/" + first, writer, null), 404, "NOT_FOUND");
+        assertThat(count("SELECT COUNT(*) FROM comments WHERE comment_id = " + ownReply)).isEqualTo(1);
+
+        // 글을 지우면 댓글과 좋아요도 남지 않습니다.
+        data(send("POST", "/api/v1/local-posts/" + postId + "/likes", writer, null));
+        assertThat(send("DELETE", "/api/v1/local-posts/" + postId, owner, null).statusCode()).isEqualTo(200);
+        assertThat(count("SELECT COUNT(*) FROM comments WHERE post_id = " + postId)).isZero();
+        assertThat(count("SELECT COUNT(*) FROM likes WHERE post_id = " + postId)).isZero();
+    }
+
+    @Test
+    void likeToggleKeepsCountAndWithdrawalGivesItBack() throws Exception {
+        long ownerId = newUser();
+        long postId = insertPost(ownerId, "PLACE", null);
+        jdbc.sql("UPDATE local_posts SET updated_at = '2026-01-01 00:00:00' WHERE post_id = :id")
+                .param("id", postId).update();
+        String post = "/api/v1/local-posts/" + postId;
+        String likes = post + "/likes";
+        long userId = newUser();
+        String user = token(userId);
+
+        JsonNode liked = data(send("POST", likes, user, null));
+        assertThat(liked.path("liked").asBoolean()).isTrue();
+        assertThat(liked.path("likeCount").asInt()).isEqualTo(1);
+        JsonNode detail = data(send("GET", post, user, null));
+        assertThat(detail.path("liked").asBoolean()).isTrue();
+        assertThat(detail.path("likeCount").asInt()).isEqualTo(1);
+        assertThat(detail.path("updatedAt").asString()).startsWith("2026-01-01T00:00");
+        assertThat(data(send("GET", post, null, null)).path("liked").asBoolean()).isFalse();
+        liked = data(send("POST", likes, user, null));
+        assertThat(liked.path("liked").asBoolean()).isFalse();
+        assertThat(liked.path("likeCount").asInt()).isZero();
+        assertError(send("POST", likes, null, null), 401, "UNAUTHORIZED");
+
+        // 여러 회원이 두 글에 동시에 눌러도 실패하거나 수가 어긋나지 않습니다.
+        long otherPostId = insertPost(ownerId, "PLACE", null);
+        List<String> tokens = new ArrayList<>(List.of(user));
+        for (int i = 0; i < 7; i++) {
+            tokens.add(token(newUser()));
+        }
+        List<CompletableFuture<HttpResponse<String>>> calls = new ArrayList<>();
+        for (String token : tokens) {
+            calls.add(http.sendAsync(request("POST", likes, token, null), HttpResponse.BodyHandlers.ofString()));
+            calls.add(http.sendAsync(request("POST", "/api/v1/local-posts/" + otherPostId + "/likes", token, null),
+                    HttpResponse.BodyHandlers.ofString()));
+        }
+        for (var call : calls) {
+            assertThat(data(call.join()).path("liked").asBoolean()).isTrue();
+        }
+        assertLikeCount(postId, 8);
+        assertLikeCount(otherPostId, 8);
+
+        // 탈퇴하면 남는 글의 좋아요 수가 줄고, 회원의 댓글도 지워집니다.
+        comment(post + "/comments", user, "탈퇴할 회원의 댓글", null);
+        assertThat(send("DELETE", "/api/v1/users/me", user, null).statusCode()).isEqualTo(200);
+        assertLikeCount(postId, 7);
+        assertLikeCount(otherPostId, 7);
+        assertThat(count("SELECT COUNT(*) FROM comments WHERE post_id = " + postId)).isZero();
+    }
+
+    private void assertLikeCount(long postId, int expected) {
+        assertThat(count("SELECT like_count FROM local_posts WHERE post_id = " + postId)).isEqualTo(expected);
+        assertThat(count("SELECT COUNT(*) FROM likes WHERE post_id = " + postId)).isEqualTo(expected);
+    }
+
+    private String comment(String path, String token, String content, String parentId) throws Exception {
+        return data(send("POST", path, token, commentBody(content, parentId))).path("commentId").asString();
+    }
+
+    private static String commentBody(String content, String parentId) {
+        return "{\"content\":\"%s\",\"parentCommentId\":%s}".formatted(content,
+                parentId == null ? "null" : "\"" + parentId + "\"");
+    }
+
     private long insertPost(long userId, String postType, Long courseId) {
         jdbc.sql("""
                 INSERT INTO local_posts (user_id, region_code, post_type, content_type_id, course_id, title, content)
@@ -324,6 +449,10 @@ class LocalPostApiTest {
     }
 
     private HttpResponse<String> send(String method, String path, String token, String body) throws Exception {
+        return http.send(request(method, path, token, body), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpRequest request(String method, String path, String token, String body) {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).method(method,
                 body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body));
         if (body != null) {
@@ -332,7 +461,7 @@ class LocalPostApiTest {
         if (token != null) {
             request.header("Authorization", "Bearer " + token);
         }
-        return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        return request.build();
     }
 
     private JsonNode data(HttpResponse<String> response) {

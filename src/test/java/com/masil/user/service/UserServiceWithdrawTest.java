@@ -19,6 +19,7 @@ import com.masil.file.domain.FileDomainType;
 import com.masil.file.service.FileService;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
+import com.masil.localpost.service.LikeService;
 import com.masil.user.dao.UserDao;
 import com.masil.user.domain.User;
 
@@ -27,13 +28,15 @@ class UserServiceWithdrawTest {
 
     private UserDao dao;
     private FileService files;
+    private LikeService likes;
     private UserService service;
 
     @BeforeEach
     void setUp() {
         dao = mock(UserDao.class);
         files = mock(FileService.class);
-        service = new UserService(dao, files);
+        likes = mock(LikeService.class);
+        service = new UserService(dao, files, likes);
     }
 
     @Test
@@ -43,10 +46,11 @@ class UserServiceWithdrawTest {
 
         service.withdraw(USER_ID);
 
-        // 회원 행을 지우면 uploader_id가 NULL이 되어 파일을 찾을 수 없으므로 순서가 중요합니다.
-        var order = inOrder(dao, files);
+        // 회원 행을 지우면 파일의 uploader_id는 NULL이 되고 좋아요는 함께 지워져 찾을 수 없으므로 순서가 중요합니다.
+        var order = inOrder(dao, files, likes);
         order.verify(dao).findByIdForUpdate(USER_ID);
         order.verify(files).markForDeletionByUploader(USER_ID, FileDomainType.LOCAL_POST);
+        order.verify(likes).cancelAll(USER_ID);
         order.verify(dao).deleteById(USER_ID);
         verifyNoMoreInteractions(files);
     }
@@ -57,7 +61,7 @@ class UserServiceWithdrawTest {
 
         assertThatThrownBy(() -> service.withdraw(USER_ID)).isInstanceOfSatisfying(BusinessException.class,
                 ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.UNAUTHORIZED));
-        verifyNoInteractions(files);
+        verifyNoInteractions(files, likes);
         verify(dao, never()).deleteById(USER_ID);
     }
 }

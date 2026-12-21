@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.masil.localpost.dao.LikeDao">
+    <select id="existsLike" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM likes WHERE post_id = #{postId} AND user_id = #{userId})
+    </select>
+
+    <insert id="insertLike">
+        INSERT INTO likes (post_id, user_id) VALUES (#{postId}, #{userId})
+    </insert>
+
+    <delete id="deleteLike">
+        DELETE FROM likes WHERE post_id = #{postId} AND user_id = #{userId}
+    </delete>
+
+    <!-- updated_at은 글을 고친 시각이므로, 좋아요 때문에 자동으로 바뀌지 않게 그대로 둡니다. -->
+    <update id="changeLikeCount">
+        UPDATE local_posts SET like_count = like_count + #{change}, updated_at = updated_at
+        WHERE post_id = #{postId}
+    </update>
+
+    <select id="findLikedPostIds" resultType="long">
+        SELECT post_id FROM likes WHERE user_id = #{userId} ORDER BY post_id
+    </select>
+</mapper>
