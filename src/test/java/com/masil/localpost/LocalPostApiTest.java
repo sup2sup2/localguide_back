@@ -68,6 +68,7 @@ class LocalPostApiTest {
     private final HttpClient http = HttpClient.newHttpClient();
     private final List<Long> userIds = new ArrayList<>();
     private final List<Long> fileIds = new ArrayList<>();
+    private final List<Long> roomIds = new ArrayList<>();
 
     @DynamicPropertySource
     static void uploadDir(DynamicPropertyRegistry registry) {
@@ -76,7 +77,8 @@ class LocalPostApiTest {
 
     @AfterEach
     void cleanUp() {
-        // 글·코스·사진 연결은 회원을 지울 때 함께 지워지고, 파일 행은 남으므로 따로 지웁니다.
+        // 글·코스·사진 연결은 회원을 지울 때 함께 지워지고, 채팅방과 파일 행은 남으므로 따로 지웁니다.
+        roomIds.forEach(id -> jdbc.sql("DELETE FROM chat_rooms WHERE room_id = :id").param("id", id).update());
         fileIds.forEach(id -> jdbc.sql("DELETE FROM files WHERE file_id = :id").param("id", id).update());
         userIds.forEach(id -> jdbc.sql("DELETE FROM users WHERE user_id = :id").param("id", id).update());
     }
@@ -219,14 +221,23 @@ class LocalPostApiTest {
     }
 
     @Test
-    void withdrawalRemovesPostPhotosFromDatabaseAndDisk() throws Exception {
+    void withdrawalRemovesPhotosAndKeepsSentChatAttachments() throws Exception {
         long ownerId = newUser();
         String owner = token(ownerId);
         long postId = insertPost(ownerId, "PLACE", null);
         long attached = upload(ownerId);
         long unattached = upload(ownerId);
-        long chat = upload(ownerId, FileDomainType.CHAT);
-        long others = upload(newUser());
+        long unsentChat = upload(ownerId, FileDomainType.CHAT);
+        long sentChat = upload(ownerId, FileDomainType.CHAT);
+        long partnerId = newUser();
+        long others = upload(partnerId);
+        String partner = token(partnerId);
+        String roomId = data(send("POST", "/api/v1/chat/rooms/direct", partner,
+                "{\"targetUserId\":\"" + ownerId + "\"}")).path("roomId").asString();
+        roomIds.add(Long.parseLong(roomId));
+        jdbc.sql("INSERT INTO chat_messages (room_id, sender_id, message_type, file_id) VALUES (:room, :sender, 'IMAGE', :file)")
+                .param("room", roomId).param("sender", ownerId).param("file", sentChat).update();
+        Path unsentChatPath = storedPath(unsentChat);
         data(send("PUT", "/api/v1/local-posts/" + postId, owner, body("사진 글", "서울 종로구 사직로 1", attached)));
         Path attachedPath = storedPath(attached);
         Path unattachedPath = storedPath(unattached);
@@ -242,10 +253,16 @@ class LocalPostApiTest {
         assertThat(attachedPath).doesNotExist();
         assertThat(unattachedPath).doesNotExist();
 
-        // 채팅 첨부와 남의 파일은 그대로 둡니다.
-        assertThat(storedPath(chat)).exists();
+        // 보내지 않은 채팅 첨부는 지우고, 1:1 방은 메시지·첨부를 남긴 채 읽기 전용이 됩니다. 남의 파일은 그대로입니다.
+        assertThat(count("SELECT COUNT(*) FROM files WHERE file_id = " + unsentChat)).isZero();
+        assertThat(unsentChatPath).doesNotExist();
+        JsonNode room = data(send("GET", "/api/v1/chat/rooms", partner, null)).path(0);
+        assertThat(room.path("roomId").asString()).isEqualTo(roomId);
+        assertThat(room.path("readOnly").asBoolean()).isTrue();
+        assertThat(count("SELECT COUNT(*) FROM chat_messages WHERE sender_id IS NULL AND room_id = " + roomId)).isEqualTo(1);
+        assertThat(storedPath(sentChat)).exists();
         assertThat(storedPath(others)).exists();
-        assertThat(count("SELECT COUNT(*) FROM files WHERE pending_delete_at IS NULL AND file_id IN (" + chat + ","
+        assertThat(count("SELECT COUNT(*) FROM files WHERE pending_delete_at IS NULL AND file_id IN (" + sentChat + ","
                 + others + ")")).isEqualTo(2);
     }
 

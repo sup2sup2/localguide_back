@@ -81,7 +81,7 @@ TOUR_API_KEY=발급받은-디코딩-키
 - 추천 글은 `GET`·`PUT`·`DELETE /api/v1/local-posts/{postId}`로 조회·수정·삭제합니다. 수정은 글 전체를 바꾸며, 장소 추천은 `title`·`content`·`contentTypeId`·`place`·`fileIds`를, 코스 추천은 `title`·`content`·`courseId`를 보냅니다. `fileIds`에서 빠진 사진은 파일까지 지워지고, 사진이 없으면 빈 배열을 보냅니다(생략하면 `400`). 사진은 아직 업로더 본인만 받을 수 있습니다.
 - 댓글은 `GET`·`POST /api/v1/local-posts/{postId}/comments`로 조회·작성하고 `DELETE /api/v1/comments/{commentId}`로 지웁니다. 내용은 1,000자까지이고, `parentCommentId`를 보내면 대댓글입니다. 대댓글에는 답글을 달 수 없습니다(`INVALID_REQUEST`). 목록은 작성 순서이고 대댓글은 각 댓글의 `replies`에 담습니다. 댓글을 지우면 대댓글도 함께 지워지고, 숨김 댓글은 작성자에게만 보입니다.
 - 좋아요는 `POST /api/v1/local-posts/{postId}/likes`를 부를 때마다 누르기와 취소가 바뀌며, 바뀐 `liked`와 `likeCount`를 돌려줍니다. 추천 글 상세의 `liked`는 보는 회원이 눌렀는지입니다.
-- 회원 탈퇴(`DELETE /api/v1/users/me`)는 회원의 추천 글, 댓글, 좋아요(남는 글의 좋아요 수도 줄임), 여행 코스, 로그인 세션(refresh token)과 추천 글용 업로드 사진(글에 붙이지 않은 것 포함)을 함께 삭제합니다. 채팅 첨부(`CHAT`)는 채팅(F701)이 생길 때까지 남겨 둡니다. 삭제 건수는 `GET /api/v1/users/me/withdrawal-preview`로 미리 확인합니다. (기능 문서에는 없는 보조 API입니다.)
+- 회원 탈퇴(`DELETE /api/v1/users/me`)는 회원의 추천 글, 댓글, 좋아요(남는 글의 좋아요 수도 줄임), 여행 코스, 로그인 세션(refresh token)과 추천 글용 업로드 사진(글에 붙이지 않은 것 포함)을 함께 삭제합니다. 채팅방과 메시지는 남기고 1:1 방은 읽기 전용으로 바꾸며, 채팅 첨부(`CHAT`)는 남는 메시지에 붙지 않은 것만 지웁니다. 삭제 건수는 `GET /api/v1/users/me/withdrawal-preview`로 미리 확인합니다. (기능 문서에는 없는 보조 API입니다.)
 - `POST /api/v1/auth/refresh`는 한 번에 하나만 보내야 합니다. 여러 탭을 포함해 갱신 요청을 직렬화하지 않으면 동시 갱신이 refresh token 재사용으로 판정되어 해당 로그인 세션 전체가 폐기되고 401이 반환됩니다.
 - 리버스 프록시 뒤에서 실행할 때는 프록시가 내부 주소(사설 대역·루프백)에서 접속하고 `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port`를 보내야 합니다. 프록시는 클라이언트가 보낸 같은 이름의 헤더를 지우고 자기 값으로 덮어써야 합니다. 이 값으로 refresh·logout·agreements의 Origin 검사와 OAuth `redirect_uri`가 공개 주소를 기준으로 동작합니다.
 
@@ -111,7 +111,7 @@ TOUR_API_KEY=발급받은-디코딩-키
   - 연결 인증 실패·허용하지 않은 구독·`/pub/chat/messages` 밖으로의 SEND는 STOMP `ERROR` 프레임(`message` 헤더에 `UNAUTHORIZED`·`NOT_FOUND`·`FORBIDDEN`, 본문은 공통 응답 형식) 뒤 연결이 끊깁니다. 액세스 토큰이 만료되면 서버가 연결을 끊으므로 토큰을 갱신하고 다시 연결합니다. 방을 나가면 이미 한 구독으로도 그 방 메시지를 받지 않습니다.
   - 가이드 모집(F601)은 `ChatRoomCommandService`의 `createGroupRoom`·`addParticipant`·`sendSystemMessage`·`findRoomIdsByRecruitId`를 씁니다. `chat_rooms.recruit_id`의 FK는 `guide_recruits`를 만드는 마이그레이션에서 추가해야 합니다(`V10__create_chat_tables.sql` 주석). `recruitId`는 지금 존재 여부를 확인하지 않습니다.
   - 한 연결에서 아주 빠르게 연달아 보낸 메시지는 저장 순서가 바뀔 수 있습니다(수신 순서 보장 옵션을 켜지 않음).
-- **회원·마이페이지** — 현지인 인증 상태와 나머지 활동 목록(코스·모집 글·참여 신청)을 각 기능 API에 연결해야 합니다. 탈퇴 시 진행 중 모집 취소는 모집 기능과 연동해야 하고, 채팅 보존은 탈퇴 트랜잭션에서 `ChatWithdrawalService.handleWithdrawal(userId)`를 회원 행을 잠그기(`findByIdForUpdate`)·지우기 전에, 모집 취소 시스템 메시지처럼 채팅방을 잠그는 다른 채팅 작업 뒤에 불러야 합니다(아직 탈퇴 API에 연결되지 않음).
+- **회원·마이페이지** — 현지인 인증 상태와 나머지 활동 목록(코스·모집 글·참여 신청)을 각 기능 API에 연결해야 합니다. 탈퇴 시 진행 중 모집 취소는 모집 기능과 연동해야 합니다. 모집 취소 시스템 메시지처럼 채팅방을 잠그는 작업은 `UserService.withdraw`에서 `ChatWithdrawalService.handleWithdrawal(userId)`보다 먼저 부릅니다.
 - **지역 데이터·DB 변경** — `V4`가 기존 테이블을 `docs/database.md`의 이름(`users`, `refresh_tokens`, `tour_spots`, `local_posts`, `regions`)으로 바꿉니다. `regions`에는 공공데이터포털 '국토교통부_전국 법정동'(2026-07-29 파일) 기준 시/도 16개와 시/군/구 256개가 들어 있습니다. 2026-06-30 광주광역시·전라남도 통합으로 두 지역은 `12`(전남광주통합특별시)입니다. 구가 있는 시(수원시 등)는 구 단위(`수원시 장안구`)로만 고릅니다. 이전 데이터는 지역 이름으로 시/군/구에 연결하고, 찾지 못하면 시/도에 연결합니다. 로컬 샘플은 `db/local/R__local_samples.sql`(반복 실행 마이그레이션)에 있습니다.
 
 ## 백엔드 검증

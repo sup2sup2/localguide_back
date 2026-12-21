@@ -15,6 +15,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import com.masil.chat.service.ChatWithdrawalService;
 import com.masil.file.domain.FileDomainType;
 import com.masil.file.service.FileService;
 import com.masil.global.exception.BusinessException;
@@ -29,6 +30,7 @@ class UserServiceWithdrawTest {
     private UserDao dao;
     private FileService files;
     private LikeService likes;
+    private ChatWithdrawalService chats;
     private UserService service;
 
     @BeforeEach
@@ -36,18 +38,21 @@ class UserServiceWithdrawTest {
         dao = mock(UserDao.class);
         files = mock(FileService.class);
         likes = mock(LikeService.class);
-        service = new UserService(dao, files, likes);
+        chats = mock(ChatWithdrawalService.class);
+        service = new UserService(dao, files, likes, chats);
     }
 
     @Test
-    void marksLocalPostFilesBeforeDeletingLockedUser() {
+    void cleansUpChatThenLocksUserThenFilesAndLikesBeforeDeleting() {
         when(dao.findByIdForUpdate(USER_ID)).thenReturn(Optional.of(
                 new User(USER_ID, "KAKAO", "kakao-7", "탈퇴회원", "USER", null, null, null, null)));
 
         service.withdraw(USER_ID);
 
         // 회원 행을 지우면 파일의 uploader_id는 NULL이 되고 좋아요는 함께 지워져 찾을 수 없으므로 순서가 중요합니다.
-        var order = inOrder(dao, files, likes);
+        var order = inOrder(dao, files, likes, chats);
+        // 채팅 정리를 회원 행 잠금보다 먼저 불러야 상대가 1:1 방을 여는 요청과 교착하지 않습니다.
+        order.verify(chats).handleWithdrawal(USER_ID);
         order.verify(dao).findByIdForUpdate(USER_ID);
         order.verify(files).markForDeletionByUploader(USER_ID, FileDomainType.LOCAL_POST);
         order.verify(likes).cancelAll(USER_ID);

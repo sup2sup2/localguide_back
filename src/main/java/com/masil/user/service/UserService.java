@@ -10,6 +10,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.masil.chat.service.ChatWithdrawalService;
 import com.masil.file.domain.FileDomainType;
 import com.masil.file.service.FileService;
 import com.masil.global.exception.BusinessException;
@@ -35,6 +36,7 @@ public class UserService {
     private final UserDao users;
     private final FileService files;
     private final LikeService likes;
+    private final ChatWithdrawalService chats;
 
     /** 소셜 계정으로 가입한 회원을 찾습니다. provider는 OAuth registration id입니다. */
     public Optional<User> findBySocial(String registrationId, String providerUserId) {
@@ -117,11 +119,13 @@ public class UserService {
      * 회원을 지우면 local_posts·comments·travel_courses·refresh_tokens는 FK(ON DELETE CASCADE)로 함께 지워집니다.
      * 누른 좋아요는 남는 글의 like_count와 맞도록 먼저 취소합니다.
      * 추천 글 사진은 글에 붙이지 않은 업로드까지 삭제 대기로 표시하고, 커밋되면 디스크에서도 지웁니다.
-     * 회원 행을 먼저 잠가 탈퇴 중에 새 파일이 올라와 주인 없이 남지 않게 합니다.
-     * 채팅 첨부(CHAT)는 F701에서 보존할 메시지를 가릴 수 있을 때 정리합니다.
+     * 채팅방과 메시지는 남기고, 1:1 방은 읽기 전용으로 바꿉니다. 채팅 첨부(CHAT)는 남는 메시지에 붙지 않은 것만 지웁니다.
+     * 채팅 정리는 회원 행을 잠그기 전에 불러야 합니다. 순서가 반대면 같은 순간에 상대가 1:1 방을 열 때 교착이 납니다.
+     * 그다음 회원 행을 잠가, 탈퇴 중에 새 추천 글 사진이 올라와 주인 없이 남지 않게 합니다.
      */
     @Transactional
     public void withdraw(long userId) {
+        chats.handleWithdrawal(userId);
         users.findByIdForUpdate(userId).orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHORIZED));
         files.markForDeletionByUploader(userId, FileDomainType.LOCAL_POST);
         likes.cancelAll(userId);
