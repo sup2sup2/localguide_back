@@ -44,6 +44,22 @@ $env:SPRING_PROFILES_ACTIVE = 'local'
 - 업로드 파일은 `MASIL_FILE_UPLOAD_DIR`(기본 `./uploads`) 폴더 아래에 저장합니다.
 - `local` 프로필을 시작하면 Flyway가 테이블을 만들고 개발용 샘플을 넣습니다. 외부 API 키 없이 샘플을 확인할 수 있습니다.
 
+### API 키와 `.env`
+
+`TMAP_APP_KEY`, `TOUR_API_KEY`, `KAKAO_CLIENT_ID`·`KAKAO_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`, `MASIL_JWT_SECRET` 같은 키는 OS 환경 변수로 설정하거나, 프로젝트 루트(`pom.xml`이 있는 폴더)의 `.env`에 `KEY=value` 형식으로 한 줄씩 적습니다.
+
+```properties
+TMAP_APP_KEY=발급받은-앱키
+TOUR_API_KEY=발급받은-디코딩-키
+```
+
+- `.env`는 git이 추적하지 않습니다. `application.yaml`의 `spring.config.import: optional:file:.env[.properties]`로 읽고, 파일이 없으면 건너뜁니다.
+- 같은 키가 OS 환경 변수에도 있으면 환경 변수 값을 씁니다.
+- properties 형식이라 값에 따옴표를 쓰지 않습니다(따옴표도 값이 됩니다). 백슬래시는 이스케이프 문자이므로 Windows 경로는 `/`나 `\\`로 씁니다. 앞에 `export `를 붙이지 않습니다.
+- `.env`는 실행한 작업 폴더에서 찾습니다. 프로젝트 루트에서 실행하고, STS 실행 구성의 작업 폴더도 프로젝트 루트로 둡니다.
+- `@SpringBootTest` 통합 테스트도 같은 `.env`를 읽습니다.
+- `.env` 값은 `application*.yaml`에 `${KEY}`로 적힌 키(`TMAP_APP_KEY`, `TOUR_API_KEY`, `KAKAO_*`, `GOOGLE_*`, `MASIL_JWT_SECRET`, `MASIL_FILE_UPLOAD_DIR`, `MASIL_DB_PORT`, `MASIL_DB_PASSWORD`)에만 쓰입니다. `SPRING_PROFILES_ACTIVE`, `MASIL_TOURAPI_INITIALLOAD`, `MASIL_RUN_MYSQL_TESTS`는 `.env`에 넣으면 무시되므로 OS 환경 변수(`$env:...`)로 설정합니다.
+
 | 확인할 API | 설명 |
 | --- | --- |
 | [`GET /api/health`](http://127.0.0.1:8080/api/health) | `UP` 반환 시 백엔드와 MySQL 연결 확인 |
@@ -63,12 +79,14 @@ $env:SPRING_PROFILES_ACTIVE = 'local'
 
 ## 외부 연동과 남은 작업
 
+아래 키는 OS 환경 변수나 `.env`에 설정합니다(위 "API 키와 `.env`").
+
 - **TourAPI** — `TOUR_API_KEY`에 공공데이터포털 '한국관광공사_국문 관광정보 서비스_GW' 디코딩 키를 설정합니다. 이 키로 캐시되지 않은 관광지 설명을 조회합니다.
   - **최초 적재(F1001-A)**: `TOUR_API_KEY`와 함께 `$env:MASIL_TOURAPI_INITIALLOAD = 'true'`를 설정하고 서버를 시작하면, 시작 직후 8개 유형 목록을 1,000건씩 받아 `content_id` 기준으로 넣거나 갱신합니다. API 호출은 약 55회이고 1분 안에 끝납니다.
   - 결과는 서버 로그(`TourAPI initial load finished`)와 `tour_sync_logs`(`sync_type = 'INITIAL'`)에서 확인합니다. 성공 이력이 있으면 변수를 켜 두어도 다시 실행하지 않습니다. 적재가 실패해도 서버는 계속 동작하고, 이력에 `FAILED`와 원인이 남습니다. 받은 페이지까지는 저장되어 있으므로 다시 시작하면 이어서 갱신합니다.
   - 지역은 TourAPI 법정동 코드(`lDongRegnCd` + `lDongSignguCd`)로 연결하고, 지역 마스터에 없으면 주소로 찾습니다. 시/도도 알 수 없는 항목(주로 주소가 없는 여행코스)은 저장하지 않고 이력에 건수만 남깁니다.
   - 목록 응답에는 표출 중인 항목만 오므로 최초 적재는 숨김(`show_flag = 0`) 처리를 하지 않습니다. 매일 03:00 변경분 동기화(F1001-B)는 아직 없습니다.
-- **소셜 로그인** — 카카오는 `KAKAO_CLIENT_ID`와 `KAKAO_CLIENT_SECRET`, 구글은 `GOOGLE_CLIENT_ID`와 `GOOGLE_CLIENT_SECRET`을 실행 환경에 설정합니다. 제공자를 켜려면 무작위 32바이트 이상을 Base64로 인코딩한 `MASIL_JWT_SECRET`이 필요합니다. 기존 Vue 프록시를 쓰는 경우 제공자 콘솔에 `http://localhost:5173/login/oauth2/code/kakao` 또는 `http://localhost:5173/login/oauth2/code/google`을 등록합니다. 카카오는 콘솔에서 닉네임 동의항목을 켜야 닉네임을 받을 수 있고, 켜지 않으면 닉네임이 기본값 `마실회원`(중복이면 `마실회원#1`처럼 접미사)으로 만들어집니다. 회원·토큰 스키마, 콜백 주소, 쿠키 규칙은 로그인 담당 브랜치와 맞춰야 합니다.
+- **소셜 로그인** — 카카오는 `KAKAO_CLIENT_ID`와 `KAKAO_CLIENT_SECRET`, 구글은 `GOOGLE_CLIENT_ID`와 `GOOGLE_CLIENT_SECRET`을 설정합니다. 제공자를 켜려면 무작위 32바이트 이상을 Base64로 인코딩한 `MASIL_JWT_SECRET`이 필요합니다. 기존 Vue 프록시를 쓰는 경우 제공자 콘솔에 `http://localhost:5173/login/oauth2/code/kakao` 또는 `http://localhost:5173/login/oauth2/code/google`을 등록합니다. 카카오는 콘솔에서 닉네임 동의항목을 켜야 닉네임을 받을 수 있고, 켜지 않으면 닉네임이 기본값 `마실회원`(중복이면 `마실회원#1`처럼 접미사)으로 만들어집니다. 회원·토큰 스키마, 콜백 주소, 쿠키 규칙은 로그인 담당 브랜치와 맞춰야 합니다.
 - **여행 코스(F201)** — `TMAP_APP_KEY`에 SK open API(openapi.sk.com) 앱키를 설정합니다. 없으면 장소 검색·순서 추천·경로 조회만 `TMAP_UNAVAILABLE`(503)이고, 코스 저장·조회는 그대로 됩니다.
   - `GET /api/v1/tmap/places?keyword=&page=`: 한 페이지 20건(`page` 1~200). 결과의 필드 이름은 코스 저장 요청의 `stops`와 같고, 좌표는 자동차로 들어가는 입구 기준입니다.
   - `POST /api/v1/courses/optimize`(경유지 2~10개), `POST /api/v1/courses/route`(0~10개): `departure`, `arrival`, `departureTime`, `stops`를 코스 저장 요청과 같은 모양으로 보냅니다. 장소는 `lat`, `lng`만 씁니다.

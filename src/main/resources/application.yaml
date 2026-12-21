@@ -1,6 +1,10 @@
 spring:
   application:
     name: masil
+  config:
+    # Reads KEY=value lines from .env in the working directory (git-ignored) when the file exists.
+    # OS environment variables still take precedence over values from .env.
+    import: optional:file:.env[.properties]
   servlet:
     multipart:
       max-file-size: 10MB
