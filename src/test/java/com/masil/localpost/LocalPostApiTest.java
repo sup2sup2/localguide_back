@@ -1,8 +1,6 @@
 package com.masil.localpost;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doThrow;
 
 import java.io.IOException;
 import java.net.URI;
@@ -30,15 +28,11 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import com.masil.auth.service.AuthService;
 import com.masil.file.domain.FileDomainType;
 import com.masil.file.service.FileService;
-import com.masil.global.exception.BusinessException;
-import com.masil.global.exception.ErrorCode;
 import com.masil.user.service.UserService;
-import com.masil.verification.service.LocalVerificationQueryService;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -71,10 +65,6 @@ class LocalPostApiTest {
     @Autowired
     ObjectMapper json;
 
-    /** 인증 저장은 F301 테스트에서 확인하므로, 여기서는 인증 여부만 정해 줍니다. */
-    @MockitoBean
-    LocalVerificationQueryService verifications;
-
     private final HttpClient http = HttpClient.newHttpClient();
     private final List<Long> userIds = new ArrayList<>();
     private final List<Long> fileIds = new ArrayList<>();
@@ -105,6 +95,7 @@ class LocalPostApiTest {
         String path = "/api/v1/local-posts";
         long ownerId = newUser();
         String owner = token(ownerId);
+        verifyRegion(ownerId, "11110", LocalDateTime.now().plusDays(1));
         long first = upload(ownerId);
         long second = upload(ownerId);
 
@@ -133,11 +124,13 @@ class LocalPostApiTest {
         // 실패하면 글이 남지 않습니다. 마지막 요청은 글을 넣은 뒤 사진 검사에서 실패합니다.
         String other = token(newUser());
         long otherId = userIds.getLast();
-        doThrow(new BusinessException(ErrorCode.LOCAL_VERIFICATION_REQUIRED)).when(verifications)
-                .requireVerified(eq(otherId), eq("11110"));
         assertError(send("POST", path, null, place), 401, "UNAUTHORIZED");
-        assertError(send("POST", path, other, withRegion(body("미인증", "서울 종로구 사직로 1"))), 403,
-                "LOCAL_VERIFICATION_REQUIRED");
+        String unverified = withRegion(body("미인증", "서울 종로구 사직로 1"));
+        assertError(send("POST", path, other, unverified), 403, "LOCAL_VERIFICATION_REQUIRED");
+        verifyRegion(otherId, "11140", LocalDateTime.now().plusDays(1));
+        assertError(send("POST", path, other, unverified), 403, "LOCAL_VERIFICATION_REQUIRED");
+        verifyRegion(otherId, "11110", LocalDateTime.now().minusMinutes(1));
+        assertError(send("POST", path, other, unverified), 403, "LOCAL_VERIFICATION_REQUIRED");
         assertError(send("POST", path, owner, withRegion(body("다른 지역", "부산 영도구 전망로 24"))), 400,
                 "PLACE_REGION_MISMATCH");
         assertError(send("POST", path, owner, body("지역 없음", "서울 종로구 사직로 1")), 400, "INVALID_REQUEST");
@@ -387,6 +380,15 @@ class LocalPostApiTest {
                 """).param("userId", userId).param("postType", postType)
                 .param("contentTypeId", "COURSE".equals(postType) ? 25 : 39).param("courseId", courseId).update();
         return count("SELECT MAX(post_id) FROM local_posts WHERE user_id = " + userId);
+    }
+
+    /** 회원의 인증 지역을 바꿉니다. 회원당 한 지역이라 다시 부르면 덮어씁니다. */
+    private void verifyRegion(long userId, String regionCode, LocalDateTime expiresAt) {
+        jdbc.sql("""
+                REPLACE INTO local_verifications (user_id, region_code, verified_at, expires_at)
+                VALUES (:userId, :regionCode, :verifiedAt, :expiresAt)
+                """).param("userId", userId).param("regionCode", regionCode)
+                .param("verifiedAt", expiresAt.minusDays(90)).param("expiresAt", expiresAt).update();
     }
 
     private long insertCourse(long userId, String title) {
