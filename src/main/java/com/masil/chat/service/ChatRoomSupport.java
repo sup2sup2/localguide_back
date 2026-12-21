@@ -38,8 +38,8 @@ import lombok.RequiredArgsConstructor;
  * 모집 글 행(guide_recruits)은 방 행보다 먼저 잠급니다. F601이 모집 글을 배타 잠금한 채 채팅방을 다루고,
  * {@code ChatRoomService.openDirectRoom}도 방보다 먼저 모집 글을 공유 잠금합니다.
  * 메시지 저장·참여자 추가·나가기·탈퇴는 모두 방 행을 먼저 배타 잠금해 방 단위로 줄을 세웁니다. 탈퇴가 잠그는 방은 그 회원의
- * 1:1 방뿐입니다. GROUP 방 참여자 행은 users 행을 지울 때 FK CASCADE로 지워지고 메시지의 sender_id는 SET NULL이 되며,
- * 둘 다 방 잠금 없이 처리됩니다.
+ * 1:1 방과, 탈퇴 안내를 남길 GROUP 방(그 회원이 작성한 모집 글의 방은 제외)입니다. 제외한 GROUP 방의 참여자 행은
+ * users 행을 지울 때 FK CASCADE로 지워지고, 메시지의 sender_id는 SET NULL이 되며, 둘 다 방 잠금 없이 처리됩니다.
  * <p>
  * 참여자 행을 고유 키(방·회원) 일치로 잠금 읽기·삭제할 때 행이 없으면 그 자리의 간격에도 잠금이 걸려, 이웃한 방에 참여자를
  * 넣는 INSERT를 막을 수 있습니다. 그래도 파일 행보다 먼저 해도 되는 것은 참여자를 넣는 경로
@@ -83,7 +83,7 @@ class ChatRoomSupport {
 
     /**
      * 그룹방에서 회원을 뺍니다. 참여 중이 아니면 아무것도 하지 않고 false입니다. 빼면 그 회원의 구독을 끊고(커밋 후)
-     * "{닉네임}님이 나갔습니다." 시스템 메시지를 남깁니다. 방은 남은 참여자가 없어도 지우지 않습니다.
+     * "{닉네임}님이 나갔습니다." LEAVE 메시지를 남깁니다({@link #saveLeaveMessage}). 방은 남은 참여자가 없어도 지우지 않습니다.
      * lockedRoom은 이 트랜잭션에서 {@code findByIdForUpdate}로 잠근 GROUP 방이어야 합니다. 참여자 삭제는 최신 커밋을 봅니다.
      */
     boolean leaveGroup(ChatRoom lockedRoom, long userId, String nickname) {
@@ -92,9 +92,33 @@ class ChatRoomSupport {
             return false;
         }
         events.publishEvent(new ChatAccessEvent(ChatAccessEvent.Type.REVOKE, userId, roomId));
-        saveMessage(ChatMessageWrite.builder().roomId(roomId).messageType(ChatMessageType.SYSTEM)
-                .content(ChatDisplay.leftMessage(nickname)).build());
+        saveLeaveMessage(roomId, nickname);
         return true;
+    }
+
+    /**
+     * 탈퇴하는 회원을 그룹방에서 빼고 "{닉네임}님이 탈퇴했습니다." 시스템 메시지를 남깁니다. 참여 중이 아니면 아무것도 하지 않고
+     * false입니다. 시스템 메시지라 남은 참여자의 미읽음 수에 들어가고 방 요약도 보냅니다. 구독은 탈퇴 처리가 연결을 끊으므로
+     * 따로 끊지 않습니다. lockedRoom은 이 트랜잭션에서 {@code findByIdForUpdate}로 잠근 GROUP 방이어야 합니다.
+     */
+    boolean withdrawFromGroup(ChatRoom lockedRoom, long userId, String nickname) {
+        long roomId = lockedRoom.getRoomId();
+        if (participants.delete(roomId, userId) == 0) {
+            return false;
+        }
+        saveMessage(ChatMessageWrite.builder().roomId(roomId).messageType(ChatMessageType.SYSTEM)
+                .content(ChatDisplay.withdrewMessage(nickname)).build());
+        return true;
+    }
+
+    /**
+     * "{닉네임}님이 나갔습니다." LEAVE 메시지를 저장하고, 커밋되면 방 구독자에게만 보냅니다. LEAVE는 미읽음 수와 채팅 목록의
+     * 마지막 메시지에 넣지 않으므로 참여자 목록 화면({@code /sub/users/{userId}/chat-updates})에는 방 요약을 보내지 않습니다.
+     * 호출한 쪽이 이 트랜잭션에서 방 행을 {@code findByIdForUpdate}로 잠근 뒤 부릅니다.
+     */
+    void saveLeaveMessage(long roomId, String nickname) {
+        save(ChatMessageWrite.builder().roomId(roomId).messageType(ChatMessageType.LEAVE)
+                .content(ChatDisplay.leftMessage(nickname)).build(), false);
     }
 
     /**
@@ -111,13 +135,17 @@ class ChatRoomSupport {
      * 호출한 쪽이 이 트랜잭션에서 방 행을 {@code findByIdForUpdate}로 잠근 뒤 부릅니다(방의 마지막 메시지 ID도 갱신).
      */
     long saveMessage(ChatMessageWrite write) {
+        return save(write, true);
+    }
+
+    private long save(ChatMessageWrite write, boolean withRoomUpdates) {
         messages.insert(write);
         long messageId = write.getMessageId();
         rooms.updateLastMessageId(write.getRoomId(), messageId);
         ChatMessageResponse message = messages.findById(messageId).map(ChatMessageResponse::from)
                 .orElseThrow(() -> new IllegalStateException("Saved message is missing: " + messageId));
         events.publishEvent(new ChatBroadcastEvent(write.getRoomId(), message,
-                roomUpdates(write.getRoomId(), null, null)));
+                withRoomUpdates ? roomUpdates(write.getRoomId(), null, null) : Map.of()));
         return messageId;
     }
 

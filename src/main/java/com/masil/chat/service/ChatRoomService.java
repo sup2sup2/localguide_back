@@ -152,8 +152,10 @@ public class ChatRoomService {
      *   <li>상대가 탈퇴해 읽기 전용이 된 DIRECT 방에서 남은 회원이 없게 되면 방과 메시지를 지우고,
      *       다른 메시지가 참조하지 않는 첨부 파일을 삭제 대기로 표시합니다(커밋 후 디스크·행 정리).</li>
      *   <li>일반 DIRECT 방은 모두 나가도 남습니다. 다시 열면 같은 방에 다시 참여합니다.</li>
-     *   <li>GROUP 방은 모두 나가도 남고(가이드 모집이 다시 참여자를 넣을 수 있음), "{닉네임}님이 나갔습니다."
-     *       시스템 메시지를 남깁니다.</li>
+     *   <li>GROUP 방은 모두 나가도 남습니다(가이드 모집이 다시 참여자를 넣을 수 있음).</li>
+     *   <li>읽기 전용이 아닌 방(DIRECT·GROUP)에는 "{닉네임}님이 나갔습니다." LEAVE 메시지를 남깁니다. 방 구독자에게만
+     *       실시간으로 보내고, 미읽음 수와 채팅 목록의 마지막 메시지에는 넣지 않습니다. 상대도 이미 나간 DIRECT 방에도
+     *       남기며, 이때 받는 사람은 없습니다.</li>
      * </ul>
      * 방 행을 먼저 배타 잠금하므로 같은 방의 다시 참여·메시지 저장과 겹치지 않고, 남은 회원 확인은 잠금 읽기입니다.
      */
@@ -171,7 +173,11 @@ public class ChatRoomService {
             throw new BusinessException(ErrorCode.NOT_FOUND);
         }
         events.publishEvent(new ChatAccessEvent(ChatAccessEvent.Type.REVOKE, userId, roomId));
-        if (room.isReadOnly() && !support.hasOtherDirectParticipant(room, userId)) {
+        if (!room.isReadOnly()) {
+            support.saveLeaveMessage(roomId, users.findById(userId).map(User::getNickname).orElse(null));
+            return;
+        }
+        if (!support.hasOtherDirectParticipant(room, userId)) {
             List<Long> attachments = support.lockAttachmentsOf(List.of(roomId));
             support.deleteRooms(List.of(roomId));
             files.markForDeletion(support.unreferenced(attachments));

@@ -227,9 +227,20 @@ class ChatApiTest {
         assertError(send("GET", "/api/v1/chat/rooms", null, null), 401, "UNAUTHORIZED");
 
         // 1:1 방은 나가도 상대가 남아 있으면 유지되고, 다시 열면 다시 참여합니다.
+        // 나가면 LEAVE 안내가 남지만 상대의 미읽음 수와 목록의 마지막 메시지는 바뀌지 않습니다.
         data(send("DELETE", "/api/v1/chat/rooms/" + roomId + "/leave", traveler, null));
         assertThat(count("SELECT COUNT(*) FROM chat_participants WHERE room_id = " + roomId)).isEqualTo(1);
-        assertThat(count("SELECT COUNT(*) FROM chat_messages WHERE room_id = " + roomId)).isEqualTo(3);
+        assertThat(count("SELECT COUNT(*) FROM chat_messages WHERE room_id = " + roomId)).isEqualTo(4);
+        assertThat(count("SELECT COUNT(*) FROM chat_messages WHERE room_id = " + roomId
+                + " AND message_type = 'LEAVE' AND sender_id IS NULL AND content LIKE '여행자%님이 나갔습니다.'"))
+                .isEqualTo(1);
+        JsonNode guideRoom = data(send("GET", "/api/v1/chat/rooms", guide, null)).path(0);
+        assertThat(guideRoom.path("roomId").asString()).isEqualTo(roomId);
+        assertThat(guideRoom.path("unreadCount").asLong()).isEqualTo(2);
+        assertThat(guideRoom.path("lastMessage").path("preview").asString()).isEqualTo("반가워요");
+        JsonNode guideHistory = data(send("GET", "/api/v1/chat/rooms/" + roomId + "/messages", guide, null));
+        assertThat(guideHistory.path("messages").path(0).path("messageType").asString()).isEqualTo("SYSTEM");
+        assertThat(guideHistory.path("messages").path(0).path("content").asString()).endsWith("님이 나갔습니다.");
         assertError(send("GET", "/api/v1/chat/rooms/" + roomId + "/messages", traveler, null), 404, "NOT_FOUND");
         JsonNode rejoined = data(send("POST", "/api/v1/chat/rooms/direct", traveler,
                 "{\"targetUserId\":" + guideId + "}"));
@@ -245,29 +256,85 @@ class ChatApiTest {
         long recruitId = newRecruit(ownerId);
         long roomId = commands.createGroupRoom(recruitId, "북촌 산책", ownerId);
         assertThat(commands.createGroupRoom(recruitId, "북촌 산책", ownerId)).isEqualTo(roomId);
+        long notice = commands.sendSystemMessage(roomId, "모임 안내");
         assertThat(commands.addParticipant(roomId, memberId)).isTrue();
         assertThat(commands.addParticipant(roomId, memberId)).isFalse();
         assertThat(commands.findRoomIdsByRecruitId(recruitId)).containsExactly(roomId);
 
+        // 늦게 들어온 회원도 들어오기 전 메시지를 이력으로 봅니다(미읽음으로는 세지 않음).
+        JsonNode history = data(send("GET", "/api/v1/chat/rooms/" + roomId + "/messages", token(memberId), null));
+        assertThat(history.path("messages").size()).isEqualTo(1);
+        assertThat(history.path("messages").path(0).path("messageId").asString()).isEqualTo(Long.toString(notice));
+        assertThat(history.path("messages").path(0).path("content").asString()).isEqualTo("모임 안내");
+        assertThat(data(send("GET", "/api/v1/chat/rooms", token(memberId), null)).path(0).path("unreadCount")
+                .asLong()).isZero();
+
         data(send("DELETE", "/api/v1/chat/rooms/" + roomId + "/leave", token(memberId), null));
 
+        // 나가기 안내(LEAVE)는 미읽음 수와 목록의 마지막 메시지에 들어가지 않습니다.
         JsonNode rooms = data(send("GET", "/api/v1/chat/rooms", token(ownerId), null));
         assertThat(rooms.path(0).path("roomId").asString()).isEqualTo(Long.toString(roomId));
         assertThat(rooms.path(0).path("roomType").asString()).isEqualTo("GROUP");
         assertThat(rooms.path(0).path("title").asString()).isEqualTo("북촌 산책");
         assertThat(rooms.path(0).path("otherUser").isNull()).isTrue();
-        assertThat(rooms.path(0).path("lastMessage").path("messageType").asString()).isEqualTo("SYSTEM");
-        assertThat(rooms.path(0).path("lastMessage").path("preview").asString()).endsWith("님이 나갔습니다.");
+        assertThat(rooms.path(0).path("lastMessage").path("messageId").asString()).isEqualTo(Long.toString(notice));
+        assertThat(rooms.path(0).path("lastMessage").path("preview").asString()).isEqualTo("모임 안내");
         assertThat(rooms.path(0).path("unreadCount").asLong()).isEqualTo(1);
+        // 이력에는 SYSTEM으로 보입니다.
+        JsonNode ownerHistory = data(send("GET", "/api/v1/chat/rooms/" + roomId + "/messages", token(ownerId), null));
+        assertThat(ownerHistory.path("messages").path(0).path("messageType").asString()).isEqualTo("SYSTEM");
+        assertThat(ownerHistory.path("messages").path(0).path("content").asString()).isEqualTo("모임원님이 나갔습니다.");
 
-        // 신청 취소용 나가기: 참여 중이면 나가게 하고 같은 시스템 메시지를 남기며, 아니면 아무것도 하지 않습니다.
+        // 신청 취소용 나가기: 참여 중이면 나가게 하고 같은 안내를 남기며, 아니면 아무것도 하지 않습니다.
         assertThat(commands.addParticipant(roomId, memberId)).isTrue();
         assertThat(commands.leaveGroupRoom(recruitId, memberId)).isTrue();
         assertThat(commands.leaveGroupRoom(recruitId, memberId)).isFalse();
         assertThat(commands.leaveGroupRoom(newRecruit(ownerId), memberId)).isFalse();
         assertThat(count("SELECT COUNT(*) FROM chat_participants WHERE room_id = " + roomId)).isEqualTo(1);
         assertThat(count("SELECT COUNT(*) FROM chat_messages WHERE room_id = " + roomId
-                + " AND message_type = 'SYSTEM' AND content LIKE '%님이 나갔습니다.'")).isEqualTo(2);
+                + " AND message_type = 'LEAVE' AND content LIKE '%님이 나갔습니다.'")).isEqualTo(2);
+        assertThat(data(send("GET", "/api/v1/chat/rooms", token(ownerId), null)).path(0).path("unreadCount")
+                .asLong()).isEqualTo(1);
+    }
+
+    /**
+     * 그룹방 회원이 탈퇴하면 남은 참여자에게 "{닉네임}님이 탈퇴했습니다." 시스템 메시지가 남고 미읽음 수에 들어갑니다.
+     * 탈퇴한 회원이 작성한 모집 글의 그룹방에는 남기지 않습니다.
+     */
+    @Test
+    void groupRoomMemberWithdrawalLeavesSystemMessageExceptInOwnRecruitRoom() throws Exception {
+        long ownerId = newUser("모임장");
+        long otherId = newUser("남는모임원");
+        long leavingId = newUser("탈퇴모임원");
+        long roomId = commands.createGroupRoom(newRecruit(ownerId), "북촌 산책", ownerId);
+        commands.addParticipant(roomId, otherId);
+        commands.addParticipant(roomId, leavingId);
+        // 탈퇴하는 회원이 작성한 모집 글의 그룹방
+        long ownRecruit = newRecruit(leavingId);
+        long ownRoomId = commands.createGroupRoom(ownRecruit, "내 모임", leavingId);
+        commands.addParticipant(ownRoomId, otherId);
+
+        transactions.executeWithoutResult(status -> {
+            withdrawal.handleWithdrawal(leavingId);
+            jdbc.sql("DELETE FROM users WHERE user_id = :id").param("id", leavingId).update();
+        });
+        userIds.remove(leavingId);
+        recruitIds.remove(ownRecruit);
+
+        assertThat(count("SELECT COUNT(*) FROM chat_participants WHERE room_id = " + roomId)).isEqualTo(2);
+        assertThat(count("SELECT COUNT(*) FROM chat_messages WHERE room_id = " + roomId
+                + " AND message_type = 'SYSTEM' AND sender_id IS NULL AND content = '탈퇴모임원님이 탈퇴했습니다.'"))
+                .isEqualTo(1);
+        for (long viewer : List.of(ownerId, otherId)) {
+            JsonNode room = data(send("GET", "/api/v1/chat/rooms", token(viewer), null)).path(0);
+            assertThat(room.path("roomId").asString()).isEqualTo(Long.toString(roomId));
+            assertThat(room.path("unreadCount").asLong()).isEqualTo(1);
+            assertThat(room.path("lastMessage").path("messageType").asString()).isEqualTo("SYSTEM");
+            assertThat(room.path("lastMessage").path("preview").asString()).isEqualTo("탈퇴모임원님이 탈퇴했습니다.");
+        }
+        // 작성한 모집 글의 방: 안내 없이 참여자 행만 CASCADE로 지워집니다.
+        assertThat(count("SELECT COUNT(*) FROM chat_messages WHERE room_id = " + ownRoomId)).isZero();
+        assertThat(count("SELECT COUNT(*) FROM chat_participants WHERE room_id = " + ownRoomId)).isEqualTo(1);
     }
 
     /**
@@ -452,8 +519,12 @@ class ChatApiTest {
         assertThat(carolProbe3.awaitError()).isEqualTo("FORBIDDEN");
         assertThat(bobRoom.poll(500, TimeUnit.MILLISECONDS)).isNull();
 
-        // 방을 나가면 기존 구독으로 더는 받지 않습니다.
+        // 방을 나가면 남은 회원의 방 구독에 나가기 안내가 SYSTEM으로 오고, 나간 회원은 기존 구독으로 더는 받지 않습니다.
         data(send("DELETE", "/api/v1/chat/rooms/" + roomId + "/leave", token(bobId), null));
+        JsonNode left = await(aliceRoom);
+        assertThat(left.path("messageType").asString()).isEqualTo("SYSTEM");
+        assertThat(left.path("content").asString()).endsWith("님이 나갔습니다.");
+        assertThat(left.path("senderId").isNull()).isTrue();
         publish(aliceSession, "{\"roomId\":" + roomId + ",\"messageType\":\"TEXT\",\"content\":\"아직 있어?\"}");
         assertThat(await(aliceRoom).path("content").asString()).isEqualTo("아직 있어?");
         assertThat(bobRoom.poll(1, TimeUnit.SECONDS)).isNull();

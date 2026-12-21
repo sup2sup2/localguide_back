@@ -350,11 +350,12 @@ class ChatRoomServiceTest {
         // 상대가 이미 나갔어도 읽기 전용이 아니면 방은 남고, 다시 열면 같은 방에 다시 참여합니다.
         when(rooms.findByIdForUpdate(ROOM)).thenReturn(Optional.of(directRoom(ROOM, ME, TARGET, false, null)));
         when(participants.delete(ROOM, ME)).thenReturn(1);
+        stubSavedLeaveMessage(300L);
 
         service.leave(ME, ROOM);
 
         verify(rooms, never()).deleteById(anyLong());
-        verify(messages, never()).insert(any());
+        verify(messages).insert(any());
         verify(files, never()).markForDeletion(any());
     }
 
@@ -368,46 +369,61 @@ class ChatRoomServiceTest {
 
         verify(rooms, never()).deleteById(anyLong());
         verify(files, never()).markForDeletion(any());
+        // 읽기 전용 방에는 나가기 안내를 남기지 않습니다.
+        verify(messages, never()).insert(any());
     }
 
     @Test
-    void leavingGroupRoomLeavesSystemMessageAndKeepsRoomEvenIfEmpty() {
+    void leavingGroupRoomLeavesLeaveMessageAndKeepsRoomEvenIfEmpty() {
         when(rooms.findByIdForUpdate(ROOM)).thenReturn(Optional.of(room(ROOM, ChatRoomType.GROUP, false)));
         when(participants.delete(ROOM, ME)).thenReturn(1);
-        doAnswer(invocation -> {
-            ReflectionTestUtils.setField((Object) invocation.getArgument(0), "messageId", 300L);
-            return null;
-        }).when(messages).insert(any());
-        when(messages.findById(300L)).thenReturn(Optional.of(
-                messageRow(300L, ROOM, null, null, ChatMessageType.SYSTEM, "여행자님이 나갔습니다.")));
+        stubSavedLeaveMessage(300L);
 
         service.leave(ME, ROOM);
 
-        ArgumentCaptor<ChatMessageWrite> write = ArgumentCaptor.forClass(ChatMessageWrite.class);
-        verify(messages).insert(write.capture());
-        assertThat(write.getValue().getMessageType()).isEqualTo(ChatMessageType.SYSTEM);
-        assertThat(write.getValue().getSenderId()).isNull();
-        assertThat(write.getValue().getContent()).isEqualTo("여행자님이 나갔습니다.");
-        verify(rooms).updateLastMessageId(ROOM, 300L);
+        assertLeaveMessageSaved(300L);
         // GROUP 방은 남은 참여자가 없어도 지우지 않습니다(가이드 모집이 다시 참여자를 넣을 수 있음).
         verify(rooms, never()).deleteById(anyLong());
         verify(participants, never()).findUserIdForShare(anyLong(), anyLong());
-        // 나간 회원의 구독을 먼저 끊고, 시스템 메시지를 보냅니다.
-        assertThat(events.events.get(0)).isInstanceOf(ChatAccessEvent.class);
-        assertThat(events.events.get(1)).isInstanceOf(ChatBroadcastEvent.class);
     }
 
     @Test
-    void leavingDirectRoomWithPartnerKeepsRoomSilently() {
+    void leavingDirectRoomWithPartnerKeepsRoomAndLeavesLeaveMessage() {
         when(rooms.findByIdForUpdate(ROOM)).thenReturn(Optional.of(room(ROOM, ChatRoomType.DIRECT, false)));
         when(participants.delete(ROOM, ME)).thenReturn(1);
         when(participants.findUserIdForShare(ROOM, TARGET)).thenReturn(TARGET);
+        stubSavedLeaveMessage(300L);
 
         service.leave(ME, ROOM);
 
+        assertLeaveMessageSaved(300L);
         verify(rooms, never()).deleteById(anyLong());
-        verify(messages, never()).insert(any());
         verify(files, never()).markForDeletion(any());
+    }
+
+    private void stubSavedLeaveMessage(long messageId) {
+        doAnswer(invocation -> {
+            ReflectionTestUtils.setField((Object) invocation.getArgument(0), "messageId", messageId);
+            return null;
+        }).when(messages).insert(any());
+        when(messages.findById(messageId)).thenReturn(Optional.of(
+                messageRow(messageId, ROOM, null, null, ChatMessageType.LEAVE, "여행자님이 나갔습니다.")));
+    }
+
+    private void assertLeaveMessageSaved(long messageId) {
+        ArgumentCaptor<ChatMessageWrite> write = ArgumentCaptor.forClass(ChatMessageWrite.class);
+        verify(messages).insert(write.capture());
+        assertThat(write.getValue().getMessageType()).isEqualTo(ChatMessageType.LEAVE);
+        assertThat(write.getValue().getSenderId()).isNull();
+        assertThat(write.getValue().getContent()).isEqualTo("여행자님이 나갔습니다.");
+        verify(rooms).updateLastMessageId(ROOM, messageId);
+        // 나간 회원의 구독을 먼저 끊고, 안내를 방 구독자에게만 보냅니다(채팅 목록 방 요약은 보내지 않음).
+        assertThat(events.events).hasSize(2);
+        assertThat(events.events.get(0)).isInstanceOf(ChatAccessEvent.class);
+        ChatBroadcastEvent broadcast = (ChatBroadcastEvent) events.events.get(1);
+        assertThat(broadcast.getMessage().getMessageType()).isEqualTo("SYSTEM");
+        assertThat(broadcast.getMessage().getContent()).isEqualTo("여행자님이 나갔습니다.");
+        assertThat(broadcast.getRoomUpdates()).isEmpty();
     }
 
     @Test

@@ -1,10 +1,13 @@
 package com.masil.chat.service;
 
 import static com.masil.chat.ChatFixtures.directRoom;
+import static com.masil.chat.ChatFixtures.groupRoom;
+import static com.masil.chat.ChatFixtures.messageRow;
 import static com.masil.chat.ChatFixtures.roomRow;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -13,10 +16,13 @@ import static org.mockito.Mockito.when;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -24,8 +30,11 @@ import com.masil.chat.dao.ChatMessageDao;
 import com.masil.chat.dao.ChatParticipantDao;
 import com.masil.chat.dao.ChatRoomDao;
 import com.masil.chat.dto.ChatAccessEvent;
+import com.masil.chat.domain.ChatMessageType;
 import com.masil.chat.dto.ChatBroadcastEvent;
+import com.masil.chat.dto.ChatMessageWrite;
 import com.masil.file.service.FileService;
+import com.masil.user.dao.UserDao;
 
 class ChatWithdrawalServiceTest {
     private static final long LEAVING = 5L;
@@ -36,6 +45,7 @@ class ChatWithdrawalServiceTest {
     private ChatRoomDao rooms;
     private ChatParticipantDao participants;
     private ChatMessageDao messages;
+    private UserDao users;
     private FileService files;
     private RecordingEvents events;
     private ChatWithdrawalService service;
@@ -45,11 +55,13 @@ class ChatWithdrawalServiceTest {
         rooms = mock(ChatRoomDao.class);
         participants = mock(ChatParticipantDao.class);
         messages = mock(ChatMessageDao.class);
+        users = mock(UserDao.class);
         files = mock(FileService.class);
         events = new RecordingEvents();
+        when(users.findById(LEAVING)).thenReturn(Optional.of(ChatRoomServiceTest.user(LEAVING, "떠나는회원")));
         // Mockito는 Long 반환에 0을 돌려주므로, 참여자가 없을 때의 MyBatis 결과(null)를 맞춥니다.
         when(participants.findUserIdForShare(anyLong(), anyLong())).thenReturn(null);
-        service = new ChatWithdrawalService(rooms, messages, files,
+        service = new ChatWithdrawalService(rooms, messages, users, files,
                 new ChatRoomSupport(rooms, participants, messages, events), events);
     }
 
@@ -106,6 +118,75 @@ class ChatWithdrawalServiceTest {
         assertThat(events.of(ChatAccessEvent.class)).singleElement().satisfies(event -> {
             assertThat(event.getType()).isEqualTo(ChatAccessEvent.Type.CLOSE_USER);
             assertThat(event.getUserId()).isEqualTo(LEAVING);
+        });
+    }
+
+    @Test
+    void groupRoomsGetWithdrawalNoticeBeforeFileLocks() {
+        // 30·20: 탈퇴 안내를 남길 GROUP 방(작성한 모집 글의 방은 매퍼가 이미 뺌), 21: 그사이 이미 나간 방
+        when(rooms.findGroupRoomIdsForWithdrawalNotice(LEAVING)).thenReturn(List.of(30L, 20L, 21L));
+        when(rooms.findDirectRoomsOfLowUserForUpdate(LEAVING)).thenReturn(List.of(
+                directRoom(10L, LEAVING, PARTNER, false, null)));
+        when(participants.findUserIdForShare(10L, PARTNER)).thenReturn(PARTNER);
+        when(rooms.findByIdForUpdate(20L)).thenReturn(Optional.of(groupRoom(20L, null)));
+        when(rooms.findByIdForUpdate(21L)).thenReturn(Optional.of(groupRoom(21L, null)));
+        when(rooms.findByIdForUpdate(30L)).thenReturn(Optional.of(groupRoom(30L, null)));
+        when(participants.delete(20L, LEAVING)).thenReturn(1);
+        when(participants.delete(21L, LEAVING)).thenReturn(0);
+        when(participants.delete(30L, LEAVING)).thenReturn(1);
+        Map<Long, ChatMessageWrite> saved = new java.util.HashMap<>();
+        doAnswer(invocation -> {
+            ChatMessageWrite write = invocation.getArgument(0);
+            long messageId = 400L + saved.size();
+            ReflectionTestUtils.setField(write, "messageId", messageId);
+            saved.put(messageId, write);
+            return null;
+        }).when(messages).insert(any());
+        when(messages.findById(anyLong())).thenAnswer(invocation -> {
+            long messageId = invocation.getArgument(0);
+            ChatMessageWrite write = saved.get(messageId);
+            return Optional.of(messageRow(messageId, write.getRoomId(), null, null, write.getMessageType(),
+                    write.getContent()));
+        });
+        when(rooms.findSummaries(null, 20L, null)).thenReturn(List.of(roomRow(20L, PARTNER, Map.of())));
+        when(rooms.findSummaries(null, 30L, null)).thenReturn(List.of(roomRow(30L, PARTNER, Map.of())));
+
+        service.handleWithdrawal(LEAVING);
+
+        // 닉네임은 users 행을 지우기 전에 읽고, 방 ID는 잠그지 않고 찾은 뒤 1:1 방 → GROUP 방(ID 순)으로 잠급니다.
+        // 참여자를 빼고 안내를 저장하는 일은 파일·메시지 잠금보다 먼저 합니다.
+        InOrder order = inOrder(users, rooms, participants, messages);
+        order.verify(users).findById(LEAVING);
+        order.verify(rooms).findGroupRoomIdsForWithdrawalNotice(LEAVING);
+        order.verify(rooms).findDirectRoomsOfLowUserForUpdate(LEAVING);
+        order.verify(rooms).findByIdForUpdate(20L);
+        order.verify(rooms).findByIdForUpdate(21L);
+        order.verify(rooms).findByIdForUpdate(30L);
+        order.verify(participants).delete(20L, LEAVING);
+        order.verify(messages).insert(any());
+        order.verify(participants).delete(21L, LEAVING);
+        order.verify(participants).delete(30L, LEAVING);
+        order.verify(messages).insert(any());
+        order.verify(messages).lockChatUploads(LEAVING);
+
+        ArgumentCaptor<ChatMessageWrite> writes = ArgumentCaptor.forClass(ChatMessageWrite.class);
+        verify(messages, org.mockito.Mockito.times(2)).insert(writes.capture());
+        assertThat(writes.getAllValues()).extracting(ChatMessageWrite::getRoomId).containsExactly(20L, 30L);
+        assertThat(writes.getAllValues()).allSatisfy(write -> {
+            assertThat(write.getMessageType()).isEqualTo(ChatMessageType.SYSTEM);
+            assertThat(write.getSenderId()).isNull();
+            assertThat(write.getContent()).isEqualTo("떠나는회원님이 탈퇴했습니다.");
+        });
+        verify(rooms).updateLastMessageId(20L, 400L);
+        verify(rooms).updateLastMessageId(30L, 401L);
+        verify(rooms, never()).deleteById(anyLong());
+        // 커밋 후: 안내를 방 구독자와 남은 참여자의 채팅 목록에 보냅니다.
+        List<ChatBroadcastEvent> notices = events.of(ChatBroadcastEvent.class).stream()
+                .filter(event -> event.getMessage() != null).toList();
+        assertThat(notices).extracting(ChatBroadcastEvent::getRoomId).containsExactly(20L, 30L);
+        assertThat(notices).allSatisfy(event -> {
+            assertThat(event.getMessage().getMessageType()).isEqualTo("SYSTEM");
+            assertThat(event.getRoomUpdates()).containsOnlyKeys(PARTNER);
         });
     }
 

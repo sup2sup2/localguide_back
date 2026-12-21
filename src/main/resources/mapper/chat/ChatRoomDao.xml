@@ -49,7 +49,8 @@
 
     <!--
         참여자 한 명 기준의 방 요약입니다.
-        - 미읽음 수: 내 읽음 위치(last_read_message_id) 뒤의 메시지 중 내가 보내지 않은 것(SYSTEM 포함)
+        - 미읽음 수: 내 읽음 위치(last_read_message_id) 뒤의 메시지 중 내가 보내지 않은 것(SYSTEM 포함, 나가기 안내 LEAVE 제외)
+        - 마지막 메시지: LEAVE를 뺀 가장 최근 메시지
         - 1:1 상대: user_low_id·user_high_id 중 내가 아닌 쪽. 상대가 방을 나가도 보이고, 탈퇴했으면 users 행이 없어 NULL
         - 정렬: 마지막 메시지(없으면 방 생성) 시각이 최근인 방부터
     -->
@@ -63,11 +64,13 @@
                 FROM chat_messages um
                 WHERE um.room_id = p.room_id
                   AND um.message_id &gt; COALESCE(p.last_read_message_id, 0)
+                  AND um.message_type &lt;&gt; 'LEAVE'
                   AND (um.sender_id IS NULL OR um.sender_id &lt;&gt; p.user_id)) AS unread_count
         FROM chat_participants p
         JOIN chat_rooms r ON r.room_id = p.room_id
         LEFT JOIN chat_messages lm
-               ON lm.message_id = (SELECT MAX(x.message_id) FROM chat_messages x WHERE x.room_id = p.room_id)
+               ON lm.message_id = (SELECT MAX(x.message_id) FROM chat_messages x
+                                   WHERE x.room_id = p.room_id AND x.message_type &lt;&gt; 'LEAVE')
         LEFT JOIN users su ON su.user_id = lm.sender_id
             <if test="withdrawnUserId != null">AND su.user_id &lt;&gt; #{withdrawnUserId}</if>
         LEFT JOIN users ou ON r.room_type = 'DIRECT'
@@ -99,6 +102,22 @@
         WHERE user_high_id = #{userId}
         ORDER BY room_id
         FOR UPDATE
+    </select>
+
+    <!--
+        탈퇴 안내를 남길 GROUP 방입니다. 그 회원이 참여 중인 GROUP 방 중 그 회원이 작성한 모집 글의 방은 뺍니다
+        (모임 전 글의 방에는 모집 취소 알림이 남음). 모집 글이 지워져 recruit_id가 NULL인 방은 넣습니다.
+        guide_recruits(F601 테이블)는 읽기만 합니다. 잠그지 않는 일반 SELECT이고, 호출한 쪽이 방 ID 순으로 방 행을 잠급니다.
+    -->
+    <select id="findGroupRoomIdsForWithdrawalNotice" resultType="long">
+        SELECT p.room_id
+        FROM chat_participants p
+        JOIN chat_rooms r ON r.room_id = p.room_id
+        LEFT JOIN guide_recruits g ON g.recruit_id = r.recruit_id
+        WHERE p.user_id = #{userId}
+          AND r.room_type = 'GROUP'
+          AND (g.user_id IS NULL OR g.user_id &lt;&gt; #{userId})
+        ORDER BY p.room_id
     </select>
 
     <!-- 메시지를 저장한 트랜잭션이 방 행을 배타 잠금한 채 부릅니다. -->

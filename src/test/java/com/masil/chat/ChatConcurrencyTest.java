@@ -393,7 +393,7 @@ class ChatConcurrencyTest {
         roomService.leave(b, group);
         assertThat(count("SELECT COUNT(*) FROM chat_rooms WHERE room_id = " + group)).isEqualTo(1);
         assertThat(count("SELECT COUNT(*) FROM chat_messages WHERE room_id = " + group
-                + " AND message_type = 'SYSTEM'")).isEqualTo(2);
+                + " AND message_type = 'LEAVE'")).isEqualTo(2);
         // 가이드 모집이 다시 참여자를 넣을 수 있습니다.
         assertThat(commands.addParticipant(group, a)).isTrue();
 
