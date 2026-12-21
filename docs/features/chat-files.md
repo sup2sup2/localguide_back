@@ -37,6 +37,13 @@
   - 삭제할 파일에 삭제 대기(`pending_delete_at`)를 표시해 바로 다운로드를 막습니다.
   - 트랜잭션이 커밋되면 디스크 파일을 지우고 `files` 행을 삭제합니다. 롤백되면 표시도 취소되고 아무것도 지우지 않습니다.
   - 디스크 삭제가 실패하면 행과 삭제 대기 표시를 남깁니다. `FileCleanupService.retryPendingDeletes`로 다시 정리하며, 이때 디스크에 파일이 없으면 삭제된 것으로 봅니다. 재시도를 자동으로 실행하는 스케줄러는 아직 없습니다.
+- **F701 나가기 안내**
+  - 채팅방(1:1·그룹)을 나가면 `"{닉네임}님이 나갔습니다."` 안내를 메시지 종류 `LEAVE`로 저장합니다. 사용자 API(`DELETE .../leave`)와 참여 신청 취소(`ChatRoomCommandService.leaveGroupRoom`) 모두 같습니다.
+  - `LEAVE`는 미읽음 수에 세지 않고, 채팅 목록의 마지막 메시지 미리보기와 정렬에도 쓰지 않습니다.
+  - 실시간으로는 방 채널(`/sub/chat/rooms/{roomId}`)로만 보내고, 목록 갱신 채널(`/sub/users/{userId}/chat-updates`)로는 보내지 않습니다. 이력 조회와 실시간 메시지의 `messageType`은 `SYSTEM`으로 보입니다.
+  - 상대가 탈퇴해 읽기 전용이 된 1:1 방에서 나갈 때는 남기지 않습니다. 상대도 이미 나간 1:1 방에서는 남기지만 받는 사람이 없습니다.
+- 새로 참여한 회원도 참여 전 메시지를 이력으로 볼 수 있습니다. 참여 전 메시지는 미읽음으로 세지 않습니다.
+- **F701 그룹방 탈퇴 안내**: 그룹방 회원이 탈퇴하면 남은 참여자에게 `"{닉네임}님이 탈퇴했습니다."` 시스템 메시지(`SYSTEM`)를 남기고 미읽음 수와 채팅 목록에 반영합니다. 탈퇴 회원이 작성한 모집 글의 그룹방은 제외합니다(`users.md` "회원 탈퇴 정책" 4번).
 - 회원 탈퇴 시 채팅 보존 예외(작성자 익명화, 1:1 방 읽기 전용)와 파일 삭제 규칙은 `users.md` "회원 탈퇴 정책"을 따릅니다.
   - 탈퇴 시 `markForDeletionByUploader`에는 `LOCAL_POST`만 넘깁니다. 탈퇴 회원의 `CHAT` 업로드는 `ChatWithdrawalService.handleWithdrawal`이 어떤 메시지에도 붙지 않은 파일만 골라 삭제 대기로 표시하고, 남는 메시지가 참조하는 첨부는 보존합니다.
 
@@ -55,7 +62,7 @@
 | `POST` | `/api/v1/chat/rooms/direct` | 회원 | 가이드에게 1:1 문의 채팅방 생성 또는 기존 방 조회 (`targetUserId`, `recruitId`). 없는 회원이나 없는 모집 글(숨김·취소된 글은 허용)이면 `404 NOT_FOUND` |
 | `GET` | `/api/v1/chat/rooms/{roomId}/messages` | 참여자 | 채팅방 메시지 이력 조회 (`cursor`, `size`) |
 | `PATCH` | `/api/v1/chat/rooms/{roomId}/read` | 참여자 | 마지막 읽은 메시지 위치(`lastReadMessageId`) 갱신 |
-| `DELETE` | `/api/v1/chat/rooms/{roomId}/leave` | 참여자 | 채팅방 나가기 (남은 회원이 없는 1:1 읽기전용 방이면 방·메시지 최종 삭제) |
+| `DELETE` | `/api/v1/chat/rooms/{roomId}/leave` | 참여자 | 채팅방 나가기. 읽기 전용이 아닌 방이면 `"{닉네임}님이 나갔습니다."` 안내를 남김(미읽음 수·목록 마지막 메시지에서 제외, 방 구독자에게만 실시간 전송, `messageType`은 `SYSTEM`). 남은 회원이 없는 1:1 읽기전용 방이면 방·메시지 최종 삭제 |
 | `POST` | `/api/v1/files` | 회원 | 이미지·파일 업로드. `multipart/form-data`로 `file`과 `domainType`(`LOCAL_POST`/`CHAT`)을 보냄. 확장자·용량 검증 후 로컬 저장. 응답 `data`: `{ fileId(문자열), domainType, originalName, contentType, fileSize }`. 오류: 빈 파일 `400 EMPTY_FILE`, 허용하지 않는 확장자 `400 UNSUPPORTED_FILE_TYPE`, 크기 초과 `413 PAYLOAD_TOO_LARGE`, `file` 파트 없음 `400 INVALID_REQUEST`, `domainType`이 없거나 잘못된 값 `400 INVALID_REQUEST`, `multipart/form-data`가 아님 `415 UNSUPPORTED_MEDIA_TYPE` |
 | `GET` | `/api/v1/files/{fileId}/download` | 권한 보유자 (비회원 호출 가능) | 권한 확인 후 파일 내용을 `Content-Disposition: attachment`(UTF-8 파일 이름)로 응답. `CHAT`은 업로더 본인과 첨부 메시지가 있는 방의 참여자, `LOCAL_POST`는 현재 업로더 본인만 받을 수 있고 공개 추천 이미지 권한은 추가 예정. 남의 파일·비회원·삭제 대기·없는 파일, DB 행은 있으나 디스크에 파일이 없음은 `404 FILE_NOT_FOUND` |
 
