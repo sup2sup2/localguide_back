@@ -168,6 +168,37 @@ class LocalPostApiTest {
         assertThat(send("GET", "/api/v1/courses/" + secondCourse, null, null).statusCode()).isEqualTo(200);
     }
 
+    @Test
+    void withdrawalRemovesPostPhotosFromDatabaseAndDisk() throws Exception {
+        long ownerId = newUser();
+        String owner = token(ownerId);
+        long postId = insertPost(ownerId, "PLACE", null);
+        long attached = upload(ownerId);
+        long unattached = upload(ownerId);
+        long chat = upload(ownerId, FileDomainType.CHAT);
+        long others = upload(newUser());
+        data(send("PUT", "/api/v1/local-posts/" + postId, owner, body("사진 글", "서울 종로구 사직로 1", attached)));
+        Path attachedPath = storedPath(attached);
+        Path unattachedPath = storedPath(unattached);
+        assertThat(attachedPath).exists();
+        assertThat(unattachedPath).exists();
+
+        assertThat(send("DELETE", "/api/v1/users/me", owner, null).statusCode()).isEqualTo(200);
+
+        // 글에 붙인 사진과 붙이지 않은 업로드 모두 행과 디스크 파일이 지워집니다.
+        assertThat(count("SELECT COUNT(*) FROM users WHERE user_id = " + ownerId)).isZero();
+        assertThat(count("SELECT COUNT(*) FROM local_posts WHERE post_id = " + postId)).isZero();
+        assertThat(count("SELECT COUNT(*) FROM files WHERE file_id IN (" + attached + "," + unattached + ")")).isZero();
+        assertThat(attachedPath).doesNotExist();
+        assertThat(unattachedPath).doesNotExist();
+
+        // 채팅 첨부와 남의 파일은 그대로 둡니다.
+        assertThat(storedPath(chat)).exists();
+        assertThat(storedPath(others)).exists();
+        assertThat(count("SELECT COUNT(*) FROM files WHERE pending_delete_at IS NULL AND file_id IN (" + chat + ","
+                + others + ")")).isEqualTo(2);
+    }
+
     private long insertPost(long userId, String postType, Long courseId) {
         jdbc.sql("""
                 INSERT INTO local_posts (user_id, region_code, post_type, content_type_id, course_id, title, content)
@@ -186,9 +217,18 @@ class LocalPostApiTest {
         return count("SELECT MAX(course_id) FROM travel_courses WHERE user_id = " + userId);
     }
 
+    private Path storedPath(long fileId) {
+        return UPLOAD_DIR.resolve(jdbc.sql("SELECT storage_path FROM files WHERE file_id = :id").param("id", fileId)
+                .query(String.class).single());
+    }
+
     private long upload(long userId) {
+        return upload(userId, FileDomainType.LOCAL_POST);
+    }
+
+    private long upload(long userId, FileDomainType domainType) {
         var file = new MockMultipartFile("file", "photo.png", "image/png", new byte[] {(byte) 0x89, 'P', 'N', 'G'});
-        long id = Long.parseLong(fileService.upload(userId, FileDomainType.LOCAL_POST, file).getFileId());
+        long id = Long.parseLong(fileService.upload(userId, domainType, file).getFileId());
         fileIds.add(id);
         return id;
     }
