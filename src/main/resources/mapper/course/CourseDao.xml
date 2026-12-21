@@ -44,14 +44,19 @@
         ORDER BY stop_order
     </select>
 
-    <!-- 숨김이 아닌 추천 글에 연결되어 있으면 공개입니다. 가이드 모집(F601)을 만들면 공개 모집 글 조건을 OR로 추가합니다. -->
+    <!-- 숨김이 아닌 추천 글이나 모집 글에 연결되어 있으면 공개입니다. -->
     <select id="hasPublicLink" resultType="boolean">
         SELECT EXISTS (SELECT 1 FROM local_posts WHERE course_id = #{courseId} AND is_hidden = 0)
+            OR EXISTS (SELECT 1 FROM guide_recruits WHERE course_id = #{courseId} AND is_hidden = 0)
     </select>
 
-    <!-- 숨김 글도 연결로 셉니다. 연결이 남아 있으면 코스를 지우지 않습니다(409). -->
+    <!--
+        숨김 글도 연결로 셉니다. 연결이 남아 있으면 코스를 지우지 않습니다(409).
+        취소한 모집 글은 고치거나 지울 수 없어 연결을 풀 방법이 없으므로 세지 않습니다. 코스를 지우면 FK로 연결이 풀립니다.
+    -->
     <select id="countLinkedPosts" resultType="int">
-        SELECT COUNT(*) FROM local_posts WHERE course_id = #{courseId}
+        SELECT (SELECT COUNT(*) FROM local_posts WHERE course_id = #{courseId})
+             + (SELECT COUNT(*) FROM guide_recruits WHERE course_id = #{courseId} AND status != 'CANCELED')
     </select>
 
     <update id="updateCourse">

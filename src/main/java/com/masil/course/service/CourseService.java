@@ -31,7 +31,7 @@ import tools.jackson.databind.ObjectMapper;
 
 /**
  * 여행 코스 저장·조회·수정·삭제(F201)입니다.
- * 작성자가 아니면 공개 연결(숨김이 아닌 추천 글)이 있을 때만 출발 시각을 뺀 상세를 볼 수 있고, 없으면 코스가 없는 것처럼 404입니다.
+ * 작성자가 아니면 공개 연결(숨김이 아닌 추천 글·모집 글)이 있을 때만 출발 시각을 뺀 상세를 볼 수 있고, 없으면 코스가 없는 것처럼 404입니다.
  */
 @Service
 @RequiredArgsConstructor
@@ -77,7 +77,7 @@ public class CourseService {
         return toResponse(courses.findCourse(courseId).orElseThrow(CourseService::notFound), true);
     }
 
-    /** 연결된 추천 글이 남아 있으면(숨김 글 포함) 지우지 않습니다. */
+    /** 연결된 추천 글이나 취소하지 않은 모집 글이 남아 있으면(숨김 글 포함) 지우지 않습니다. */
     @Transactional
     public void delete(long userId, long courseId) {
         lockOwnCourse(userId, courseId);
@@ -93,7 +93,7 @@ public class CourseService {
     }
 
     /**
-     * 추천 글에 연결할 코스가 본인 것인지 확인하고, 호출한 트랜잭션이 끝날 때까지 행을 잠급니다.
+     * 추천 글·모집 글에 연결할 코스가 본인 것인지 확인하고, 호출한 트랜잭션이 끝날 때까지 행을 잠급니다.
      * 그동안 코스가 지워지지 않습니다. 남의 코스는 수정·삭제와 같은 403·404입니다.
      */
     @Transactional

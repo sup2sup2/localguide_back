@@ -23,6 +23,7 @@ import com.masil.chat.service.ChatWithdrawalService;
 import com.masil.file.service.FileService;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
+import com.masil.guide.service.GuideRecruitService;
 import com.masil.localpost.service.LikeService;
 import com.masil.user.dao.UserDao;
 import com.masil.user.domain.User;
@@ -39,7 +40,7 @@ class UserServiceSignUpTest {
     void setUp() {
         dao = mock(UserDao.class);
         service = new UserService(dao, mock(FileService.class), mock(LikeService.class),
-                mock(ChatWithdrawalService.class));
+                mock(ChatWithdrawalService.class), mock(GuideRecruitService.class));
         // Behaves like the users table: a taken nickname is a unique-key violation, otherwise the row is stored.
         doAnswer(call -> {
             String nickname = call.getArgument(2);
