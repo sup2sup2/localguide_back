@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.masil.localpost.dao.LocalPostDao">
+    <sql id="postColumns">
+        p.post_id, p.user_id, p.region_code, p.post_type, p.content_type_id, p.course_id, p.place_source,
+        p.external_place_id, p.place_name, p.address, p.lat, p.lng, p.title, p.content, p.like_count,
+        p.is_hidden AS hidden, p.created_at, p.updated_at
+    </sql>
+
+    <select id="findPost" resultType="com.masil.localpost.dto.LocalPostRow">
+        SELECT <include refid="postColumns"/>, u.nickname,
+               CONCAT_WS(' ', r.sido_name, r.sigungu_name) AS region_name
+        FROM local_posts p
+        JOIN users u ON u.user_id = p.user_id
+        JOIN regions r ON r.region_code = p.region_code
+        WHERE p.post_id = #{postId}
+    </select>
+
+    <!-- 수정·삭제는 글 행만 잠그고 시작합니다. 닉네임·지역 이름은 채우지 않습니다. -->
+    <select id="findPostForUpdate" resultType="com.masil.localpost.dto.LocalPostRow">
+        SELECT <include refid="postColumns"/>
+        FROM local_posts p
+        WHERE p.post_id = #{postId}
+        FOR UPDATE
+    </select>
+
+    <!-- 작성자, 지역, post_type은 바꾸지 않습니다. -->
+    <update id="updatePost">
+        UPDATE local_posts
+        SET content_type_id = #{post.contentTypeId}, course_id = #{post.courseId},
+            place_source = #{post.placeSource}, external_place_id = #{post.externalPlaceId},
+            place_name = #{post.placeName}, address = #{post.address}, lat = #{post.lat}, lng = #{post.lng},
+            title = #{post.title}, content = #{post.content}, updated_at = CURRENT_TIMESTAMP
+        WHERE post_id = #{postId}
+    </update>
+
+    <!-- 사진 연결은 FK(ON DELETE CASCADE)로 함께 지워집니다. 파일은 서비스에서 먼저 삭제 대기로 표시합니다. -->
+    <delete id="deletePost">
+        DELETE FROM local_posts WHERE post_id = #{postId}
+    </delete>
+
+    <select id="findImageFileIds" resultType="long">
+        SELECT file_id FROM local_post_images WHERE post_id = #{postId} ORDER BY sort_order
+    </select>
+
+    <select id="existsImageOfOtherPost" resultType="boolean">
+        SELECT EXISTS (
+            SELECT 1 FROM local_post_images
+            WHERE post_id &lt;&gt; #{postId} AND file_id IN
+            <foreach collection="fileIds" item="fileId" open="(" separator="," close=")">#{fileId}</foreach>
+        )
+    </select>
+
+    <delete id="deleteImages">
+        DELETE FROM local_post_images WHERE post_id = #{postId}
+    </delete>
+
+    <!-- 목록 순서가 사진 순서(1부터)입니다. -->
+    <insert id="insertImages">
+        INSERT INTO local_post_images (post_id, file_id, sort_order)
+        VALUES
+        <foreach collection="fileIds" item="fileId" index="index" separator=",">
+            (#{postId}, #{fileId}, #{index} + 1)
+        </foreach>
+    </insert>
+</mapper>

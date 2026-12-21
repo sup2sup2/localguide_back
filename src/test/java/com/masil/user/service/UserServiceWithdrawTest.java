@@ -1,0 +1,63 @@
+package com.masil.user.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
+
+import java.util.Optional;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import com.masil.file.domain.FileDomainType;
+import com.masil.file.service.FileService;
+import com.masil.global.exception.BusinessException;
+import com.masil.global.exception.ErrorCode;
+import com.masil.user.dao.UserDao;
+import com.masil.user.domain.User;
+
+class UserServiceWithdrawTest {
+    private static final long USER_ID = 7L;
+
+    private UserDao dao;
+    private FileService files;
+    private UserService service;
+
+    @BeforeEach
+    void setUp() {
+        dao = mock(UserDao.class);
+        files = mock(FileService.class);
+        service = new UserService(dao, files);
+    }
+
+    @Test
+    void marksLocalPostFilesBeforeDeletingLockedUser() {
+        when(dao.findByIdForUpdate(USER_ID)).thenReturn(Optional.of(
+                new User(USER_ID, "KAKAO", "kakao-7", "탈퇴회원", "USER", null, null, null, null)));
+
+        service.withdraw(USER_ID);
+
+        // 회원 행을 지우면 uploader_id가 NULL이 되어 파일을 찾을 수 없으므로 순서가 중요합니다.
+        var order = inOrder(dao, files);
+        order.verify(dao).findByIdForUpdate(USER_ID);
+        order.verify(files).markForDeletionByUploader(USER_ID, FileDomainType.LOCAL_POST);
+        order.verify(dao).deleteById(USER_ID);
+        verifyNoMoreInteractions(files);
+    }
+
+    @Test
+    void missingUserIsUnauthorizedAndTouchesNothing() {
+        when(dao.findByIdForUpdate(USER_ID)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> service.withdraw(USER_ID)).isInstanceOfSatisfying(BusinessException.class,
+                ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.UNAUTHORIZED));
+        verifyNoInteractions(files);
+        verify(dao, never()).deleteById(USER_ID);
+    }
+}

@@ -175,7 +175,7 @@ ERD는 테이블과 외래 키 관계를 요약합니다. 가입 동의 시각, 
 
 | 테이블 | 주요 컬럼 및 제약 | 설명 |
 | --- | --- | --- |
-| `local_post_images` | `post_image_id`(PK), `post_id`(FK CASCADE), `file_id`(FK CASCADE), `sort_order`(INT, 1~10) | 추천 콘텐츠 첨부 사진 순서 관리 (최대 10장) |
+| `local_post_images` | `post_image_id`(PK), `post_id`(FK CASCADE), `file_id`(FK CASCADE), `sort_order`(INT, 1~10), `UK(post_id, sort_order)`, `UK(file_id)` | 추천 콘텐츠 첨부 사진 순서 관리 (최대 10장) |
 | `comments` | `comment_id`(PK), `post_id`(FK CASCADE), `user_id`(FK CASCADE), `parent_comment_id`(FK self CASCADE NULL), `content`(TEXT), `is_hidden`(TINYINT) | 댓글 및 1단계 대댓글 (부모 댓글의 `parent_comment_id`가 `NULL`일 때만 대댓글 허용) |
 | `likes` | `like_id`(PK), `post_id`(FK CASCADE), `user_id`(FK CASCADE), `UK(post_id, user_id)`, `created_at` | 회원당 1회 좋아요 중복 방지 |
 
