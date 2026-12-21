@@ -92,6 +92,15 @@ public class CourseService {
         return courses.findMine(userId);
     }
 
+    /**
+     * 추천 글에 연결할 코스가 본인 것인지 확인하고, 호출한 트랜잭션이 끝날 때까지 행을 잠급니다.
+     * 그동안 코스가 지워지지 않습니다. 남의 코스는 수정·삭제와 같은 403·404입니다.
+     */
+    @Transactional
+    public void requireOwn(long userId, long courseId) {
+        lockOwnCourse(userId, courseId);
+    }
+
     /** 남의 코스는 공개 중이면 403, 아니면 있다는 것도 알리지 않도록 404입니다. */
     private void lockOwnCourse(long userId, long courseId) {
         CourseRow course = courses.findCourseForUpdate(courseId).orElseThrow(CourseService::notFound);

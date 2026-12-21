@@ -19,6 +19,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DuplicateKeyException;
 
+import com.masil.file.service.FileService;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
 import com.masil.user.dao.UserDao;
@@ -35,7 +36,7 @@ class UserServiceSignUpTest {
     @BeforeEach
     void setUp() {
         dao = mock(UserDao.class);
-        service = new UserService(dao);
+        service = new UserService(dao, mock(FileService.class));
         // Behaves like the users table: a taken nickname is a unique-key violation, otherwise the row is stored.
         doAnswer(call -> {
             String nickname = call.getArgument(2);

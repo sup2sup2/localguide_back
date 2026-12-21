@@ -10,6 +10,11 @@
         WHERE s.spot_id = #{spotId} AND s.show_flag = 1
     </select>
 
+    <!-- 추천 글 장소의 지역 확인용입니다. 비노출로 바뀐 관광지를 쓴 글도 고칠 수 있도록 show_flag는 보지 않습니다. -->
+    <select id="findRegionCodeByContentId" resultType="string">
+        SELECT region_code FROM tour_spots WHERE content_id = #{contentId}
+    </select>
+
     <update id="updateOverviewIfEmpty">
         UPDATE tour_spots SET overview = #{overview}
         WHERE spot_id = #{spotId} AND show_flag = 1 AND overview IS NULL

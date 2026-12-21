@@ -14,6 +14,7 @@ public enum ErrorCode {
     INVALID_NICKNAME(HttpStatus.BAD_REQUEST, "INVALID_NICKNAME", "닉네임은 한글·영문·숫자 2~12자로 입력해 주세요."),
     EMPTY_FILE(HttpStatus.BAD_REQUEST, "EMPTY_FILE", "빈 파일은 올릴 수 없습니다."),
     UNSUPPORTED_FILE_TYPE(HttpStatus.BAD_REQUEST, "UNSUPPORTED_FILE_TYPE", "올릴 수 없는 파일 형식입니다. 허용된 확장자를 확인해 주세요."),
+    PLACE_REGION_MISMATCH(HttpStatus.BAD_REQUEST, "PLACE_REGION_MISMATCH", "글의 지역 안에 있는 장소만 추천할 수 있습니다."),
     REGION_MISMATCH(HttpStatus.BAD_REQUEST, "REGION_MISMATCH", "현재 위치가 선택한 인증 지역과 다릅니다."),
     UNAUTHORIZED(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "인증이 필요합니다."),
     INVALID_REFRESH_TOKEN(HttpStatus.UNAUTHORIZED, "INVALID_REFRESH_TOKEN", "리프레시 토큰이 없거나 유효하지 않습니다."),
