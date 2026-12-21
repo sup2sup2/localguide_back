@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -41,6 +42,7 @@ import com.masil.localpost.dto.LocalPostImageResponse;
 import com.masil.localpost.dto.LocalPostRequest;
 import com.masil.localpost.dto.LocalPostRow;
 import com.masil.localpost.dto.LocalPostUpdate;
+import com.masil.verification.service.LocalVerificationQueryService;
 
 import tools.jackson.databind.json.JsonMapper;
 
@@ -54,6 +56,7 @@ class LocalPostServiceTest {
     private CourseService courses;
     private FileService files;
     private TourSpotDao tourSpots;
+    private LocalVerificationQueryService verifications;
     private LocalPostService service;
 
     @BeforeEach
@@ -62,11 +65,81 @@ class LocalPostServiceTest {
         courses = mock(CourseService.class);
         files = mock(FileService.class);
         tourSpots = mock(TourSpotDao.class);
+        verifications = mock(LocalVerificationQueryService.class);
         RegionDao regions = mock(RegionDao.class);
         List<RegionRow> regionRows = List.of(region("11", "서울특별시", null, 1), region("11110", "서울특별시", "종로구", 2),
                 region("11140", "서울특별시", "중구", 2));
         when(regions.findAll()).thenReturn(regionRows);
-        service = new LocalPostService(posts, courses, files, tourSpots, regions);
+        service = new LocalPostService(posts, courses, files, tourSpots, regions, verifications);
+    }
+
+    // ---- 등록 ----
+
+    @Test
+    void createStoresPlacePostWithImagesInVerifiedRegion() {
+        givenInsertedId();
+
+        var created = service.create(OWNER, place(body -> {
+            newPost(body, "PLACE");
+            body.put("fileIds", List.of("4", "3"));
+        }));
+
+        assertThat(created.getPostId()).isEqualTo("100");
+        ArgumentCaptor<LocalPostUpdate> post = ArgumentCaptor.forClass(LocalPostUpdate.class);
+        var order = inOrder(verifications, posts, files);
+        order.verify(verifications).requireVerified(OWNER, "11110");
+        order.verify(posts).insertPost(eq(OWNER), eq("11110"), eq("PLACE"), post.capture());
+        order.verify(files).requireUsable(List.of(4L, 3L), OWNER, FileDomainType.LOCAL_POST);
+        order.verify(posts).insertImages(POST, List.of(4L, 3L));
+        assertThat(post.getValue().getTitle()).isEqualTo("골목 식당");
+        assertThat(post.getValue().getPlaceName()).isEqualTo("작은 식탁");
+    }
+
+    @Test
+    void createStoresCoursePostWithOwnCourse() {
+        givenInsertedId();
+
+        service.create(OWNER, course(body -> newPost(body, "COURSE")));
+
+        verify(courses).requireOwn(OWNER, COURSE);
+        ArgumentCaptor<LocalPostUpdate> post = ArgumentCaptor.forClass(LocalPostUpdate.class);
+        verify(posts).insertPost(eq(OWNER), eq("11110"), eq("COURSE"), post.capture());
+        assertThat(post.getValue().getContentTypeId()).isEqualTo(25);
+        assertThat(post.getValue().getCourseId()).isEqualTo(COURSE);
+        verifyNoInteractions(files);
+    }
+
+    @Test
+    void createRequiresVerificationOfTheRegion() {
+        doThrow(new BusinessException(ErrorCode.LOCAL_VERIFICATION_REQUIRED)).when(verifications)
+                .requireVerified(OWNER, "11110");
+
+        assertError(() -> service.create(OWNER, place(body -> newPost(body, "PLACE"))),
+                ErrorCode.LOCAL_VERIFICATION_REQUIRED);
+        verify(posts, never()).insertPost(anyLong(), any(), any(), any());
+        verifyNoInteractions(files);
+    }
+
+    @Test
+    void createRejectsInvalidRequestsAndPlacesOutsideTheRegion() {
+        List<Consumer<Map<String, Object>>> invalid = List.of(
+                body -> body.remove("regionCode"),
+                body -> body.remove("postType"),
+                body -> body.put("postType", "EVENT"),
+                body -> body.put("title", " "),
+                body -> body.remove("fileIds"));
+        for (Consumer<Map<String, Object>> change : invalid) {
+            assertError(() -> service.create(OWNER, place(body -> {
+                newPost(body, "PLACE");
+                change.accept(body);
+            })), ErrorCode.INVALID_REQUEST);
+        }
+        assertError(() -> service.create(OWNER, null), ErrorCode.INVALID_REQUEST);
+        assertError(() -> service.create(OWNER, place(body -> {
+            newPost(body, "PLACE");
+            placeOf(body).put("address", "서울 중구 세종대로 1");
+        })), ErrorCode.PLACE_REGION_MISMATCH);
+        verify(posts, never()).insertPost(anyLong(), any(), any(), any());
     }
 
     // ---- 조회 ----
@@ -200,6 +273,7 @@ class LocalPostServiceTest {
                 body -> body.put("content", ""),
                 body -> body.put("content", "가".repeat(LocalPostService.MAX_CONTENT_LENGTH + 1)),
                 body -> body.put("postType", "COURSE"),
+                body -> body.put("regionCode", "11140"),
                 body -> body.put("courseId", COURSE),
                 body -> body.put("contentTypeId", 25),
                 body -> body.remove("contentTypeId"),
@@ -252,6 +326,19 @@ class LocalPostServiceTest {
     }
 
     // ---- 도우미 ----
+
+    /** MyBatis가 넣은 글의 ID를 채우는 동작을 흉내 냅니다. */
+    private void givenInsertedId() {
+        doAnswer(call -> {
+            ReflectionTestUtils.setField(call.<Object>getArgument(3), "postId", POST);
+            return null;
+        }).when(posts).insertPost(anyLong(), any(), any(), any());
+    }
+
+    private static void newPost(Map<String, Object> body, String postType) {
+        body.put("postType", postType);
+        body.put("regionCode", "11110");
+    }
 
     private void givenPost(String postType, boolean hidden) {
         LocalPostRow row = new LocalPostRow();

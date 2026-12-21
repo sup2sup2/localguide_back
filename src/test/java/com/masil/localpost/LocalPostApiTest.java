@@ -1,6 +1,8 @@
 package com.masil.localpost;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 
 import java.io.IOException;
 import java.net.URI;
@@ -27,16 +29,20 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import com.masil.auth.service.AuthService;
 import com.masil.file.domain.FileDomainType;
 import com.masil.file.service.FileService;
+import com.masil.global.exception.BusinessException;
+import com.masil.global.exception.ErrorCode;
 import com.masil.user.service.UserService;
+import com.masil.verification.service.LocalVerificationQueryService;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-/** 추천 글 상세·수정·삭제를 실제 서버·MySQL로 돌려 봅니다. 테스트 DB(MASIL_DB_PORT=23306)에서만 돌립니다. */
+/** 추천 글 등록·상세·수정·삭제를 실제 서버·MySQL로 돌려 봅니다. 테스트 DB(MASIL_DB_PORT=23306)에서만 돌립니다. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties =
         "masil.auth.jwt-secret=YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXphYmNkZWY=")
 @ActiveProfiles("local")
@@ -64,6 +70,10 @@ class LocalPostApiTest {
     @Autowired
     ObjectMapper json;
 
+    /** 인증 저장은 F301 테스트에서 확인하므로, 여기서는 인증 여부만 정해 줍니다. */
+    @MockitoBean
+    LocalVerificationQueryService verifications;
+
     private final HttpClient http = HttpClient.newHttpClient();
     private final List<Long> userIds = new ArrayList<>();
     private final List<Long> fileIds = new ArrayList<>();
@@ -87,6 +97,52 @@ class LocalPostApiTest {
                 Files.deleteIfExists(path);
             }
         }
+    }
+
+    @Test
+    void verifiedLocalCreatesPlaceAndCoursePosts() throws Exception {
+        String path = "/api/v1/local-posts";
+        long ownerId = newUser();
+        String owner = token(ownerId);
+        long first = upload(ownerId);
+        long second = upload(ownerId);
+
+        // 장소 추천을 등록하면 상세와 통합 목록에 바로 보입니다.
+        String place = withRegion(body("새 글", "서울 종로구 사직로 1", second, first));
+        String postId = data(send("POST", path, owner, place)).path("postId").asString();
+        JsonNode detail = data(send("GET", path + "/" + postId, null, null));
+        assertThat(detail.path("title").asString()).isEqualTo("새 글");
+        assertThat(detail.path("regionCode").asString()).isEqualTo("11110");
+        assertThat(detail.path("place").path("placeName").asString()).isEqualTo("작은 식탁");
+        assertThat(detail.path("likeCount").asInt()).isZero();
+        assertThat(imageIds(detail)).containsExactly(Long.toString(second), Long.toString(first));
+        JsonNode list = data(send("GET", "/api/v1/contents?source=LOCAL&sigunguCode=11110&sidoCode=11", null, null));
+        assertThat(list.path("content").path(0).path("id").asString()).isEqualTo(postId);
+
+        // 코스 추천을 등록하면 연결한 코스가 공개됩니다.
+        long courseId = insertCourse(ownerId, "내 코스");
+        assertError(send("GET", "/api/v1/courses/" + courseId, null, null), 404, "NOT_FOUND");
+        String course = "{\"postType\":\"COURSE\",\"regionCode\":\"11110\",\"title\":\"코스 글\",\"content\":\"본문\",\"courseId\":\"%d\"}";
+        String coursePostId = data(send("POST", path, owner, course.formatted(courseId))).path("postId").asString();
+        detail = data(send("GET", path + "/" + coursePostId, null, null));
+        assertThat(detail.path("contentTypeId").asInt()).isEqualTo(25);
+        assertThat(detail.path("course").path("title").asString()).isEqualTo("내 코스");
+        assertThat(send("GET", "/api/v1/courses/" + courseId, null, null).statusCode()).isEqualTo(200);
+
+        // 실패하면 글이 남지 않습니다. 마지막 요청은 글을 넣은 뒤 사진 검사에서 실패합니다.
+        String other = token(newUser());
+        long otherId = userIds.getLast();
+        doThrow(new BusinessException(ErrorCode.LOCAL_VERIFICATION_REQUIRED)).when(verifications)
+                .requireVerified(eq(otherId), eq("11110"));
+        assertError(send("POST", path, null, place), 401, "UNAUTHORIZED");
+        assertError(send("POST", path, other, withRegion(body("미인증", "서울 종로구 사직로 1"))), 403,
+                "LOCAL_VERIFICATION_REQUIRED");
+        assertError(send("POST", path, owner, withRegion(body("다른 지역", "부산 영도구 전망로 24"))), 400,
+                "PLACE_REGION_MISMATCH");
+        assertError(send("POST", path, owner, body("지역 없음", "서울 종로구 사직로 1")), 400, "INVALID_REQUEST");
+        assertError(send("POST", path, owner, place), 400, "INVALID_REQUEST");
+        assertThat(count("SELECT COUNT(*) FROM local_posts WHERE user_id = " + ownerId)).isEqualTo(2);
+        assertThat(count("SELECT COUNT(*) FROM local_posts WHERE user_id = " + otherId)).isZero();
     }
 
     @Test
@@ -240,6 +296,10 @@ class LocalPostApiTest {
                           "lat":37.573,"lng":126.979},
                  "fileIds":%s}
                 """.formatted(title, address, java.util.Arrays.toString(images));
+    }
+
+    private static String withRegion(String body) {
+        return body.replaceFirst("\\{", "{\"regionCode\":\"11110\",");
     }
 
     private static List<String> imageIds(JsonNode post) {
