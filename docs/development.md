@@ -7,6 +7,11 @@
 - 의존성 설치 명령은 따로 없습니다. mvnw가 첫 실행 때 내려받습니다.
 - 개발 DB(MySQL 8.4, 포트 13306) 생성과 STS에서 프로젝트를 여는 방법은 README "로컬 실행"을 따릅니다.
 
+### API 키와 `.env`
+- API 키와 비밀값은 OS 환경 변수나 프로젝트 루트의 `.env`(git 추적 안 함)에 둡니다. 둘 다 있으면 환경 변수가 우선합니다.
+- 형식과 주의 사항(따옴표·백슬래시·작업 폴더)은 README "API 키와 `.env`"에 있습니다.
+- 에이전트는 `.env`를 읽거나 고치지 않습니다(AGENTS.md › 금지·주의).
+
 ### STS에 Lombok 설치
 - Maven 빌드는 Lombok을 자동으로 처리하지만, STS는 Lombok을 따로 설치해야 합니다. 설치하지 않으면 `@RequiredArgsConstructor`로 만든 생성자나 `log` 변수를 찾지 못해 STS에서만 오류가 납니다.
 - Maven 저장소의 `lombok-*.jar`를 실행(`java -jar lombok-버전.jar`)해 STS 설치 경로를 지정한 뒤 STS를 재시작합니다.
