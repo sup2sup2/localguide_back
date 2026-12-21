@@ -20,6 +20,7 @@ import com.masil.file.domain.FileDomainType;
 import com.masil.file.service.FileService;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
+import com.masil.guide.service.GuideRecruitService;
 import com.masil.localpost.service.LikeService;
 import com.masil.user.dao.UserDao;
 import com.masil.user.domain.User;
@@ -31,6 +32,7 @@ class UserServiceWithdrawTest {
     private FileService files;
     private LikeService likes;
     private ChatWithdrawalService chats;
+    private GuideRecruitService recruits;
     private UserService service;
 
     @BeforeEach
@@ -39,7 +41,8 @@ class UserServiceWithdrawTest {
         files = mock(FileService.class);
         likes = mock(LikeService.class);
         chats = mock(ChatWithdrawalService.class);
-        service = new UserService(dao, files, likes, chats);
+        recruits = mock(GuideRecruitService.class);
+        service = new UserService(dao, files, likes, chats, recruits);
     }
 
     @Test
@@ -50,7 +53,9 @@ class UserServiceWithdrawTest {
         service.withdraw(USER_ID);
 
         // 회원 행을 지우면 파일의 uploader_id는 NULL이 되고 좋아요는 함께 지워져 찾을 수 없으므로 순서가 중요합니다.
-        var order = inOrder(dao, files, likes, chats);
+        var order = inOrder(dao, files, likes, chats, recruits);
+        // 모집 취소 알림은 채팅방을 잠그므로 채팅 정리보다 먼저 합니다.
+        order.verify(recruits).notifyWithdrawal(USER_ID);
         // 채팅 정리를 회원 행 잠금보다 먼저 불러야 상대가 1:1 방을 여는 요청과 교착하지 않습니다.
         order.verify(chats).handleWithdrawal(USER_ID);
         order.verify(dao).findByIdForUpdate(USER_ID);

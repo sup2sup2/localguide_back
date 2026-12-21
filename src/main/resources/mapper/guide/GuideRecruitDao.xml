@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.masil.guide.dao.GuideRecruitDao">
+    <!-- 모임 일시가 지난 OPEN 글은 마감으로 봅니다. 저장된 값은 바꾸지 않습니다. -->
+    <sql id="status">CASE WHEN g.status = 'OPEN' AND g.meeting_at &lt;= #{now} THEN 'CLOSED' ELSE g.status END</sql>
+
+    <sql id="columns">
+        g.recruit_id, g.user_id, g.region_code, g.course_id, g.title, g.description, g.meeting_at, g.meeting_place,
+        g.max_participants, g.fee_amount, <include refid="status"/> AS status, g.is_hidden AS hidden,
+        g.created_at, g.updated_at
+    </sql>
+
+    <sql id="selectItem">
+        SELECT CAST(g.recruit_id AS CHAR) AS recruit_id, u.nickname, g.region_code,
+               CONCAT_WS(' ', r.sido_name, r.sigungu_name) AS region_name, g.title, g.meeting_at, g.meeting_place,
+               g.max_participants,
+               (SELECT COUNT(*) FROM guide_applications a
+                WHERE a.recruit_id = g.recruit_id AND a.status = 'APPROVED') AS approved_count,
+               g.fee_amount, <include refid="status"/> AS status, g.is_hidden AS hidden, g.created_at
+        FROM guide_recruits g
+        JOIN users u ON u.user_id = g.user_id
+        JOIN regions r ON r.region_code = g.region_code
+    </sql>
+
+    <sql id="listFilter">
+        WHERE g.is_hidden = 0
+        <if test="condition.sigunguCode != null">AND g.region_code = #{condition.sigunguCode}</if>
+        <if test="condition.sigunguCode == null and condition.sidoCode != null">
+            AND g.region_code LIKE CONCAT(#{condition.sidoCode}, '%')
+        </if>
+        <if test="condition.status != null">AND <include refid="status"/> = #{condition.status}</if>
+    </sql>
+
+    <insert id="insertRecruit" useGeneratedKeys="true" keyProperty="recruit.recruitId" keyColumn="recruit_id">
+        INSERT INTO guide_recruits (user_id, region_code, course_id, title, description, meeting_at, meeting_place,
+                                    max_participants, fee_amount)
+        VALUES (#{userId}, #{regionCode}, #{recruit.courseId}, #{recruit.title}, #{recruit.description},
+                #{recruit.meetingAt}, #{recruit.meetingPlace}, #{recruit.maxParticipants}, #{recruit.feeAmount})
+    </insert>
+
+    <select id="findRecruits" resultType="com.masil.guide.dto.GuideRecruitItem">
+        <include refid="selectItem"/>
+        <include refid="listFilter"/>
+        ORDER BY g.created_at DESC, g.recruit_id DESC
+        LIMIT #{condition.size} OFFSET #{condition.offset}
+    </select>
+
+    <!-- now는 상태 조건이 없으면 쓰이지 않습니다. -->
+    <select id="countRecruits" resultType="long">
+        SELECT COUNT(*) FROM guide_recruits g
+        <include refid="listFilter"/>
+    </select>
+
+    <select id="findMine" resultType="com.masil.guide.dto.GuideRecruitItem">
+        <include refid="selectItem"/>
+        WHERE g.user_id = #{userId}
+        ORDER BY g.created_at DESC, g.recruit_id DESC
+    </select>
+
+    <select id="findRecruit" resultType="com.masil.guide.dto.GuideRecruitRow">
+        SELECT <include refid="columns"/>, u.nickname, CONCAT_WS(' ', r.sido_name, r.sigungu_name) AS region_name
+        FROM guide_recruits g
+        JOIN users u ON u.user_id = g.user_id
+        JOIN regions r ON r.region_code = g.region_code
+        WHERE g.recruit_id = #{recruitId}
+    </select>
+
+    <!-- 모집 글과 그 신청을 바꾸는 요청은 모두 모집 글 행을 먼저 잠가 차례로 처리합니다. -->
+    <select id="findRecruitForUpdate" resultType="com.masil.guide.dto.GuideRecruitRow">
+        SELECT <include refid="columns"/> FROM guide_recruits g WHERE g.recruit_id = #{recruitId} FOR UPDATE
+    </select>
+
+    <!-- 탈퇴할 때 취소를 알릴 글입니다. 이미 취소했거나 모임이 지난 글은 뺍니다. -->
+    <select id="findUpcomingIdsByUserForUpdate" resultType="long">
+        SELECT recruit_id FROM guide_recruits
+        WHERE user_id = #{userId} AND status IN ('OPEN', 'CLOSED') AND meeting_at > #{now}
+        ORDER BY recruit_id
+        FOR UPDATE
+    </select>
+
+    <update id="updateRecruit">
+        UPDATE guide_recruits
+        SET course_id = #{recruit.courseId}, title = #{recruit.title}, description = #{recruit.description},
+            meeting_at = #{recruit.meetingAt}, meeting_place = #{recruit.meetingPlace},
+            max_participants = #{recruit.maxParticipants}, fee_amount = #{recruit.feeAmount},
+            updated_at = CURRENT_TIMESTAMP
+        WHERE recruit_id = #{recruitId}
+    </update>
+
+    <update id="updateStatus">
+        UPDATE guide_recruits SET status = #{status}, updated_at = CURRENT_TIMESTAMP WHERE recruit_id = #{recruitId}
+    </update>
+</mapper>

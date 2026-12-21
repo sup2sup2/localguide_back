@@ -18,6 +18,10 @@ import com.masil.auth.support.RefreshTokenCookie;
 import com.masil.course.dto.MyCourseResponse;
 import com.masil.course.service.CourseService;
 import com.masil.global.web.ApiResponse;
+import com.masil.guide.dto.GuideRecruitItem;
+import com.masil.guide.dto.MyGuideApplicationResponse;
+import com.masil.guide.service.GuideApplicationService;
+import com.masil.guide.service.GuideRecruitService;
 import com.masil.user.dto.MyPostResponse;
 import com.masil.user.dto.NicknameCheckResponse;
 import com.masil.user.dto.NicknameRequest;
@@ -33,6 +37,8 @@ import lombok.RequiredArgsConstructor;
 public class UserController {
     private final UserService userService;
     private final CourseService courseService;
+    private final GuideRecruitService recruitService;
+    private final GuideApplicationService applicationService;
     private final RefreshTokenCookie refreshCookie;
 
     @GetMapping("/me")
@@ -60,6 +66,16 @@ public class UserController {
     @GetMapping("/me/courses")
     public ApiResponse<List<MyCourseResponse>> getMyCourses(@AuthenticationPrincipal Jwt jwt) {
         return ApiResponse.ok(courseService.findMine(userId(jwt)));
+    }
+
+    @GetMapping("/me/recruits")
+    public ApiResponse<List<GuideRecruitItem>> getMyRecruits(@AuthenticationPrincipal Jwt jwt) {
+        return ApiResponse.ok(recruitService.findMine(userId(jwt)));
+    }
+
+    @GetMapping("/me/applications")
+    public ApiResponse<List<MyGuideApplicationResponse>> getMyApplications(@AuthenticationPrincipal Jwt jwt) {
+        return ApiResponse.ok(applicationService.findMine(userId(jwt)));
     }
 
     @GetMapping("/me/withdrawal-preview")

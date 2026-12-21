@@ -72,7 +72,8 @@ class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/health", "/api/health/**", "/api/v1/contents",
                                 "/api/v1/tour-spots/*", "/api/v1/regions/sido", "/api/v1/regions/sigungu",
                                 "/api/v1/auth/providers", "/api/v1/courses/*", "/api/v1/files/*/download",
-                                "/api/v1/local-posts/*", "/api/v1/local-posts/*/comments").permitAll()
+                                "/api/v1/local-posts/*", "/api/v1/local-posts/*/comments",
+                                "/api/v1/guide-recruits", "/api/v1/guide-recruits/*").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/auth/refresh", "/api/v1/auth/logout",
                                 "/api/v1/auth/agreements").permitAll()
                         .requestMatchers("/api/v1/admin/**").hasRole("ADMIN")

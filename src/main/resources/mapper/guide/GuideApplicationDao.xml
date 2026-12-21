@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.masil.guide.dao.GuideApplicationDao">
+    <sql id="selectApplication">
+        SELECT a.application_id, a.recruit_id, a.user_id, u.nickname, a.message, a.status, a.created_at
+        FROM guide_applications a
+        JOIN users u ON u.user_id = a.user_id
+    </sql>
+
+    <insert id="insertApplication">
+        INSERT INTO guide_applications (recruit_id, user_id, message) VALUES (#{recruitId}, #{userId}, #{message})
+    </insert>
+
+    <!-- 취소한 신청을 다시 대기로 돌립니다. -->
+    <update id="reapply">
+        UPDATE guide_applications
+        SET status = 'PENDING', message = #{message}, updated_at = CURRENT_TIMESTAMP
+        WHERE application_id = #{applicationId}
+    </update>
+
+    <update id="updateStatus">
+        UPDATE guide_applications SET status = #{status}, updated_at = CURRENT_TIMESTAMP
+        WHERE application_id = #{applicationId}
+    </update>
+
+    <select id="findById" resultType="com.masil.guide.dto.GuideApplicationRow">
+        <include refid="selectApplication"/> WHERE a.application_id = #{applicationId}
+    </select>
+
+    <select id="findByUser" resultType="com.masil.guide.dto.GuideApplicationRow">
+        <include refid="selectApplication"/> WHERE a.recruit_id = #{recruitId} AND a.user_id = #{userId}
+    </select>
+
+    <select id="findByRecruit" resultType="com.masil.guide.dto.GuideApplicationRow">
+        <include refid="selectApplication"/> WHERE a.recruit_id = #{recruitId} ORDER BY a.application_id
+    </select>
+
+    <select id="countApproved" resultType="int">
+        SELECT COUNT(*) FROM guide_applications WHERE recruit_id = #{recruitId} AND status = 'APPROVED'
+    </select>
+
+    <!-- 모임 일시가 지난 OPEN 글은 마감으로 봅니다(GuideRecruitDao의 status와 같은 규칙). -->
+    <select id="findMine" resultType="com.masil.guide.dto.MyGuideApplicationResponse">
+        SELECT CAST(a.application_id AS CHAR) AS application_id, CAST(g.recruit_id AS CHAR) AS recruit_id, g.title,
+               CONCAT_WS(' ', r.sido_name, r.sigungu_name) AS region_name, g.meeting_at,
+               CASE WHEN g.status = 'OPEN' AND g.meeting_at &lt;= #{now} THEN 'CLOSED' ELSE g.status END
+                   AS recruit_status,
+               a.status, a.created_at
+        FROM guide_applications a
+        JOIN guide_recruits g ON g.recruit_id = a.recruit_id
+        JOIN regions r ON r.region_code = g.region_code
+        WHERE a.user_id = #{userId}
+        ORDER BY a.created_at DESC, a.application_id DESC
+    </select>
+</mapper>

@@ -15,6 +15,7 @@ import com.masil.file.domain.FileDomainType;
 import com.masil.file.service.FileService;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
+import com.masil.guide.service.GuideRecruitService;
 import com.masil.localpost.service.LikeService;
 import com.masil.user.dao.UserDao;
 import com.masil.user.domain.User;
@@ -37,6 +38,7 @@ public class UserService {
     private final FileService files;
     private final LikeService likes;
     private final ChatWithdrawalService chats;
+    private final GuideRecruitService recruits;
 
     /** 소셜 계정으로 가입한 회원을 찾습니다. provider는 OAuth registration id입니다. */
     public Optional<User> findBySocial(String registrationId, String providerUserId) {
@@ -116,15 +118,18 @@ public class UserService {
     }
 
     /**
-     * 회원을 지우면 local_posts·comments·travel_courses·refresh_tokens는 FK(ON DELETE CASCADE)로 함께 지워집니다.
+     * 회원을 지우면 local_posts·comments·travel_courses·guide_recruits·guide_applications·refresh_tokens는
+     * FK(ON DELETE CASCADE)로 함께 지워집니다.
      * 누른 좋아요는 남는 글의 like_count와 맞도록 먼저 취소합니다.
      * 추천 글 사진은 글에 붙이지 않은 업로드까지 삭제 대기로 표시하고, 커밋되면 디스크에서도 지웁니다.
+     * 모임 전인 모집 글은 지우기 전에 연결된 채팅방에 취소를 알립니다. 채팅방을 잠그므로 채팅 정리보다 먼저 부릅니다.
      * 채팅방과 메시지는 남기고, 1:1 방은 읽기 전용으로 바꿉니다. 채팅 첨부(CHAT)는 남는 메시지에 붙지 않은 것만 지웁니다.
      * 채팅 정리는 회원 행을 잠그기 전에 불러야 합니다. 순서가 반대면 같은 순간에 상대가 1:1 방을 열 때 교착이 납니다.
      * 그다음 회원 행을 잠가, 탈퇴 중에 새 추천 글 사진이 올라와 주인 없이 남지 않게 합니다.
      */
     @Transactional
     public void withdraw(long userId) {
+        recruits.notifyWithdrawal(userId);
         chats.handleWithdrawal(userId);
         users.findByIdForUpdate(userId).orElseThrow(() -> new BusinessException(ErrorCode.UNAUTHORIZED));
         files.markForDeletionByUploader(userId, FileDomainType.LOCAL_POST);
