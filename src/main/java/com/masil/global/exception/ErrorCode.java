@@ -40,8 +40,13 @@ public enum ErrorCode {
     RECRUIT_EDIT_RESTRICTED(HttpStatus.CONFLICT, "RECRUIT_EDIT_RESTRICTED", "승인된 참여자가 있어 모임 일시·장소·참가비를 바꾸거나 정원을 승인 인원보다 줄일 수 없습니다."),
     ALREADY_APPLIED(HttpStatus.CONFLICT, "ALREADY_APPLIED", "이미 신청한 모집입니다."),
     APPLICATION_NOT_PENDING(HttpStatus.CONFLICT, "APPLICATION_NOT_PENDING", "이미 처리되었거나 취소된 신청입니다."),
+    PAYMENT_NOT_ALLOWED(HttpStatus.CONFLICT, "PAYMENT_NOT_ALLOWED", "결제할 수 있는 신청이 아닙니다. 승인된 신청인지, 참가비가 있는 모집인지 확인해 주세요."),
+    ALREADY_PAID(HttpStatus.CONFLICT, "ALREADY_PAID", "이미 결제한 신청입니다."),
+    PAYMENT_IN_PROGRESS(HttpStatus.CONFLICT, "PAYMENT_IN_PROGRESS", "결제 결과를 확인하고 있습니다. 잠시 후 결제 내역을 확인해 주세요."),
+    PAYMENT_REJECTED(HttpStatus.CONFLICT, "PAYMENT_REJECTED", "결제가 승인되지 않았습니다. 카드 상태를 확인하거나 다른 결제 수단으로 다시 시도해 주세요."),
     CHAT_ROOM_READ_ONLY(HttpStatus.CONFLICT, "CHAT_ROOM_READ_ONLY", "읽기 전용 채팅방에는 메시지를 보낼 수 없습니다."),
     TMAP_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "TMAP_UNAVAILABLE", "지도 서비스를 지금 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."),
+    PAYMENT_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "PAYMENT_UNAVAILABLE", "결제 서비스를 지금 사용할 수 없습니다. 이미 결제했다면 잠시 후 결제 내역을 확인해 주세요."),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "서버 오류가 발생했습니다.");
 
     private final HttpStatus status;

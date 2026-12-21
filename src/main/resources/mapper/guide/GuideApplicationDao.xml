@@ -1,8 +1,13 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.masil.guide.dao.GuideApplicationDao">
+    <!-- 취소했다가 다시 신청하면 결제가 여러 건일 수 있어 가장 최근 것만 봅니다. -->
+    <sql id="paymentStatus">(SELECT p.status FROM payments p WHERE p.application_id = a.application_id
+                ORDER BY p.payment_id DESC LIMIT 1) AS payment_status</sql>
+
     <sql id="selectApplication">
-        SELECT a.application_id, a.recruit_id, a.user_id, u.nickname, a.message, a.status, a.created_at
+        SELECT a.application_id, a.recruit_id, a.user_id, u.nickname, a.message, a.status, a.created_at,
+               <include refid="paymentStatus"/>
         FROM guide_applications a
         JOIN users u ON u.user_id = a.user_id
     </sql>
@@ -42,10 +47,10 @@
     <!-- 모임 일시가 지난 OPEN 글은 마감으로 봅니다(GuideRecruitDao의 status와 같은 규칙). -->
     <select id="findMine" resultType="com.masil.guide.dto.MyGuideApplicationResponse">
         SELECT CAST(a.application_id AS CHAR) AS application_id, CAST(g.recruit_id AS CHAR) AS recruit_id, g.title,
-               CONCAT_WS(' ', r.sido_name, r.sigungu_name) AS region_name, g.meeting_at,
+               CONCAT_WS(' ', r.sido_name, r.sigungu_name) AS region_name, g.meeting_at, g.fee_amount,
                CASE WHEN g.status = 'OPEN' AND g.meeting_at &lt;= #{now} THEN 'CLOSED' ELSE g.status END
                    AS recruit_status,
-               a.status, a.created_at
+               a.status, <include refid="paymentStatus"/>, a.created_at
         FROM guide_applications a
         JOIN guide_recruits g ON g.recruit_id = a.recruit_id
         JOIN regions r ON r.region_code = g.region_code

@@ -9,13 +9,14 @@ Masil의 관광 정보·현지인 추천 조회와 회원 API를 제공하는 Sp
 | F101 관광 정보·추천 조회 | 통합 목록(12건 고정, `page` 1~1000), 최신순·이름순·좋아요순, 관광지 상세 조회와 설명 캐시 |
 | F102 검색·필터 | 출처(`ALL`·`TOUR`·`LOCAL`), 법정동 시/도·시/군/구 코드, 콘텐츠 유형 8종, 제목·주소 키워드 검색 |
 | F103 회원 관리 | 소셜 로그인 후 가입, 닉네임 중복 확인·변경, 탈퇴 전 삭제 건수 조회, 회원·추천 글·로그인 세션 삭제 |
-| F104 마이페이지 API | 내 정보, 내 추천 콘텐츠, 내 여행 코스, 내 모집 글, 내 참여 신청 조회. 현지인 인증과 그 밖의 활동 목록은 각 기능과 연동 예정 |
+| F104 마이페이지 API | 내 정보, 내 추천 콘텐츠, 내 여행 코스, 내 모집 글, 내 참여 신청, 내 결제 내역, 내 정산 내역 조회. 현지인 인증과 그 밖의 활동 목록은 각 기능과 연동 예정 |
 | F105 로그인 작업본 | 카카오·구글 OAuth 진입과 콜백, 신규 사용자 가입 동의(`POST /api/v1/auth/agreements`), JWT 발급·갱신·로그아웃. 모의 OAuth로 검증했으며 실제 제공자 연동은 검증하지 않음 |
 | F201 여행 코스 | 코스·경유지(최대 10개) 저장·상세·수정·삭제, 작성자·공개 연결 기준 조회 권한, 연결 글이 있으면 삭제 거부. TMAP 장소 검색, 방문 순서 추천, 경로·구간별 이동시간 조회 |
 | F301 현지인 동네 인증 | GPS 좌표를 TMAP 역지오코딩으로 시/군/구에 맞춰 인증(회원당 1개 지역, 90일), 좌표는 저장하지 않음. `GET /api/v1/local-verifications/me`, `POST /api/v1/local-verifications`. 다른 기능은 `LocalVerificationQueryService`로 인증 여부를 확인 |
 | F401 현지인 추천 글 | 인증한 지역의 장소·코스 추천 등록, 상세 조회, 작성자의 수정(사진 최대 10장)·삭제 |
 | F501 댓글·좋아요 | 추천 글의 댓글·1단계 대댓글 작성·목록·삭제, 좋아요 토글과 좋아요 수 동기화 |
 | F601 가이드 모집 | 인증한 지역의 모집 글 등록·목록·상세·수정·마감·취소, 참여 신청·취소, 신청 승인(정원 확인)·거절. 승인하면 그룹 채팅방에 초대하고, 취소·탈퇴하면 연결된 채팅방에 알림 |
+| F602 참가비 결제 | 승인된 신청의 참가비를 토스페이먼츠 테스트 결제로 결제, 신청·모집 취소와 탈퇴 시 전액 환불, 응답을 받지 못한 결제·환불의 자동 마무리, 모임 3일 뒤 수수료 10%를 뺀 모의 정산(송금 없음). 가짜 토스 서버로 검증했으며 실제 토스 테스트 키로는 검증하지 않음 |
 | F701 실시간 채팅 | 1:1 문의방 생성·재사용(두 회원·모집 글당 하나), 그룹방·시스템 메시지(가이드 모집 연동용 `ChatRoomCommandService`), 메시지 이력(최신순 커서), 미읽음 수·읽음 위치, 나가기, STOMP(`/ws-stomp`) 실시간 전송·이미지/파일 첨부, 탈퇴 시 1:1 방 읽기 전용(`ChatWithdrawalService`) |
 | F801 파일 저장 | 이미지·파일 업로드(`domainType`별 확장자, 파일당 10MB), 업로더 본인·채팅방 참여자(`CHAT`)·공개 추천 글의 사진(`LOCAL_POST`, 비회원 포함) 다운로드, 삭제 대기 표시 후 디스크·행 정리 |
 | F1001-A TourAPI 최초 적재 | 전국 8개 콘텐츠 유형 목록을 `tour_spots`에 한 번 적재(실행 방법은 아래 TourAPI 항목), 실행 이력은 `tour_sync_logs`. 테스트 DB에서 약 5만 건 적재를 확인함 |
@@ -53,7 +54,7 @@ $env:SPRING_PROFILES_ACTIVE = 'local'
 
 ### API 키와 `.env`
 
-`TMAP_APP_KEY`, `TOUR_API_KEY`, `KAKAO_CLIENT_ID`·`KAKAO_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`, `MASIL_JWT_SECRET` 같은 키는 OS 환경 변수로 설정하거나, 프로젝트 루트(`pom.xml`이 있는 폴더)의 `.env`에 `KEY=value` 형식으로 한 줄씩 적습니다.
+`TMAP_APP_KEY`, `TOUR_API_KEY`, `KAKAO_CLIENT_ID`·`KAKAO_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`, `TOSS_CLIENT_KEY`·`TOSS_SECRET_KEY`, `MASIL_JWT_SECRET` 같은 키는 OS 환경 변수로 설정하거나, 프로젝트 루트(`pom.xml`이 있는 폴더)의 `.env`에 `KEY=value` 형식으로 한 줄씩 적습니다.
 
 ```properties
 TMAP_APP_KEY=발급받은-앱키
@@ -65,7 +66,7 @@ TOUR_API_KEY=발급받은-디코딩-키
 - properties 형식이라 값에 따옴표를 쓰지 않습니다(따옴표도 값이 됩니다). 백슬래시는 이스케이프 문자이므로 Windows 경로는 `/`나 `\\`로 씁니다. 앞에 `export `를 붙이지 않습니다.
 - `.env`는 실행한 작업 폴더에서 찾습니다. 프로젝트 루트에서 실행하고, STS 실행 구성의 작업 폴더도 프로젝트 루트로 둡니다.
 - `@SpringBootTest` 통합 테스트도 같은 `.env`를 읽습니다.
-- `.env` 값은 `application*.yaml`에 `${KEY}`로 적힌 키(`TMAP_APP_KEY`, `TOUR_API_KEY`, `KAKAO_*`, `GOOGLE_*`, `MASIL_JWT_SECRET`, `MASIL_FILE_UPLOAD_DIR`, `MASIL_DB_PORT`, `MASIL_DB_PASSWORD`)에만 쓰입니다. `SPRING_PROFILES_ACTIVE`, `MASIL_TOURAPI_INITIALLOAD`, `MASIL_RUN_MYSQL_TESTS`는 `.env`에 넣으면 무시되므로 OS 환경 변수(`$env:...`)로 설정합니다. 통합 테스트는 OS 환경 변수 `MASIL_DB_PORT`와 `MASIL_RUN_MYSQL_TESTS`가 있을 때만 실행되므로, `MASIL_DB_PORT`를 `.env`에만 넣으면 통합 테스트는 건너뜁니다.
+- `.env` 값은 `application*.yaml`에 `${KEY}`로 적힌 키(`TMAP_APP_KEY`, `TOUR_API_KEY`, `KAKAO_*`, `GOOGLE_*`, `TOSS_*`, `MASIL_JWT_SECRET`, `MASIL_FILE_UPLOAD_DIR`, `MASIL_DB_PORT`, `MASIL_DB_PASSWORD`)에만 쓰입니다. `SPRING_PROFILES_ACTIVE`, `MASIL_TOURAPI_INITIALLOAD`, `MASIL_RUN_MYSQL_TESTS`는 `.env`에 넣으면 무시되므로 OS 환경 변수(`$env:...`)로 설정합니다. 통합 테스트는 OS 환경 변수 `MASIL_DB_PORT`와 `MASIL_RUN_MYSQL_TESTS`가 있을 때만 실행되므로, `MASIL_DB_PORT`를 `.env`에만 넣으면 통합 테스트는 건너뜁니다.
 
 | 확인할 API | 설명 |
 | --- | --- |
@@ -84,10 +85,11 @@ TOUR_API_KEY=발급받은-디코딩-키
 - 추천 글은 `GET`·`PUT`·`DELETE /api/v1/local-posts/{postId}`로 조회·수정·삭제합니다. 수정은 글 전체를 바꾸며, 장소 추천은 `title`·`content`·`contentTypeId`·`place`·`fileIds`를, 코스 추천은 `title`·`content`·`courseId`를 보냅니다. `fileIds`에서 빠진 사진은 파일까지 지워지고, 사진이 없으면 빈 배열을 보냅니다(생략하면 `400`). 글에 붙은 사진은 비회원도 받을 수 있고, 숨김 글의 사진은 작성자만 받을 수 있습니다.
 - 댓글은 `GET`·`POST /api/v1/local-posts/{postId}/comments`로 조회·작성하고 `DELETE /api/v1/comments/{commentId}`로 지웁니다. 내용은 1,000자까지이고, `parentCommentId`를 보내면 대댓글입니다. 대댓글에는 답글을 달 수 없습니다(`INVALID_REQUEST`). 목록은 작성 순서이고 대댓글은 각 댓글의 `replies`에 담습니다. 댓글을 지우면 대댓글도 함께 지워지고, 숨김 댓글은 작성자에게만 보입니다.
 - 좋아요는 `POST /api/v1/local-posts/{postId}/likes`를 부를 때마다 누르기와 취소가 바뀌며, 바뀐 `liked`와 `likeCount`를 돌려줍니다. 추천 글 상세의 `liked`는 보는 회원이 눌렀는지입니다.
-- 가이드 모집 글은 `POST /api/v1/guide-recruits`로 등록하고 `recruitId`를 받습니다. `regionCode`(시/군/구 5자리, 그 지역의 현지인 인증 필요), `title`, `description`, `meetingAt`(미래 시각), `meetingPlace`, `maxParticipants`(1~100), `feeAmount`(표시 전용, 생략하면 0), `courseId`(내 코스, 생략 가능)를 보냅니다. `PUT /api/v1/guide-recruits/{recruitId}`는 지역을 뺀 전체를 바꿉니다. 승인된 참여자가 있으면 일시·장소·참가비를 바꾸거나 정원을 승인 인원보다 줄일 수 없습니다(`RECRUIT_EDIT_RESTRICTED`).
+- 가이드 모집 글은 `POST /api/v1/guide-recruits`로 등록하고 `recruitId`를 받습니다. `regionCode`(시/군/구 5자리, 그 지역의 현지인 인증 필요), `title`, `description`, `meetingAt`(미래 시각), `meetingPlace`, `maxParticipants`(1~100), `feeAmount`(참가비, 생략하면 0), `courseId`(내 코스, 생략 가능)를 보냅니다. `PUT /api/v1/guide-recruits/{recruitId}`는 지역을 뺀 전체를 바꿉니다. 승인된 참여자가 있으면 일시·장소·참가비를 바꾸거나 정원을 승인 인원보다 줄일 수 없습니다(`RECRUIT_EDIT_RESTRICTED`).
 - 모집 글 목록은 `GET /api/v1/guide-recruits?regionCode=&status=&page=&size=`입니다. `regionCode`는 시/도 2자리나 시/군/구 5자리, `size`는 기본 12·최대 50이고 최신순입니다. `status`는 `OPEN`·`CLOSED`·`CANCELED`이며, 모임 일시가 지난 글은 저장된 값과 관계없이 `CLOSED`로 보입니다. 마감은 `PATCH .../{recruitId}/close`, 취소는 `PATCH .../{recruitId}/cancel`이고 되돌릴 수 없습니다.
 - 참여 신청은 `POST /api/v1/guide-recruits/{recruitId}/applications`(`message` 500자까지, 생략 가능), 내 신청 취소는 `DELETE .../applications/me`, 작성자의 신청자 목록은 `GET .../applications`입니다. 스스로 취소한 신청은 다시 신청할 수 있고, 거절된 신청은 다시 할 수 없습니다(`ALREADY_APPLIED`).
 - 작성자는 `PATCH /api/v1/guide-applications/{applicationId}/approve`·`reject`로 신청을 처리합니다. 마감한 뒤에도 모임 전까지 처리할 수 있습니다. 첫 승인 때 그룹 채팅방을 만들고, 승인된 회원이 신청을 취소하면 그 방에서도 나갑니다. 정원이 차도 글은 자동으로 마감되지 않고, 새 신청과 승인이 `RECRUIT_FULL`(409)이 됩니다.
+- 참가비 결제는 승인된 신청의 `applicationId`를 `POST /api/v1/payments`로 보내 `orderId`·`orderName`·`amount`·`clientKey`를 받고, 토스 결제창이 끝난 뒤 받은 `paymentKey`·`orderId`·`amount`를 `POST /api/v1/payments/confirm`으로 보내면 끝납니다. 같은 승인 요청을 다시 보내도 한 번만 결제됩니다. 환불은 신청 취소·모집 취소·탈퇴가 함께 합니다. 가이드의 정산 내역은 `GET /api/v1/users/me/settlements`입니다. 순서와 상태는 `docs/features/payments.md`에 있습니다.
 - 회원 탈퇴(`DELETE /api/v1/users/me`)는 회원의 추천 글, 댓글, 좋아요(남는 글의 좋아요 수도 줄임), 여행 코스, 가이드 모집 글과 참여 신청, 로그인 세션(refresh token)과 추천 글용 업로드 사진(글에 붙이지 않은 것 포함)을 함께 삭제합니다. 모임 전인 모집 글에 연결된 채팅방에는 지우기 전에 "모집이 취소되었습니다"를 남깁니다. 채팅방과 메시지는 남기고 1:1 방은 읽기 전용으로 바꾸며, 채팅 첨부(`CHAT`)는 남는 메시지에 붙지 않은 것만 지웁니다. 삭제 건수는 `GET /api/v1/users/me/withdrawal-preview`로 미리 확인합니다. (기능 문서에는 없는 보조 API입니다.)
 - `POST /api/v1/auth/refresh`는 한 번에 하나만 보내야 합니다. 여러 탭을 포함해 갱신 요청을 직렬화하지 않으면 동시 갱신이 refresh token 재사용으로 판정되어 해당 로그인 세션 전체가 폐기되고 401이 반환됩니다.
 - 리버스 프록시 뒤에서 실행할 때는 프록시가 내부 주소(사설 대역·루프백)에서 접속하고 `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port`를 보내야 합니다. 프록시는 클라이언트가 보낸 같은 이름의 헤더를 지우고 자기 값으로 덮어써야 합니다. 이 값으로 refresh·logout·agreements의 Origin 검사와 OAuth `redirect_uri`가 공개 주소를 기준으로 동작합니다.
@@ -112,6 +114,7 @@ TOUR_API_KEY=발급받은-디코딩-키
   - 순서 추천 응답은 `stopOrder`(보낸 `stops`의 0부터 시작하는 위치를 추천 순서로 나열)와 그 순서의 `route`입니다. 경로를 따로 조회하지 않아도 됩니다.
   - 경로의 `legs`는 방문 순서대로 경유지 수 + 1개이고 마지막이 도착지까지의 구간입니다. `routePolyline`은 `[경도, 위도]` 쌍이며 최대 5,000개로 솎아 줍니다. 긴 코스는 응답에 20초 가까이 걸릴 수 있습니다.
   - 무료 한도는 하루에 순서 추천 50건, 경로 100건(경유지가 없는 경로와 장소 검색은 별도)이고 넘으면 차단됩니다. 그래서 같은 요청의 결과를 서버 메모리에 10분 보관합니다. 자동 테스트는 실제 TMAP을 부르지 않습니다.
+- **참가비 결제(F602)** — 토스페이먼츠 개발자센터의 "API 개별 연동 키" 중 테스트 키 두 개를 `TOSS_CLIENT_KEY`(`test_ck_...`)와 `TOSS_SECRET_KEY`(`test_sk_...`)에 설정합니다. 사업자 등록이나 계약 없이 가입만 하면 받을 수 있습니다. 없거나 실결제 키(`live_...`)면 주문과 승인이 `PAYMENT_UNAVAILABLE`(503)이고, 모집·신청은 그대로 됩니다. 결제위젯용 키(`test_gck_...`, `test_gsk_...`)는 주문번호 조회를 할 수 없어 쓰지 않습니다. 자동 테스트는 실제 토스를 부르지 않습니다.
 - **현지인 동네 인증(F301)** — `TMAP_APP_KEY`가 필요합니다. 없으면 `POST /api/v1/local-verifications`가 `TMAP_UNAVAILABLE`(503)이고, 인증 상태 조회는 그대로 됩니다. 실제 키로 서울 중구, 수원시 장안구, 광주 서구(`12240`), 세종 좌표가 맞는 시/군/구로 바뀌는 것을 확인했습니다. 현재 위치가 선택한 지역과 다르면 `REGION_MISMATCH`(400), 다른 기능이 쓸 `LocalVerificationQueryService.requireVerified`는 그 지역의 인증이 없거나 만료되면 `LOCAL_VERIFICATION_REQUIRED`(403)를 던집니다. 추천 글(F401)과 모집 글(F601) 등록에 연동했습니다.
 - **실시간 채팅(F701)** — 외부 키는 필요 없습니다. 서버 한 대의 메모리 브로커(simple broker)를 씁니다.
   - REST: `GET /api/v1/chat/rooms`(내 방 목록, 최근 활동순), `POST /api/v1/chat/rooms/direct`(`targetUserId`, `recruitId` 선택), `GET /api/v1/chat/rooms/{roomId}/messages?cursor=&size=`(최신순, `size` 기본 30·최대 100, 다음 페이지는 `nextCursor`), `PATCH /api/v1/chat/rooms/{roomId}/read`(`lastReadMessageId`, 앞으로만 이동), `DELETE /api/v1/chat/rooms/{roomId}/leave`. 방이 없거나 참여자가 아니면 `404 NOT_FOUND`입니다.
@@ -185,13 +188,18 @@ $env:MASIL_RUN_MYSQL_TESTS = 'true'
 | `DUPLICATE_NICKNAME` | 409 | 이미 사용 중인 닉네임 |
 | `NICKNAME_GENERATION_FAILED` | 409 | 가입 시 사용 가능한 닉네임을 만들지 못함 |
 | `COURSE_IN_USE` | 409 | 추천 글이나 취소하지 않은 모집 글(숨김 글 포함)에 연결된 코스 삭제 시도 |
-| `RECRUIT_NOT_OPEN` | 409 | 마감·취소했거나 모임 일시가 지난 모집에 신청·마감·취소·승인·거절, 취소한 모집 글 수정 |
+| `RECRUIT_NOT_OPEN` | 409 | 마감·취소했거나 모임 일시가 지난 모집에 신청·마감·취소·승인·거절·결제, 취소한 모집 글 수정 |
 | `RECRUIT_FULL` | 409 | 승인 인원이 정원에 도달한 모집에 신청하거나 승인 |
 | `RECRUIT_EDIT_RESTRICTED` | 409 | 승인된 참여자가 있는 모집의 일시·장소·참가비를 바꾸거나 정원을 승인 인원보다 줄임 |
 | `ALREADY_APPLIED` | 409 | 이미 신청했거나 거절된 모집에 다시 신청 |
 | `APPLICATION_NOT_PENDING` | 409 | 이미 승인·거절되었거나 신청자가 취소한 신청을 승인·거절 |
+| `PAYMENT_NOT_ALLOWED` | 409 | 승인되지 않은 신청이나 참가비가 없는 모집을 결제 |
+| `ALREADY_PAID` | 409 | 이미 결제한 신청의 주문을 다시 만듦 |
+| `PAYMENT_IN_PROGRESS` | 409 | 앞선 결제의 결과를 확인하는 중 |
+| `PAYMENT_REJECTED` | 409 | 토스가 승인하지 않음(한도 초과, 인증 만료 등). 돈은 나가지 않았고 새 주문으로 다시 결제 |
 | `CHAT_ROOM_READ_ONLY` | 409 | 상대가 탈퇴해 읽기 전용이 된 1:1 채팅방에 메시지 전송(STOMP `/user/queue/errors`로 받음) |
 | `TMAP_UNAVAILABLE` | 503 | TMAP 키 없음·한도 초과·시간 초과·알 수 없는 응답 |
+| `PAYMENT_UNAVAILABLE` | 503 | 토스 테스트 키 없음·시간 초과·알 수 없는 응답. 승인 요청이었다면 결과는 서버가 나중에 확정 |
 | `INTERNAL_ERROR` | 500 | 처리되지 않은 서버 오류 |
 
 ## 커밋 메시지
