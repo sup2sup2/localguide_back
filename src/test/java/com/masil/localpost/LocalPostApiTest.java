@@ -1,6 +1,7 @@
 package com.masil.localpost;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
 
 import java.io.IOException;
 import java.net.URI;
@@ -10,6 +11,8 @@ import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -299,7 +302,9 @@ class LocalPostApiTest {
         assertThat(list.path(0).path("commentId").asString()).isEqualTo(first);
         assertThat(list.path(0).path("content").asString()).isEqualTo("첫 댓글");
         assertThat(list.path(0).path("nickname").asString()).startsWith("추천회원");
-        assertThat(list.path(0).path("createdAt").asString()).isNotBlank();
+        // DB 서버가 UTC여도 작성 시각은 한국 시간입니다.
+        assertThat(LocalDateTime.parse(list.path(0).path("createdAt").asString()))
+                .isCloseTo(LocalDateTime.now(ZoneId.of("Asia/Seoul")), within(1, ChronoUnit.MINUTES));
         assertThat(list.path(0).path("deletable").asBoolean()).isTrue();
         assertThat(list.path(0).path("parentCommentId").isNull()).isTrue();
         assertThat(list.path(0).path("replies").path(0).path("commentId").asString()).isEqualTo(reply);

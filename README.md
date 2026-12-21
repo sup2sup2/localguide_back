@@ -47,6 +47,7 @@ $env:SPRING_PROFILES_ACTIVE = 'local'
 - `mvnw.cmd -v`에서 Maven이 Java 21을 사용하는지 확인합니다. 다른 버전이면 `JAVA_HOME`을 JDK 21 설치 경로로 설정합니다. macOS와 Linux에서는 `SPRING_PROFILES_ACTIVE=local ./mvnw spring-boot:run`으로 실행합니다.
 - STS에서는 **File → Import → Maven → Existing Maven Projects**에서 `pom.xml`이 있는 폴더를 선택합니다. `MasilApplication` 실행 구성에서 JDK 21을 선택하고 **Program arguments**에 `--spring.profiles.active=local`을 추가합니다.
 - 설치형 MySQL을 쓴다면 `masil` DB와 접근 계정을 만든 뒤 `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`를 설정합니다. Docker에서 호스트 포트를 바꿨다면 `MASIL_DB_PORT`도 같은 값으로 설정합니다.
+- `local` 프로필은 DB 연결의 시간대를 한국 시간(`+09:00`)으로 맞춥니다. `SPRING_DATASOURCE_URL`을 직접 설정할 때는 주소 끝에 `?connectionTimeZone=%2B09:00&forceConnectionTimeZoneToSession=true`를 붙입니다. 빠뜨리면 DB 시간대가 UTC일 때 작성 시각이 9시간 이르게 저장됩니다.
 - 업로드 파일은 `MASIL_FILE_UPLOAD_DIR`(기본 `./uploads`) 폴더 아래에 저장합니다.
 - `local` 프로필을 시작하면 Flyway가 테이블을 만들고 개발용 샘플을 넣습니다. 외부 API 키 없이 샘플을 확인할 수 있습니다.
 
