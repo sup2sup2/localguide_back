@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -36,7 +37,7 @@ import com.masil.user.service.UserService;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
-/** 추천 글 상세·수정·삭제를 실제 서버·MySQL로 돌려 봅니다. 테스트 DB(MASIL_DB_PORT=23306)에서만 돌립니다. */
+/** 추천 글 등록·상세·수정·삭제와 댓글·좋아요를 실제 서버·MySQL로 돌려 봅니다. 테스트 DB(MASIL_DB_PORT=23306)에서만 돌립니다. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties =
         "masil.auth.jwt-secret=YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXphYmNkZWY=")
 @ActiveProfiles("local")
@@ -67,6 +68,7 @@ class LocalPostApiTest {
     private final HttpClient http = HttpClient.newHttpClient();
     private final List<Long> userIds = new ArrayList<>();
     private final List<Long> fileIds = new ArrayList<>();
+    private final List<Long> roomIds = new ArrayList<>();
 
     @DynamicPropertySource
     static void uploadDir(DynamicPropertyRegistry registry) {
@@ -75,7 +77,8 @@ class LocalPostApiTest {
 
     @AfterEach
     void cleanUp() {
-        // 글·코스·사진 연결은 회원을 지울 때 함께 지워지고, 파일 행은 남으므로 따로 지웁니다.
+        // 글·코스·사진 연결은 회원을 지울 때 함께 지워지고, 채팅방과 파일 행은 남으므로 따로 지웁니다.
+        roomIds.forEach(id -> jdbc.sql("DELETE FROM chat_rooms WHERE room_id = :id").param("id", id).update());
         fileIds.forEach(id -> jdbc.sql("DELETE FROM files WHERE file_id = :id").param("id", id).update());
         userIds.forEach(id -> jdbc.sql("DELETE FROM users WHERE user_id = :id").param("id", id).update());
     }
@@ -87,6 +90,55 @@ class LocalPostApiTest {
                 Files.deleteIfExists(path);
             }
         }
+    }
+
+    @Test
+    void verifiedLocalCreatesPlaceAndCoursePosts() throws Exception {
+        String path = "/api/v1/local-posts";
+        long ownerId = newUser();
+        String owner = token(ownerId);
+        verifyRegion(ownerId, "11110", LocalDateTime.now().plusDays(1));
+        long first = upload(ownerId);
+        long second = upload(ownerId);
+
+        // 장소 추천을 등록하면 상세와 통합 목록에 바로 보입니다.
+        String place = withRegion(body("새 글", "서울 종로구 사직로 1", second, first));
+        String postId = data(send("POST", path, owner, place)).path("postId").asString();
+        JsonNode detail = data(send("GET", path + "/" + postId, null, null));
+        assertThat(detail.path("title").asString()).isEqualTo("새 글");
+        assertThat(detail.path("regionCode").asString()).isEqualTo("11110");
+        assertThat(detail.path("place").path("placeName").asString()).isEqualTo("작은 식탁");
+        assertThat(detail.path("likeCount").asInt()).isZero();
+        assertThat(imageIds(detail)).containsExactly(Long.toString(second), Long.toString(first));
+        JsonNode list = data(send("GET", "/api/v1/contents?source=LOCAL&sigunguCode=11110&sidoCode=11", null, null));
+        assertThat(list.path("content").path(0).path("id").asString()).isEqualTo(postId);
+
+        // 코스 추천을 등록하면 연결한 코스가 공개됩니다.
+        long courseId = insertCourse(ownerId, "내 코스");
+        assertError(send("GET", "/api/v1/courses/" + courseId, null, null), 404, "NOT_FOUND");
+        String course = "{\"postType\":\"COURSE\",\"regionCode\":\"11110\",\"title\":\"코스 글\",\"content\":\"본문\",\"courseId\":\"%d\"}";
+        String coursePostId = data(send("POST", path, owner, course.formatted(courseId))).path("postId").asString();
+        detail = data(send("GET", path + "/" + coursePostId, null, null));
+        assertThat(detail.path("contentTypeId").asInt()).isEqualTo(25);
+        assertThat(detail.path("course").path("title").asString()).isEqualTo("내 코스");
+        assertThat(send("GET", "/api/v1/courses/" + courseId, null, null).statusCode()).isEqualTo(200);
+
+        // 실패하면 글이 남지 않습니다. 마지막 요청은 글을 넣은 뒤 사진 검사에서 실패합니다.
+        String other = token(newUser());
+        long otherId = userIds.getLast();
+        assertError(send("POST", path, null, place), 401, "UNAUTHORIZED");
+        String unverified = withRegion(body("미인증", "서울 종로구 사직로 1"));
+        assertError(send("POST", path, other, unverified), 403, "LOCAL_VERIFICATION_REQUIRED");
+        verifyRegion(otherId, "11140", LocalDateTime.now().plusDays(1));
+        assertError(send("POST", path, other, unverified), 403, "LOCAL_VERIFICATION_REQUIRED");
+        verifyRegion(otherId, "11110", LocalDateTime.now().minusMinutes(1));
+        assertError(send("POST", path, other, unverified), 403, "LOCAL_VERIFICATION_REQUIRED");
+        assertError(send("POST", path, owner, withRegion(body("다른 지역", "부산 영도구 전망로 24"))), 400,
+                "PLACE_REGION_MISMATCH");
+        assertError(send("POST", path, owner, body("지역 없음", "서울 종로구 사직로 1")), 400, "INVALID_REQUEST");
+        assertError(send("POST", path, owner, place), 400, "INVALID_REQUEST");
+        assertThat(count("SELECT COUNT(*) FROM local_posts WHERE user_id = " + ownerId)).isEqualTo(2);
+        assertThat(count("SELECT COUNT(*) FROM local_posts WHERE user_id = " + otherId)).isZero();
     }
 
     @Test
@@ -169,14 +221,23 @@ class LocalPostApiTest {
     }
 
     @Test
-    void withdrawalRemovesPostPhotosFromDatabaseAndDisk() throws Exception {
+    void withdrawalRemovesPhotosAndKeepsSentChatAttachments() throws Exception {
         long ownerId = newUser();
         String owner = token(ownerId);
         long postId = insertPost(ownerId, "PLACE", null);
         long attached = upload(ownerId);
         long unattached = upload(ownerId);
-        long chat = upload(ownerId, FileDomainType.CHAT);
-        long others = upload(newUser());
+        long unsentChat = upload(ownerId, FileDomainType.CHAT);
+        long sentChat = upload(ownerId, FileDomainType.CHAT);
+        long partnerId = newUser();
+        long others = upload(partnerId);
+        String partner = token(partnerId);
+        String roomId = data(send("POST", "/api/v1/chat/rooms/direct", partner,
+                "{\"targetUserId\":\"" + ownerId + "\"}")).path("roomId").asString();
+        roomIds.add(Long.parseLong(roomId));
+        jdbc.sql("INSERT INTO chat_messages (room_id, sender_id, message_type, file_id) VALUES (:room, :sender, 'IMAGE', :file)")
+                .param("room", roomId).param("sender", ownerId).param("file", sentChat).update();
+        Path unsentChatPath = storedPath(unsentChat);
         data(send("PUT", "/api/v1/local-posts/" + postId, owner, body("사진 글", "서울 종로구 사직로 1", attached)));
         Path attachedPath = storedPath(attached);
         Path unattachedPath = storedPath(unattached);
@@ -192,11 +253,141 @@ class LocalPostApiTest {
         assertThat(attachedPath).doesNotExist();
         assertThat(unattachedPath).doesNotExist();
 
-        // 채팅 첨부와 남의 파일은 그대로 둡니다.
-        assertThat(storedPath(chat)).exists();
+        // 보내지 않은 채팅 첨부는 지우고, 1:1 방은 메시지·첨부를 남긴 채 읽기 전용이 됩니다. 남의 파일은 그대로입니다.
+        assertThat(count("SELECT COUNT(*) FROM files WHERE file_id = " + unsentChat)).isZero();
+        assertThat(unsentChatPath).doesNotExist();
+        JsonNode room = data(send("GET", "/api/v1/chat/rooms", partner, null)).path(0);
+        assertThat(room.path("roomId").asString()).isEqualTo(roomId);
+        assertThat(room.path("readOnly").asBoolean()).isTrue();
+        assertThat(count("SELECT COUNT(*) FROM chat_messages WHERE sender_id IS NULL AND room_id = " + roomId)).isEqualTo(1);
+        assertThat(storedPath(sentChat)).exists();
         assertThat(storedPath(others)).exists();
-        assertThat(count("SELECT COUNT(*) FROM files WHERE pending_delete_at IS NULL AND file_id IN (" + chat + ","
+        assertThat(count("SELECT COUNT(*) FROM files WHERE pending_delete_at IS NULL AND file_id IN (" + sentChat + ","
                 + others + ")")).isEqualTo(2);
+    }
+
+    @Test
+    void commentsAndRepliesLifecycle() throws Exception {
+        long ownerId = newUser();
+        long writerId = newUser();
+        String owner = token(ownerId);
+        String writer = token(writerId);
+        long postId = insertPost(ownerId, "PLACE", null);
+        long otherPostId = insertPost(ownerId, "PLACE", null);
+        String path = "/api/v1/local-posts/" + postId + "/comments";
+
+        String first = comment(path, writer, "첫 댓글", null);
+        String second = comment(path, owner, "둘째 댓글", null);
+        String reply = comment(path, owner, "고마워요", first);
+        String ownReply = comment(path, writer, "내 답글", second);
+
+        JsonNode list = data(send("GET", path, writer, null));
+        assertThat(list.size()).isEqualTo(2);
+        assertThat(list.path(0).path("commentId").asString()).isEqualTo(first);
+        assertThat(list.path(0).path("content").asString()).isEqualTo("첫 댓글");
+        assertThat(list.path(0).path("nickname").asString()).startsWith("추천회원");
+        assertThat(list.path(0).path("createdAt").asString()).isNotBlank();
+        assertThat(list.path(0).path("deletable").asBoolean()).isTrue();
+        assertThat(list.path(0).path("parentCommentId").isNull()).isTrue();
+        assertThat(list.path(0).path("replies").path(0).path("commentId").asString()).isEqualTo(reply);
+        assertThat(list.path(0).path("replies").path(0).path("parentCommentId").asString()).isEqualTo(first);
+        assertThat(list.path(0).path("replies").path(0).path("deletable").asBoolean()).isFalse();
+
+        // 비회원도 볼 수 있지만 쓰거나 지울 수는 없습니다.
+        JsonNode anonymous = data(send("GET", path, null, null));
+        assertThat(anonymous.size()).isEqualTo(2);
+        assertThat(anonymous.path(0).path("deletable").asBoolean()).isFalse();
+        assertThat(anonymous.path(0).path("replies").size()).isEqualTo(1);
+
+        // 권한·검증
+        assertError(send("POST", path, null, commentBody("비회원", null)), 401, "UNAUTHORIZED");
+        assertError(send("POST", path, writer, commentBody(" ", null)), 400, "INVALID_REQUEST");
+        assertError(send("POST", path, writer, commentBody("대대댓글", reply)), 400, "INVALID_REQUEST");
+        assertError(send("POST", "/api/v1/local-posts/" + otherPostId + "/comments", writer,
+                commentBody("다른 글의 댓글에 답글", first)), 404, "NOT_FOUND");
+        assertError(send("DELETE", "/api/v1/comments/" + first, owner, null), 403, "FORBIDDEN");
+        assertError(send("DELETE", "/api/v1/comments/" + first, null, null), 401, "UNAUTHORIZED");
+
+        // 숨김 댓글은 작성자에게만 보입니다.
+        jdbc.sql("UPDATE comments SET is_hidden = 1 WHERE comment_id = :id").param("id", second).update();
+        assertThat(data(send("GET", path, writer, null)).size()).isEqualTo(1);
+        assertThat(data(send("GET", path, owner, null)).path(1).path("hidden").asBoolean()).isTrue();
+
+        // 댓글을 지우면 남이 쓴 대댓글도 함께 지워집니다.
+        assertThat(send("DELETE", "/api/v1/comments/" + first, writer, null).statusCode()).isEqualTo(200);
+        assertThat(count("SELECT COUNT(*) FROM comments WHERE comment_id IN (" + first + "," + reply + ")")).isZero();
+        assertError(send("DELETE", "/api/v1/comments/" + first, writer, null), 404, "NOT_FOUND");
+        assertThat(count("SELECT COUNT(*) FROM comments WHERE comment_id = " + ownReply)).isEqualTo(1);
+
+        // 글을 지우면 댓글과 좋아요도 남지 않습니다.
+        data(send("POST", "/api/v1/local-posts/" + postId + "/likes", writer, null));
+        assertThat(send("DELETE", "/api/v1/local-posts/" + postId, owner, null).statusCode()).isEqualTo(200);
+        assertThat(count("SELECT COUNT(*) FROM comments WHERE post_id = " + postId)).isZero();
+        assertThat(count("SELECT COUNT(*) FROM likes WHERE post_id = " + postId)).isZero();
+    }
+
+    @Test
+    void likeToggleKeepsCountAndWithdrawalGivesItBack() throws Exception {
+        long ownerId = newUser();
+        long postId = insertPost(ownerId, "PLACE", null);
+        jdbc.sql("UPDATE local_posts SET updated_at = '2026-01-01 00:00:00' WHERE post_id = :id")
+                .param("id", postId).update();
+        String post = "/api/v1/local-posts/" + postId;
+        String likes = post + "/likes";
+        long userId = newUser();
+        String user = token(userId);
+
+        JsonNode liked = data(send("POST", likes, user, null));
+        assertThat(liked.path("liked").asBoolean()).isTrue();
+        assertThat(liked.path("likeCount").asInt()).isEqualTo(1);
+        JsonNode detail = data(send("GET", post, user, null));
+        assertThat(detail.path("liked").asBoolean()).isTrue();
+        assertThat(detail.path("likeCount").asInt()).isEqualTo(1);
+        assertThat(detail.path("updatedAt").asString()).startsWith("2026-01-01T00:00");
+        assertThat(data(send("GET", post, null, null)).path("liked").asBoolean()).isFalse();
+        liked = data(send("POST", likes, user, null));
+        assertThat(liked.path("liked").asBoolean()).isFalse();
+        assertThat(liked.path("likeCount").asInt()).isZero();
+        assertError(send("POST", likes, null, null), 401, "UNAUTHORIZED");
+
+        // 여러 회원이 두 글에 동시에 눌러도 실패하거나 수가 어긋나지 않습니다.
+        long otherPostId = insertPost(ownerId, "PLACE", null);
+        List<String> tokens = new ArrayList<>(List.of(user));
+        for (int i = 0; i < 7; i++) {
+            tokens.add(token(newUser()));
+        }
+        List<CompletableFuture<HttpResponse<String>>> calls = new ArrayList<>();
+        for (String token : tokens) {
+            calls.add(http.sendAsync(request("POST", likes, token, null), HttpResponse.BodyHandlers.ofString()));
+            calls.add(http.sendAsync(request("POST", "/api/v1/local-posts/" + otherPostId + "/likes", token, null),
+                    HttpResponse.BodyHandlers.ofString()));
+        }
+        for (var call : calls) {
+            assertThat(data(call.join()).path("liked").asBoolean()).isTrue();
+        }
+        assertLikeCount(postId, 8);
+        assertLikeCount(otherPostId, 8);
+
+        // 탈퇴하면 남는 글의 좋아요 수가 줄고, 회원의 댓글도 지워집니다.
+        comment(post + "/comments", user, "탈퇴할 회원의 댓글", null);
+        assertThat(send("DELETE", "/api/v1/users/me", user, null).statusCode()).isEqualTo(200);
+        assertLikeCount(postId, 7);
+        assertLikeCount(otherPostId, 7);
+        assertThat(count("SELECT COUNT(*) FROM comments WHERE post_id = " + postId)).isZero();
+    }
+
+    private void assertLikeCount(long postId, int expected) {
+        assertThat(count("SELECT like_count FROM local_posts WHERE post_id = " + postId)).isEqualTo(expected);
+        assertThat(count("SELECT COUNT(*) FROM likes WHERE post_id = " + postId)).isEqualTo(expected);
+    }
+
+    private String comment(String path, String token, String content, String parentId) throws Exception {
+        return data(send("POST", path, token, commentBody(content, parentId))).path("commentId").asString();
+    }
+
+    private static String commentBody(String content, String parentId) {
+        return "{\"content\":\"%s\",\"parentCommentId\":%s}".formatted(content,
+                parentId == null ? "null" : "\"" + parentId + "\"");
     }
 
     private long insertPost(long userId, String postType, Long courseId) {
@@ -206,6 +397,15 @@ class LocalPostApiTest {
                 """).param("userId", userId).param("postType", postType)
                 .param("contentTypeId", "COURSE".equals(postType) ? 25 : 39).param("courseId", courseId).update();
         return count("SELECT MAX(post_id) FROM local_posts WHERE user_id = " + userId);
+    }
+
+    /** 회원의 인증 지역을 바꿉니다. 회원당 한 지역이라 다시 부르면 덮어씁니다. */
+    private void verifyRegion(long userId, String regionCode, LocalDateTime expiresAt) {
+        jdbc.sql("""
+                REPLACE INTO local_verifications (user_id, region_code, verified_at, expires_at)
+                VALUES (:userId, :regionCode, :verifiedAt, :expiresAt)
+                """).param("userId", userId).param("regionCode", regionCode)
+                .param("verifiedAt", expiresAt.minusDays(90)).param("expiresAt", expiresAt).update();
     }
 
     private long insertCourse(long userId, String title) {
@@ -242,6 +442,10 @@ class LocalPostApiTest {
                 """.formatted(title, address, java.util.Arrays.toString(images));
     }
 
+    private static String withRegion(String body) {
+        return body.replaceFirst("\\{", "{\"regionCode\":\"11110\",");
+    }
+
     private static List<String> imageIds(JsonNode post) {
         List<String> ids = new ArrayList<>();
         post.path("images").forEach(image -> ids.add(image.path("fileId").asString()));
@@ -264,6 +468,10 @@ class LocalPostApiTest {
     }
 
     private HttpResponse<String> send(String method, String path, String token, String body) throws Exception {
+        return http.send(request(method, path, token, body), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpRequest request(String method, String path, String token, String body) {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).method(method,
                 body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body));
         if (body != null) {
@@ -272,7 +480,7 @@ class LocalPostApiTest {
         if (token != null) {
             request.header("Authorization", "Bearer " + token);
         }
-        return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        return request.build();
     }
 
     private JsonNode data(HttpResponse<String> response) {

@@ -30,4 +30,9 @@ public class LocalPostRow {
     private boolean hidden;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
+
+    /** 숨김 글은 작성자에게만 보입니다. viewerId는 로그인하지 않았으면 null입니다. */
+    public boolean isVisibleTo(Long viewerId) {
+        return !hidden || (viewerId != null && viewerId == userId);
+    }
 }

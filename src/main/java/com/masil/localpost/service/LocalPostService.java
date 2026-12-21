@@ -17,7 +17,9 @@ import com.masil.file.domain.FileDomainType;
 import com.masil.file.service.FileService;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
+import com.masil.localpost.dao.LikeDao;
 import com.masil.localpost.dao.LocalPostDao;
+import com.masil.localpost.dto.LocalPostIdResponse;
 import com.masil.localpost.dto.LocalPostImageResponse;
 import com.masil.localpost.dto.LocalPostPlaceRequest;
 import com.masil.localpost.dto.LocalPostPlaceResponse;
@@ -25,11 +27,12 @@ import com.masil.localpost.dto.LocalPostRequest;
 import com.masil.localpost.dto.LocalPostResponse;
 import com.masil.localpost.dto.LocalPostRow;
 import com.masil.localpost.dto.LocalPostUpdate;
+import com.masil.verification.service.LocalVerificationQueryService;
 
 import lombok.RequiredArgsConstructor;
 
 /**
- * 현지인 추천 글 상세·수정·삭제(F401)입니다. 등록은 현지인 인증(F301) 조회가 준비되면 추가합니다.
+ * 현지인 추천 글 등록·상세·수정·삭제(F401)입니다.
  * 숨김 글은 작성자에게만 보이고, 남에게는 글이 없는 것처럼 404입니다.
  */
 @Service
@@ -48,17 +51,37 @@ public class LocalPostService {
     private static final BigDecimal MAX_LNG = BigDecimal.valueOf(180);
 
     private final LocalPostDao posts;
+    private final LikeDao likes;
     private final CourseService courses;
     private final FileService files;
     private final TourSpotDao tourSpots;
     private final RegionDao regions;
+    private final LocalVerificationQueryService verifications;
+
+    /** 인증한 시/군/구에만 쓸 수 있습니다. 인증이 없거나 만료됐거나 다른 지역이면 403 LOCAL_VERIFICATION_REQUIRED입니다. */
+    @Transactional
+    public LocalPostIdResponse create(long userId, LocalPostRequest request) {
+        if (request == null || request.getRegionCode() == null
+                || !(PLACE.equals(request.getPostType()) || COURSE.equals(request.getPostType()))) {
+            throw invalid();
+        }
+        String regionCode = request.getRegionCode();
+        verifications.requireVerified(userId, regionCode);
+        boolean place = PLACE.equals(request.getPostType());
+        LocalPostUpdate post = place ? toPlaceUpdate(regionCode, request) : toCourseUpdate(userId, request);
+        posts.insertPost(userId, regionCode, request.getPostType(), post);
+        if (place) {
+            replaceImages(userId, post.getPostId(), request.getFileIds());
+        }
+        return new LocalPostIdResponse(Long.toString(post.getPostId()));
+    }
 
     /** viewerId는 로그인하지 않았으면 null입니다. */
     @Transactional(readOnly = true)
     public LocalPostResponse get(Long viewerId, long postId) {
         LocalPostRow post = posts.findPost(postId).orElseThrow(LocalPostService::notFound);
         boolean owner = viewerId != null && viewerId == post.getUserId();
-        if (post.isHidden() && !owner) {
+        if (!post.isVisibleTo(viewerId)) {
             throw notFound();
         }
         return toResponse(post, viewerId, owner);
@@ -68,7 +91,8 @@ public class LocalPostService {
     @Transactional
     public LocalPostResponse update(long userId, long postId, LocalPostRequest request) {
         LocalPostRow post = lockOwnPost(userId, postId);
-        if (request == null || (request.getPostType() != null && !request.getPostType().equals(post.getPostType()))) {
+        if (request == null || (request.getPostType() != null && !request.getPostType().equals(post.getPostType()))
+                || (request.getRegionCode() != null && !request.getRegionCode().equals(post.getRegionCode()))) {
             throw invalid();
         }
         if (COURSE.equals(post.getPostType())) {
@@ -115,6 +139,7 @@ public class LocalPostService {
                 .course(post.getCourseId() == null ? null : courses.get(viewerId, post.getCourseId()))
                 .images(posts.findImageFileIds(post.getPostId()).stream().map(LocalPostImageResponse::from).toList())
                 .likeCount(post.getLikeCount())
+                .liked(viewerId != null && likes.existsLike(post.getPostId(), viewerId))
                 .createdAt(post.getCreatedAt())
                 .updatedAt(post.getUpdatedAt())
                 .build();

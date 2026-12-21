@@ -13,7 +13,8 @@ Masil의 관광 정보·현지인 추천 조회와 회원 API를 제공하는 Sp
 | F105 로그인 작업본 | 카카오·구글 OAuth 진입과 콜백, 신규 사용자 가입 동의(`POST /api/v1/auth/agreements`), JWT 발급·갱신·로그아웃. 모의 OAuth로 검증했으며 실제 제공자 연동은 검증하지 않음 |
 | F201 여행 코스 | 코스·경유지(최대 10개) 저장·상세·수정·삭제, 작성자·공개 연결 기준 조회 권한, 연결 글이 있으면 삭제 거부. TMAP 장소 검색, 방문 순서 추천, 경로·구간별 이동시간 조회 |
 | F301 현지인 동네 인증 | GPS 좌표를 TMAP 역지오코딩으로 시/군/구에 맞춰 인증(회원당 1개 지역, 90일), 좌표는 저장하지 않음. `GET /api/v1/local-verifications/me`, `POST /api/v1/local-verifications`. 다른 기능은 `LocalVerificationQueryService`로 인증 여부를 확인 |
-| F401 현지인 추천 글(일부) | 상세 조회, 작성자의 수정(사진 최대 10장)·삭제. 등록은 현지인 인증(F301) 조회가 준비되면 추가 예정 |
+| F401 현지인 추천 글 | 인증한 지역의 장소·코스 추천 등록, 상세 조회, 작성자의 수정(사진 최대 10장)·삭제 |
+| F501 댓글·좋아요 | 추천 글의 댓글·1단계 대댓글 작성·목록·삭제, 좋아요 토글과 좋아요 수 동기화 |
 | F701 실시간 채팅 | 1:1 문의방 생성·재사용(두 회원·모집 글당 하나), 그룹방·시스템 메시지(가이드 모집 연동용 `ChatRoomCommandService`), 메시지 이력(최신순 커서), 미읽음 수·읽음 위치, 나가기, STOMP(`/ws-stomp`) 실시간 전송·이미지/파일 첨부, 탈퇴 시 1:1 방 읽기 전용(`ChatWithdrawalService`) |
 | F801 파일 저장 | 이미지·파일 업로드(`domainType`별 확장자, 파일당 10MB), 업로더 본인·채팅방 참여자(`CHAT`) 다운로드, 삭제 대기 표시 후 디스크·행 정리. 추천 글 공개 사진 다운로드 권한은 관련 테이블이 생기면 추가 예정 |
 | F1001-A TourAPI 최초 적재 | 전국 8개 콘텐츠 유형 목록을 `tour_spots`에 한 번 적재(실행 방법은 아래 TourAPI 항목), 실행 이력은 `tour_sync_logs`. 테스트 DB에서 약 5만 건 적재를 확인함 |
@@ -76,8 +77,11 @@ TOUR_API_KEY=발급받은-디코딩-키
 - 회원 API는 `/api/v1/users/me`(내 정보), `/api/v1/users/check-nickname`(닉네임 확인), `/api/v1/users/me/nickname`(변경), `/api/v1/users/me/posts`(내 추천 글), `/api/v1/users/me/courses`(내 여행 코스)입니다.
 - 여행 코스는 `POST /api/v1/courses`로 저장하고 `GET`·`PUT`·`DELETE /api/v1/courses/{courseId}`로 조회·수정·삭제합니다. 경유지는 배열 순서가 방문 순서이고, 수정하면 경유지를 통째로 바꿉니다. 거리·시간·경로 좌표(`routePolyline`, `[경도, 위도]` 쌍 배열)는 프런트가 경로 조회 결과를 그대로 보냅니다.
 - 코스 상세는 작성자에게 전체를 보여 줍니다. 남(비회원 포함)에게는 숨김이 아닌 추천 글에 연결된 코스만 출발 시각을 빼고 보여 주고, 아니면 `404`입니다. 남이 공개 코스를 수정·삭제하면 `403`, 추천 글(숨김 글 포함)에 연결된 코스를 지우면 `409 COURSE_IN_USE`입니다.
+- 추천 글은 `POST /api/v1/local-posts`로 등록하고 `postId`를 받습니다. 수정과 같은 값에 `postType`(`PLACE`·`COURSE`)과 `regionCode`(시/군/구 5자리)를 더해 보내며, 그 지역의 현지인 인증이 없거나 만료되면 `LOCAL_VERIFICATION_REQUIRED`(403)입니다. 지역과 `postType`은 등록한 뒤 바꿀 수 없습니다.
 - 추천 글은 `GET`·`PUT`·`DELETE /api/v1/local-posts/{postId}`로 조회·수정·삭제합니다. 수정은 글 전체를 바꾸며, 장소 추천은 `title`·`content`·`contentTypeId`·`place`·`fileIds`를, 코스 추천은 `title`·`content`·`courseId`를 보냅니다. `fileIds`에서 빠진 사진은 파일까지 지워지고, 사진이 없으면 빈 배열을 보냅니다(생략하면 `400`). 사진은 아직 업로더 본인만 받을 수 있습니다.
-- 회원 탈퇴(`DELETE /api/v1/users/me`)는 회원의 추천 글, 여행 코스, 로그인 세션(refresh token)과 추천 글용 업로드 사진(글에 붙이지 않은 것 포함)을 함께 삭제합니다. 채팅 첨부(`CHAT`)는 채팅(F701)이 생길 때까지 남겨 둡니다. 삭제 건수는 `GET /api/v1/users/me/withdrawal-preview`로 미리 확인합니다. (기능 문서에는 없는 보조 API입니다.)
+- 댓글은 `GET`·`POST /api/v1/local-posts/{postId}/comments`로 조회·작성하고 `DELETE /api/v1/comments/{commentId}`로 지웁니다. 내용은 1,000자까지이고, `parentCommentId`를 보내면 대댓글입니다. 대댓글에는 답글을 달 수 없습니다(`INVALID_REQUEST`). 목록은 작성 순서이고 대댓글은 각 댓글의 `replies`에 담습니다. 댓글을 지우면 대댓글도 함께 지워지고, 숨김 댓글은 작성자에게만 보입니다.
+- 좋아요는 `POST /api/v1/local-posts/{postId}/likes`를 부를 때마다 누르기와 취소가 바뀌며, 바뀐 `liked`와 `likeCount`를 돌려줍니다. 추천 글 상세의 `liked`는 보는 회원이 눌렀는지입니다.
+- 회원 탈퇴(`DELETE /api/v1/users/me`)는 회원의 추천 글, 댓글, 좋아요(남는 글의 좋아요 수도 줄임), 여행 코스, 로그인 세션(refresh token)과 추천 글용 업로드 사진(글에 붙이지 않은 것 포함)을 함께 삭제합니다. 채팅방과 메시지는 남기고 1:1 방은 읽기 전용으로 바꾸며, 채팅 첨부(`CHAT`)는 남는 메시지에 붙지 않은 것만 지웁니다. 삭제 건수는 `GET /api/v1/users/me/withdrawal-preview`로 미리 확인합니다. (기능 문서에는 없는 보조 API입니다.)
 - `POST /api/v1/auth/refresh`는 한 번에 하나만 보내야 합니다. 여러 탭을 포함해 갱신 요청을 직렬화하지 않으면 동시 갱신이 refresh token 재사용으로 판정되어 해당 로그인 세션 전체가 폐기되고 401이 반환됩니다.
 - 리버스 프록시 뒤에서 실행할 때는 프록시가 내부 주소(사설 대역·루프백)에서 접속하고 `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port`를 보내야 합니다. 프록시는 클라이언트가 보낸 같은 이름의 헤더를 지우고 자기 값으로 덮어써야 합니다. 이 값으로 refresh·logout·agreements의 Origin 검사와 OAuth `redirect_uri`가 공개 주소를 기준으로 동작합니다.
 
@@ -98,7 +102,7 @@ TOUR_API_KEY=발급받은-디코딩-키
   - 경로의 `legs`는 방문 순서대로 경유지 수 + 1개이고 마지막이 도착지까지의 구간입니다. `routePolyline`은 `[경도, 위도]` 쌍이며 최대 5,000개로 솎아 줍니다. 긴 코스는 응답에 20초 가까이 걸릴 수 있습니다.
   - 무료 한도는 하루에 순서 추천 50건, 경로 100건(경유지가 없는 경로와 장소 검색은 별도)이고 넘으면 차단됩니다. 그래서 같은 요청의 결과를 서버 메모리에 10분 보관합니다. 자동 테스트는 실제 TMAP을 부르지 않습니다.
   - 가이드 모집 글(F601)이 생기면 공개 모집 글 연결도 코스 공개 조건과 삭제 거부 조건에 더해야 합니다.
-- **현지인 동네 인증(F301)** — `TMAP_APP_KEY`가 필요합니다. 없으면 `POST /api/v1/local-verifications`가 `TMAP_UNAVAILABLE`(503)이고, 인증 상태 조회는 그대로 됩니다. 실제 키로 서울 중구, 수원시 장안구, 광주 서구(`12240`), 세종 좌표가 맞는 시/군/구로 바뀌는 것을 확인했습니다. 현재 위치가 선택한 지역과 다르면 `REGION_MISMATCH`(400), 다른 기능이 쓸 `LocalVerificationQueryService.requireVerified`는 그 지역의 인증이 없거나 만료되면 `LOCAL_VERIFICATION_REQUIRED`(403)를 던집니다. 추천 글(F401)·모집 글(F601) 작성에 연동할 예정이라 아직 이 코드를 돌려주는 API는 없습니다.
+- **현지인 동네 인증(F301)** — `TMAP_APP_KEY`가 필요합니다. 없으면 `POST /api/v1/local-verifications`가 `TMAP_UNAVAILABLE`(503)이고, 인증 상태 조회는 그대로 됩니다. 실제 키로 서울 중구, 수원시 장안구, 광주 서구(`12240`), 세종 좌표가 맞는 시/군/구로 바뀌는 것을 확인했습니다. 현재 위치가 선택한 지역과 다르면 `REGION_MISMATCH`(400), 다른 기능이 쓸 `LocalVerificationQueryService.requireVerified`는 그 지역의 인증이 없거나 만료되면 `LOCAL_VERIFICATION_REQUIRED`(403)를 던집니다. 추천 글(F401) 등록에 연동했고, 모집 글(F601)은 구현할 때 연동합니다.
 - **실시간 채팅(F701)** — 외부 키는 필요 없습니다. 서버 한 대의 메모리 브로커(simple broker)를 씁니다.
   - REST: `GET /api/v1/chat/rooms`(내 방 목록, 최근 활동순), `POST /api/v1/chat/rooms/direct`(`targetUserId`, `recruitId` 선택), `GET /api/v1/chat/rooms/{roomId}/messages?cursor=&size=`(최신순, `size` 기본 30·최대 100, 다음 페이지는 `nextCursor`), `PATCH /api/v1/chat/rooms/{roomId}/read`(`lastReadMessageId`, 앞으로만 이동), `DELETE /api/v1/chat/rooms/{roomId}/leave`. 방이 없거나 참여자가 아니면 `404 NOT_FOUND`입니다.
   - 방 요약(`roomId`, `roomType`, `title`, `recruitId`, `readOnly`, `otherUser`, `lastMessage`, `lastMessageAt`, `lastReadMessageId`, `unreadCount`)은 목록·방 생성·읽음 응답과 실시간 갱신에 같은 모양입니다. 미읽음 수는 내 읽음 위치 뒤의 메시지 중 내가 보내지 않은 것(시스템 메시지 포함)입니다. 탈퇴한 회원은 `senderId`·`otherUser.userId`가 `null`이고 이름은 `"탈퇴한 회원"`입니다.
@@ -107,7 +111,7 @@ TOUR_API_KEY=발급받은-디코딩-키
   - 연결 인증 실패·허용하지 않은 구독·`/pub/chat/messages` 밖으로의 SEND는 STOMP `ERROR` 프레임(`message` 헤더에 `UNAUTHORIZED`·`NOT_FOUND`·`FORBIDDEN`, 본문은 공통 응답 형식) 뒤 연결이 끊깁니다. 액세스 토큰이 만료되면 서버가 연결을 끊으므로 토큰을 갱신하고 다시 연결합니다. 방을 나가면 이미 한 구독으로도 그 방 메시지를 받지 않습니다.
   - 가이드 모집(F601)은 `ChatRoomCommandService`의 `createGroupRoom`·`addParticipant`·`sendSystemMessage`·`findRoomIdsByRecruitId`를 씁니다. `chat_rooms.recruit_id`의 FK는 `guide_recruits`를 만드는 마이그레이션에서 추가해야 합니다(`V10__create_chat_tables.sql` 주석). `recruitId`는 지금 존재 여부를 확인하지 않습니다.
   - 한 연결에서 아주 빠르게 연달아 보낸 메시지는 저장 순서가 바뀔 수 있습니다(수신 순서 보장 옵션을 켜지 않음).
-- **회원·마이페이지** — 현지인 인증 상태와 나머지 활동 목록(코스·모집 글·참여 신청)을 각 기능 API에 연결해야 합니다. 탈퇴 시 진행 중 모집 취소는 모집 기능과 연동해야 하고, 채팅 보존은 탈퇴 트랜잭션에서 `ChatWithdrawalService.handleWithdrawal(userId)`를 회원 행을 잠그기(`findByIdForUpdate`)·지우기 전에, 모집 취소 시스템 메시지처럼 채팅방을 잠그는 다른 채팅 작업 뒤에 불러야 합니다(아직 탈퇴 API에 연결되지 않음).
+- **회원·마이페이지** — 현지인 인증 상태와 나머지 활동 목록(코스·모집 글·참여 신청)을 각 기능 API에 연결해야 합니다. 탈퇴 시 진행 중 모집 취소는 모집 기능과 연동해야 합니다. 모집 취소 시스템 메시지처럼 채팅방을 잠그는 작업은 `UserService.withdraw`에서 `ChatWithdrawalService.handleWithdrawal(userId)`보다 먼저 부릅니다.
 - **지역 데이터·DB 변경** — `V4`가 기존 테이블을 `docs/database.md`의 이름(`users`, `refresh_tokens`, `tour_spots`, `local_posts`, `regions`)으로 바꿉니다. `regions`에는 공공데이터포털 '국토교통부_전국 법정동'(2026-07-29 파일) 기준 시/도 16개와 시/군/구 256개가 들어 있습니다. 2026-06-30 광주광역시·전라남도 통합으로 두 지역은 `12`(전남광주통합특별시)입니다. 구가 있는 시(수원시 등)는 구 단위(`수원시 장안구`)로만 고릅니다. 이전 데이터는 지역 이름으로 시/군/구에 연결하고, 찾지 못하면 시/도에 연결합니다. 로컬 샘플은 `db/local/R__local_samples.sql`(반복 실행 마이그레이션)에 있습니다.
 
 ## 백엔드 검증
@@ -158,7 +162,7 @@ $env:MASIL_RUN_MYSQL_TESTS = 'true'
 | `SIGNUP_SESSION_EXPIRED` | 401 | 가입 동의 임시 세션이 없거나 만료됐거나 이미 사용됨 |
 | `FORBIDDEN` | 403 | 권한 없음 |
 | `INVALID_ORIGIN` | 403 | 쿠키 엔드포인트의 Origin 불일치 |
-| `LOCAL_VERIFICATION_REQUIRED` | 403 | 해당 지역의 현지인 인증이 없거나 만료됨(추천 글·모집 글 작성에 연동 예정) |
+| `LOCAL_VERIFICATION_REQUIRED` | 403 | 해당 지역의 현지인 인증이 없거나 만료됨(추천 글 등록. 모집 글은 구현할 때 연동) |
 | `PLACE_NOT_FOUND` | 404 | 없거나 비공개인 장소, 추천 글에 보낸 TourAPI `contentId`가 저장된 관광 정보에 없음 |
 | `ROUTE_NOT_FOUND` | 404 | 바다 건너처럼 자동차로 갈 수 있는 경로가 없음 |
 | `NOT_FOUND` | 404 | 존재하지 않는 경로, 없거나 볼 수 없는(공개 연결이 없는 남의) 여행 코스, 없거나 숨김 처리된 남의 추천 글, 없거나 참여하지 않은 채팅방, 1:1 채팅 상대 회원 없음 |

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.masil.localpost.dao.CommentDao">
+    <sql id="commentColumns">
+        c.comment_id, c.post_id, c.user_id, c.parent_comment_id, c.content, c.is_hidden AS hidden, c.created_at
+    </sql>
+
+    <!-- 댓글과 대댓글을 함께 작성 순서로 읽습니다. 대댓글을 댓글 아래에 묶는 일은 서비스가 합니다. -->
+    <select id="findComments" resultType="com.masil.localpost.dto.CommentRow">
+        SELECT <include refid="commentColumns"/>, u.nickname
+        FROM comments c
+        JOIN users u ON u.user_id = c.user_id
+        WHERE c.post_id = #{postId}
+        ORDER BY c.comment_id
+    </select>
+
+    <select id="findComment" resultType="com.masil.localpost.dto.CommentRow">
+        SELECT <include refid="commentColumns"/>
+        FROM comments c
+        WHERE c.comment_id = #{commentId}
+    </select>
+
+    <insert id="insertComment" useGeneratedKeys="true" keyProperty="commentId" keyColumn="comment_id">
+        INSERT INTO comments (post_id, user_id, parent_comment_id, content)
+        VALUES (#{postId}, #{userId}, #{parentCommentId}, #{content})
+    </insert>
+
+    <!-- 대댓글은 FK(ON DELETE CASCADE)로 함께 지워집니다. -->
+    <delete id="deleteComment">
+        DELETE FROM comments WHERE comment_id = #{commentId}
+    </delete>
+</mapper>

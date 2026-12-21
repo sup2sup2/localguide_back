@@ -24,6 +24,14 @@
         FOR UPDATE
     </select>
 
+    <insert id="insertPost" useGeneratedKeys="true" keyProperty="post.postId" keyColumn="post_id">
+        INSERT INTO local_posts (user_id, region_code, post_type, content_type_id, course_id, place_source,
+                                 external_place_id, place_name, address, lat, lng, title, content)
+        VALUES (#{userId}, #{regionCode}, #{postType}, #{post.contentTypeId}, #{post.courseId}, #{post.placeSource},
+                #{post.externalPlaceId}, #{post.placeName}, #{post.address}, #{post.lat}, #{post.lng},
+                #{post.title}, #{post.content})
+    </insert>
+
     <!-- 작성자, 지역, post_type은 바꾸지 않습니다. -->
     <update id="updatePost">
         UPDATE local_posts

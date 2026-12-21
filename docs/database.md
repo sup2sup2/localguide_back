@@ -214,9 +214,15 @@ ERD는 테이블과 외래 키 관계를 요약합니다. 가입 동의 시각, 
 
 | 테이블 | 주요 컬럼 및 제약 | 설명 |
 | --- | --- | --- |
-| `chat_rooms` | `room_id`(PK), `room_type`(`DIRECT`/`GROUP`), `recruit_id`(FK `SET NULL`), `title`, `is_read_only`(TINYINT DEFAULT 0), `created_at` | 1:1 문의방 및 모집 승인자 그룹 채팅방. 모집 글 삭제·탈퇴 시에도 방 유지 |
+| `chat_rooms` | `room_id`(PK), `room_type`(`DIRECT`/`GROUP`), `recruit_id`(BIGINT NULL, FK `SET NULL`은 `guide_recruits`를 만들 때 추가), `title`(VARCHAR(100) NULL), `room_key`(VARCHAR(80) NULL, UK), `user_low_id`·`user_high_id`(BIGINT NULL, FK 없음), `last_message_id`(BIGINT NULL, FK 없음), `is_read_only`(TINYINT DEFAULT 0), `created_at` | 1:1 문의방 및 모집 승인자 그룹 채팅방. 모집 글 삭제·탈퇴 시에도 방 유지 |
 | `chat_participants` | `participant_id`(PK), `room_id`(FK CASCADE, UK1), `user_id`(FK CASCADE, UK1), `last_read_message_id`(BIGINT NULL), `joined_at` | 방 참여자 목록 및 미읽음 수 계산용 커서 |
-| `chat_messages` | `message_id`(PK), `room_id`(FK CASCADE), `sender_id`(FK `users` `SET NULL`), `message_type`(`TEXT`/`IMAGE`/`FILE`/`SYSTEM`), `content`, `file_id`(FK `SET NULL`), `created_at` | 탈퇴 시 `sender_id`를 `NULL`로 설정해 메시지 보존 및 `"탈퇴한 회원"` 표기 |
+| `chat_messages` | `message_id`(PK), `room_id`(FK CASCADE), `sender_id`(FK `users` `SET NULL`), `message_type`(`TEXT`/`IMAGE`/`FILE`/`SYSTEM`), `content`(VARCHAR(1000) NULL), `file_id`(FK `SET NULL`), `created_at` | 탈퇴 시 `sender_id`를 `NULL`로 설정해 메시지 보존 및 `"탈퇴한 회원"` 표기 |
+
+- `chat_rooms` 보조 컬럼
+  - `room_key`: 같은 방을 두 번 만들지 않게 하는 고유 키입니다. 1:1 방은 `direct:{작은 회원 ID}:{큰 회원 ID}:{recruitId, 없으면 0}`, 그룹방은 `group:{recruitId}`입니다.
+  - `user_low_id`·`user_high_id`: 1:1 방 두 회원의 ID(작은 쪽·큰 쪽)이고 그룹방은 `NULL`입니다. 탈퇴한 회원의 ID도 남깁니다.
+  - `last_message_id`: 방의 마지막 메시지 ID입니다. 메시지를 저장하는 트랜잭션에서 갱신합니다.
+- 인덱스: `idx_chat_rooms_recruit(recruit_id)`, `idx_chat_rooms_user_low(user_low_id)`, `idx_chat_rooms_user_high(user_high_id)`, `idx_chat_participants_user(user_id)`, `idx_chat_messages_room_message(room_id, message_id)`, `idx_chat_messages_sender(sender_id)`, `idx_chat_messages_file(file_id)`
 
 - **`files`**
 

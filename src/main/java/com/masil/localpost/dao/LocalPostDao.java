@@ -15,6 +15,9 @@ public interface LocalPostDao {
 
     Optional<LocalPostRow> findPostForUpdate(@Param("postId") long postId);
 
+    void insertPost(@Param("userId") long userId, @Param("regionCode") String regionCode,
+                    @Param("postType") String postType, @Param("post") LocalPostUpdate post);
+
     void updatePost(@Param("postId") long postId, @Param("post") LocalPostUpdate post);
 
     void deletePost(@Param("postId") long postId);
