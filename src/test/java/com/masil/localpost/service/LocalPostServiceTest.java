@@ -277,6 +277,23 @@ class LocalPostServiceTest {
                 ErrorCode.PLACE_REGION_MISMATCH);
     }
 
+    /** 관광 정보의 지역이 나중에 바뀌거나 사라져도, 장소를 바꾸지 않으면 본문을 고칠 수 있습니다. */
+    @Test
+    void unchangedPlaceIsNotCheckedAgain() {
+        givenPost("PLACE", false);
+        LocalPostRow saved = posts.findPostForUpdate(POST).orElseThrow();
+        ReflectionTestUtils.setField(saved, "placeSource", "TOUR_API");
+        ReflectionTestUtils.setField(saved, "externalPlaceId", "moved");
+        ReflectionTestUtils.setField(saved, "address", "서울 종로구 사직로 1");
+        when(tourSpots.findRegionCodeByContentId("moved")).thenReturn(Optional.of("26200"));
+
+        service.update(OWNER, POST, tourPlace("moved"));
+
+        verify(posts).updatePost(eq(POST), any());
+        assertError(() -> service.update(OWNER, POST, place(body -> placeOf(body).putAll(Map.of("sourceType", "TOUR_API",
+                "externalPlaceId", "moved", "address", "부산 영도구 전망로 24")))), ErrorCode.PLACE_REGION_MISMATCH);
+    }
+
     @Test
     void rejectsInvalidPlaceRequests() {
         givenPost("PLACE", false);

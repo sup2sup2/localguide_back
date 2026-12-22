@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 import org.springframework.stereotype.Service;
@@ -73,7 +74,10 @@ public class LocalPostService {
         String regionCode = request.getRegionCode();
         verifications.requireVerified(userId, regionCode);
         boolean place = PLACE.equals(request.getPostType());
-        LocalPostUpdate post = place ? toPlaceUpdate(regionCode, request) : toCourseUpdate(userId, request);
+        LocalPostUpdate post = place ? toPlaceUpdate(request) : toCourseUpdate(userId, request);
+        if (place) {
+            requireSameRegion(regionCode, placeRegion(post));
+        }
         posts.insertPost(userId, regionCode, request.getPostType(), post);
         if (place) {
             replaceImages(userId, post.getPostId(), request.getFileIds());
@@ -106,7 +110,11 @@ public class LocalPostService {
         if (COURSE.equals(post.getPostType())) {
             posts.updatePost(postId, toCourseUpdate(userId, request));
         } else {
-            LocalPostUpdate update = toPlaceUpdate(post.getRegionCode(), request);
+            LocalPostUpdate update = toPlaceUpdate(request);
+            // 관광 정보의 지역이 나중에 바뀌거나 사라져도, 장소를 바꾸지 않으면 본문과 사진은 고칠 수 있습니다.
+            if (!isSamePlace(post, update)) {
+                requireSameRegion(post.getRegionCode(), placeRegion(update));
+            }
             replaceImages(userId, postId, request.getFileIds());
             posts.updatePost(postId, update);
         }
@@ -188,7 +196,7 @@ public class LocalPostService {
                 .build();
     }
 
-    private LocalPostUpdate toPlaceUpdate(String postRegionCode, LocalPostRequest request) {
+    private LocalPostUpdate toPlaceUpdate(LocalPostRequest request) {
         LocalPostPlaceRequest place = request.getPlace();
         // fileIds를 빠뜨린 요청이 사진을 모두 지우지 않도록, 사진이 없을 때도 빈 배열을 받습니다.
         if (place == null || request.getCourseId() != null || request.getContentTypeId() == null
@@ -196,7 +204,7 @@ public class LocalPostService {
                 || request.getFileIds() == null || request.getFileIds().size() > MAX_IMAGES) {
             throw invalid();
         }
-        LocalPostUpdate update = LocalPostUpdate.builder()
+        return LocalPostUpdate.builder()
                 .contentTypeId(request.getContentTypeId())
                 .placeSource(place.getSourceType())
                 .externalPlaceId(text(place.getExternalPlaceId(), 50))
@@ -208,8 +216,12 @@ public class LocalPostService {
                 .title(text(request.getTitle(), 150))
                 .content(text(request.getContent(), MAX_CONTENT_LENGTH))
                 .build();
-        requireSameRegion(postRegionCode, placeRegion(update));
-        return update;
+    }
+
+    private static boolean isSamePlace(LocalPostRow post, LocalPostUpdate update) {
+        return Objects.equals(post.getPlaceSource(), update.getPlaceSource())
+                && Objects.equals(post.getExternalPlaceId(), update.getExternalPlaceId())
+                && Objects.equals(post.getAddress(), update.getAddress());
     }
 
     /** 관광 정보는 저장된 지역을, TMAP 장소는 주소로 찾은 지역을 씁니다. 지역을 알 수 없으면 null입니다. */
