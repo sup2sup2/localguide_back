@@ -28,6 +28,8 @@ public class FileCleanupService {
     private final FileDao files;
     private final FileStorageService storage;
     private final TransactionTemplate newTransaction;
+    /** 앞선 재시도가 마지막으로 본 파일입니다. 끝까지 봤으면 null이고, 다음 재시도는 처음부터 봅니다. */
+    private volatile StoredFile lastRetried;
 
     public FileCleanupService(FileDao files, FileStorageService storage, PlatformTransactionManager transactions) {
         this.files = files;
@@ -55,12 +57,19 @@ public class FileCleanupService {
     }
 
     /**
-     * 남아 있는 삭제 대기 파일을 오래된 순으로 최대 limit개 다시 정리합니다. 스케줄러·관리 작업에서 부릅니다.
+     * 남아 있는 삭제 대기 파일을 오래된 순으로 최대 limit개 다시 정리합니다. {@link FileCleanupScheduler}가 부릅니다.
+     * 계속 실패하는 파일이 limit개 이상이어도 뒤의 파일이 막히지 않도록, 다음에 부르면 이번에 본 파일 다음부터 이어서 보고
+     * 끝까지 본 뒤에는 처음으로 돌아갑니다. 이어 볼 위치는 메모리에만 두므로 서버를 다시 시작하면 처음부터 봅니다.
+     * <p>
+     * 커밋 직후의 정리와 겹쳐도 됩니다. 커밋된 삭제 대기 표시만 보고, 표시는 취소되지 않으며, 디스크 삭제와 행 삭제 모두
+     * 이미 지워졌으면 아무것도 하지 않습니다.
      *
      * @return 행까지 정리를 마친 파일 수
      */
     public int retryPendingDeletes(int limit) {
-        return purge(files.findPendingDelete(limit));
+        List<StoredFile> targets = files.findPendingDelete(lastRetried, limit);
+        lastRetried = targets.size() < limit ? null : targets.getLast();
+        return purge(targets);
     }
 
     /** 기본 개수(100개)로 {@link #retryPendingDeletes(int)}를 부릅니다. */

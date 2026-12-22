@@ -42,10 +42,14 @@
         <foreach collection="fileIds" item="id" open="(" separator="," close=")">#{id}</foreach>
     </update>
 
-    <!-- 디스크 삭제를 다시 시도할 대상입니다. 오래된 것부터 가져옵니다. -->
+    <!-- 디스크 삭제를 다시 시도할 대상입니다. 오래된 것부터 가져오고, after(앞선 회차의 마지막 파일)가 있으면 그다음부터입니다. -->
     <select id="findPendingDelete" resultType="com.masil.file.domain.StoredFile">
         <include refid="selectFile"/>
         WHERE pending_delete_at IS NOT NULL
+        <if test="after != null">
+          AND (pending_delete_at &gt; #{after.pendingDeleteAt}
+               OR (pending_delete_at = #{after.pendingDeleteAt} AND file_id &gt; #{after.fileId}))
+        </if>
         ORDER BY pending_delete_at, file_id
         LIMIT #{limit}
     </select>

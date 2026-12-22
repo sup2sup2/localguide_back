@@ -30,6 +30,8 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 import com.masil.auth.service.AuthService;
+import com.masil.file.dao.FileDao;
+import com.masil.file.domain.StoredFile;
 import com.masil.file.service.FileService;
 import com.masil.user.service.UserService;
 
@@ -57,6 +59,9 @@ class FileApiTest {
 
     @Autowired
     FileService fileService;
+
+    @Autowired
+    FileDao files;
 
     @Autowired
     JdbcClient jdbc;
@@ -152,6 +157,36 @@ class FileApiTest {
         assertError(upload(null, "CHAT", "a.txt", new byte[] {1}), 401, "UNAUTHORIZED");
         assertThat(jdbc.sql("SELECT COUNT(*) FROM files WHERE uploader_id = :id").param("id", ownerId)
                 .query(Long.class).single()).isEqualTo(1);
+    }
+
+    /** 이어 보기 조건은 삭제 대기 시각과 파일 ID를 함께 봅니다. 가장 오래된 시각으로 표시해 다른 행과 섞이지 않게 합니다. */
+    @Test
+    void pendingDeletesAreReadOldestFirstAfterTheGivenFile() throws Exception {
+        String owner = token(newUser());
+        List<Long> ids = new ArrayList<>();
+        for (String name : List.of("a.txt", "b.txt", "c.txt")) {
+            uploadedName(owner, name);
+            ids.add(fileIds.getLast());
+        }
+        // c가 가장 오래됐고, a와 b는 시각이 같습니다.
+        jdbc.sql("UPDATE files SET pending_delete_at = '2000-01-02 00:00:00' WHERE file_id IN (:ids)")
+                .param("ids", ids.subList(0, 2)).update();
+        jdbc.sql("UPDATE files SET pending_delete_at = '2000-01-01 00:00:00' WHERE file_id = :id")
+                .param("id", ids.get(2)).update();
+
+        List<Long> seen = new ArrayList<>();
+        StoredFile after = null;
+        for (int i = 0; i < 3; i++) {
+            after = files.findPendingDelete(after, 1).getFirst();
+            seen.add(after.getFileId());
+        }
+        assertThat(seen).containsExactly(ids.get(2), ids.get(0), ids.get(1));
+    }
+
+    private String uploadedName(String token, String filename) throws Exception {
+        JsonNode data = data(upload(token, "CHAT", filename, new byte[] {1}));
+        fileIds.add(Long.parseLong(data.path("fileId").asString()));
+        return data.path("originalName").asString();
     }
 
     private HttpResponse<String> upload(String token, String domainType, String filename, byte[] content)

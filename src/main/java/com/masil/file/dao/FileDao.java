@@ -24,7 +24,8 @@ public interface FileDao {
 
     int markPendingDelete(@Param("fileIds") Collection<Long> fileIds);
 
-    List<StoredFile> findPendingDelete(@Param("limit") int limit);
+    /** 삭제 대기 파일을 오래된 순(같으면 파일 ID 순)으로 최대 limit개 읽습니다. after가 있으면 그 파일 다음부터입니다. */
+    List<StoredFile> findPendingDelete(@Param("after") StoredFile after, @Param("limit") int limit);
 
     int deletePending(@Param("fileId") long fileId);
 
