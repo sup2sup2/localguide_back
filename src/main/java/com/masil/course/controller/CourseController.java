@@ -17,8 +17,11 @@ import com.masil.course.dto.CourseRequest;
 import com.masil.course.dto.CourseResponse;
 import com.masil.course.dto.CourseRouteRequest;
 import com.masil.course.dto.CourseRouteResponse;
+import com.masil.course.dto.VideoPlaceRequest;
+import com.masil.course.dto.VideoPlacesResponse;
 import com.masil.course.service.CourseRouteService;
 import com.masil.course.service.CourseService;
+import com.masil.course.service.VideoPlaceService;
 import com.masil.global.web.ApiResponse;
 
 import lombok.RequiredArgsConstructor;
@@ -29,6 +32,7 @@ import lombok.RequiredArgsConstructor;
 public class CourseController {
     private final CourseService courseService;
     private final CourseRouteService courseRouteService;
+    private final VideoPlaceService videoPlaceService;
 
     @PostMapping
     public ApiResponse<CourseIdResponse> create(@AuthenticationPrincipal Jwt jwt, @RequestBody CourseRequest request) {
@@ -45,6 +49,13 @@ public class CourseController {
     @PostMapping("/route")
     public ApiResponse<CourseRouteResponse> route(@RequestBody CourseRouteRequest request) {
         return ApiResponse.ok(courseRouteService.route(request));
+    }
+
+    /** 유튜브 영상에 나온 장소를 경유지 후보로 찾습니다. 저장하지 않습니다. 처음 보는 영상은 1분 넘게 걸릴 수 있습니다. */
+    @PostMapping("/video-places")
+    public ApiResponse<VideoPlacesResponse> videoPlaces(@AuthenticationPrincipal Jwt jwt,
+                                                        @RequestBody VideoPlaceRequest request) {
+        return ApiResponse.ok(videoPlaceService.findPlaces(userId(jwt), request));
     }
 
     /** 비회원도 호출할 수 있습니다. 공개 연결이 없는 남의 코스는 404입니다. */

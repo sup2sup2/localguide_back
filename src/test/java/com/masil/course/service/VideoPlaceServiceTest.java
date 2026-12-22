@@ -1,0 +1,163 @@
+package com.masil.course.service;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import java.math.BigDecimal;
+import java.util.Arrays;
+import java.util.List;
+
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import com.masil.course.client.GeminiClient;
+import com.masil.course.client.TmapClient;
+import com.masil.course.client.YoutubeClient;
+import com.masil.course.dto.TmapPlacePageResponse;
+import com.masil.course.dto.TmapPlaceResponse;
+import com.masil.course.dto.VideoPlaceCandidate;
+import com.masil.course.dto.VideoPlaceRequest;
+import com.masil.course.dto.VideoPlaceResponse;
+import com.masil.course.dto.VideoPlacesResponse;
+import com.masil.global.exception.BusinessException;
+import com.masil.global.exception.ErrorCode;
+
+import tools.jackson.databind.json.JsonMapper;
+
+class VideoPlaceServiceTest {
+    private static final long USER = 1L;
+    private final JsonMapper json = JsonMapper.builder().build();
+    private YoutubeClient youtube;
+    private GeminiClient gemini;
+    private TmapClient tmap;
+    private VideoPlaceService service;
+
+    @BeforeEach
+    void setUp() {
+        youtube = mock(YoutubeClient.class);
+        gemini = mock(GeminiClient.class);
+        tmap = mock(TmapClient.class);
+        service = new VideoPlaceService(youtube, gemini, tmap);
+        when(gemini.isConfigured()).thenReturn(true);
+        when(youtube.title(any())).thenReturn("영월 여행");
+        when(tmap.searchPlaces(anyString(), anyInt())).thenReturn(page());
+    }
+
+    @Test
+    void onlyPlacesFoundInTmapGetCoordinates() {
+        found(place("서부순대", "강원 영월군"), place("없는 가게", "강원 영월군"), place("청령포", ""));
+        when(tmap.searchPlaces("강원 영월군 서부순대", 1))
+                .thenReturn(page(poi("1", "서부순대국밥 본점", "강원 원주시 1"), poi("2", "서부순대집", "강원 영월군 영월읍 1")));
+        when(tmap.searchPlaces("청령포", 1)).thenReturn(page(poi("3", "청령포주차장", "강원 영월군"), poi("4", "청령포", "강원 영월군")));
+
+        VideoPlacesResponse result = service.findPlaces(USER, request("aaaaaaaaaaa"));
+        assertThat(result.getTitle()).isEqualTo("영월 여행");
+        assertThat(result.getPlaces()).extracting(VideoPlaceResponse::getName)
+                .containsExactly("서부순대", "없는 가게", "청령포");
+        assertThat(result.getPlaces().stream().map(VideoPlaceServiceTest::id).toList())
+                .containsExactly("2", null, "4");
+    }
+
+    @Test
+    void sameNameInAnotherRegionIsNotUsed() {
+        found(place("중앙시장", "강원특별자치도 영월군"), place("부산역", "부산광역시"), place("부산근현대역사관", "부산 중구"));
+        when(tmap.searchPlaces("중앙시장", 1)).thenReturn(page(poi("1", "중앙시장", "강원 속초시 1")));
+        when(tmap.searchPlaces("부산광역시 부산역", 1)).thenReturn(page(poi("2", "부산역", "부산 동구 1")));
+        when(tmap.searchPlaces("부산 중구 부산근현대역사관", 1)).thenReturn(page(poi("3", "부산", "부산 중구 1")));
+
+        assertThat(service.findPlaces(USER, request("aaaaaaaaaaa")).getPlaces().stream()
+                .map(VideoPlaceServiceTest::id).toList()).containsExactly(null, "2", null);
+    }
+
+    @Test
+    void villageAddressesAreNotPlaces() {
+        found(place("팔괴리", "강원 영월군"), place("옛날우동", ""));
+        when(tmap.searchPlaces("강원 영월군 팔괴리", 1)).thenReturn(page(poi("1", "영월군 영월읍 팔괴리", "강원 영월군")));
+        when(tmap.searchPlaces("옛날우동", 1)).thenReturn(page(poi("2", "옛날우동", "강원 영월군 영월읍 단종로 20")));
+        assertThat(service.findPlaces(USER, request("aaaaaaaaaaa")).getPlaces().stream()
+                .map(VideoPlaceServiceTest::id).toList()).containsExactly(null, "2");
+    }
+
+    @Test
+    void samePlaceIsListedOnce() {
+        found(place("장릉", ""), place("영월 장릉", ""));
+        when(tmap.searchPlaces(anyString(), anyInt())).thenReturn(page(poi("1", "장릉", "강원 영월군")));
+        assertThat(service.findPlaces(USER, request("aaaaaaaaaaa")).getPlaces()).hasSize(1);
+    }
+
+    @Test
+    void aVideoIsAnalyzedOnceEvenWhenTmapFailsAtFirst() {
+        found(place("청령포", ""));
+        when(tmap.searchPlaces(anyString(), anyInt())).thenThrow(new BusinessException(ErrorCode.TMAP_UNAVAILABLE))
+                .thenReturn(page(poi("4", "청령포", "강원 영월군")));
+        assertCode(() -> service.findPlaces(USER, request("aaaaaaaaaaa")), ErrorCode.TMAP_UNAVAILABLE);
+        assertThat(id(service.findPlaces(USER, request("aaaaaaaaaaa")).getPlaces().getFirst())).isEqualTo("4");
+        service.findPlaces(2L, request("aaaaaaaaaaa"));
+        verify(gemini, times(1)).findPlaces(any());
+    }
+
+    @Test
+    void dailyLimitCountsOnlyNewAnalyses() {
+        when(gemini.findPlaces("failed_____")).thenThrow(new BusinessException(ErrorCode.VIDEO_ANALYSIS_UNAVAILABLE));
+        assertCode(() -> service.findPlaces(USER, request("failed_____")), ErrorCode.VIDEO_ANALYSIS_UNAVAILABLE);
+        for (int i = 0; i < VideoPlaceService.DAILY_LIMIT; i++) {
+            service.findPlaces(USER, request("video_____" + i));
+        }
+        assertCode(() -> service.findPlaces(USER, request("one_too_man")), ErrorCode.VIDEO_ANALYSIS_LIMITED);
+        assertThat(service.findPlaces(USER, request("video_____0")).getPlaces()).isEmpty();
+        service.findPlaces(2L, request("one_too_man"));
+    }
+
+    @Test
+    void badLinksMissingVideosAndMissingKeysDoNotReachGemini() {
+        assertCode(() -> service.findPlaces(USER, null), ErrorCode.INVALID_REQUEST);
+        assertCode(() -> service.findPlaces(USER, json.readValue("{}", VideoPlaceRequest.class)),
+                ErrorCode.INVALID_REQUEST);
+        assertCode(() -> service.findPlaces(USER, request("short")), ErrorCode.INVALID_REQUEST);
+        when(youtube.title(any())).thenThrow(new BusinessException(ErrorCode.VIDEO_NOT_AVAILABLE));
+        assertCode(() -> service.findPlaces(USER, request("aaaaaaaaaaa")), ErrorCode.VIDEO_NOT_AVAILABLE);
+        when(gemini.isConfigured()).thenReturn(false);
+        assertCode(() -> service.findPlaces(USER, request("aaaaaaaaaaa")), ErrorCode.VIDEO_ANALYSIS_UNAVAILABLE);
+        verify(gemini, never()).findPlaces(any());
+        verifyNoInteractions(tmap);
+    }
+
+    private void found(VideoPlaceCandidate... places) {
+        when(gemini.findPlaces(any())).thenReturn(List.of(places));
+    }
+
+    private VideoPlaceRequest request(String videoId) {
+        return json.readValue("{\"videoUrl\":\"https://youtu.be/" + videoId + "\"}", VideoPlaceRequest.class);
+    }
+
+    private static VideoPlaceCandidate place(String name, String region) {
+        return new VideoPlaceCandidate(name, region, 10);
+    }
+
+    private static TmapPlaceResponse poi(String id, String name, String address) {
+        return new TmapPlaceResponse("TMAP", id, name, address, new BigDecimal("37.1"), new BigDecimal("128.4"));
+    }
+
+    private static TmapPlacePageResponse page(TmapPlaceResponse... places) {
+        return new TmapPlacePageResponse(Arrays.asList(places), 1, TmapClient.PLACE_PAGE_SIZE, places.length, 1);
+    }
+
+    private static String id(VideoPlaceResponse place) {
+        return place.getPlace() == null ? null : place.getPlace().getExternalPlaceId();
+    }
+
+    private static void assertCode(ThrowingCallable call, ErrorCode expected) {
+        assertThatThrownBy(call).isInstanceOfSatisfying(BusinessException.class,
+                ex -> assertThat(ex.getErrorCode()).isEqualTo(expected));
+    }
+}

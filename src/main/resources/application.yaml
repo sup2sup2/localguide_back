@@ -38,6 +38,11 @@ masil:
     key: ${TOUR_API_KEY:}
   tmap:
     app-key: ${TMAP_APP_KEY:}
+  gemini:
+    # SSAFY GMS relays the Gemini API. For a Google AI Studio key, set GEMINI_BASE_URL to https://generativelanguage.googleapis.com
+    api-key: ${GEMINI_API_KEY:}
+    base-url: ${GEMINI_BASE_URL:https://gms.ssafy.io/gmsapi/generativelanguage.googleapis.com}
+    model: ${GEMINI_MODEL:gemini-3.6-flash}
   toss:
     # Test keys only (test_...). Live keys are refused by TossPaymentsClient.
     client-key: ${TOSS_CLIENT_KEY:}
