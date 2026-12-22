@@ -13,6 +13,9 @@ import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 import com.masil.course.dto.VideoPlaceCandidate;
 import com.masil.global.exception.BusinessException;
@@ -23,6 +26,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /** 실제 Gemini와 유튜브 대신 같은 모양으로 답하는 가짜 서버에 요청을 보냅니다. */
+@ExtendWith(OutputCaptureExtension.class)
 class GeminiClientTest {
     private static final String VIDEO_ID = "Rs6KqKhL_7k";
     private static final String WATCHED = "{\"promptTokensDetails\":[{\"modality\":\"TEXT\",\"tokenCount\":300},"
@@ -127,6 +131,21 @@ class GeminiClientTest {
         assertThat(noKey.isConfigured()).isFalse();
         assertCode(() -> noKey.findPlaces(VIDEO_ID), ErrorCode.VIDEO_ANALYSIS_UNAVAILABLE);
         assertThat(requestedUri).isNull();
+    }
+
+    @Test
+    void brokenKeysAreNotUsedAndNeverLogged(CapturedOutput output) {
+        for (String key : new String[] {"발급받은-GMS-키", "secret\u200Bkey", "secret\nkey", "secret key"}) {
+            GeminiClient broken = new GeminiClient(key, baseUrl, "gemini-test");
+            assertThat(broken.isConfigured()).as(key).isFalse();
+            assertCode(() -> broken.findPlaces(VIDEO_ID), ErrorCode.VIDEO_ANALYSIS_UNAVAILABLE);
+        }
+        assertThat(requestedUri).isNull();
+        assertThat(output).contains("GEMINI_API_KEY").doesNotContain("발급받은", "secret");
+
+        response = answer("STOP", WATCHED, "{\"places\":[]}");
+        new GeminiClient(" test-key\r\n", baseUrl, "gemini-test").findPlaces(VIDEO_ID);
+        assertThat(requestedKey).isEqualTo("test-key");
     }
 
     @Test

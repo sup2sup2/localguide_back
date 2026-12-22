@@ -47,8 +47,9 @@ class VideoPlaceServiceTest {
         youtube = mock(YoutubeClient.class);
         gemini = mock(GeminiClient.class);
         tmap = mock(TmapClient.class);
-        service = new VideoPlaceService(youtube, gemini, tmap);
+        service = new VideoPlaceService(youtube, gemini, tmap, 50);
         when(gemini.isConfigured()).thenReturn(true);
+        when(tmap.isConfigured()).thenReturn(true);
         when(youtube.title(any())).thenReturn("영월 여행");
         when(tmap.searchPlaces(anyString(), anyInt())).thenReturn(page());
     }
@@ -79,6 +80,44 @@ class VideoPlaceServiceTest {
                 .map(VideoPlaceServiceTest::id).toList()).containsExactly(null, "2", null);
     }
 
+    /** TMAP은 시/도를 "서울", "세종시", "전남광주"처럼 적습니다. */
+    @Test
+    void cityNamesMatchHoweverTheyAreWritten() {
+        for (String[] pair : new String[][] {{"서울시", "서울 종로구 사직로 161"}, {"서울특별시 종로구", "서울 종로구 사직로 161"},
+                {"부산시", "부산 해운대구 1"}, {"세종시", "세종시 다솜로 216"}, {"세종특별자치시", "세종시 다솜로 216"},
+                {"광주광역시 동구", "전남광주 동구 문화전당로 38"}, {"광주시", "전남광주 동구 문화전당로 38"},
+                {"광주시", "경기 광주시 남한산성면 1"}, {"경기도 광주시", "경기 광주시 남한산성면 1"}, {"제주도 제주시", "제주 제주시 조천읍 1"},
+                {",", "부산 중구 1"}}) {
+            assertThat(matches(pair[0], pair[1])).as(pair[0] + " / " + pair[1]).isTrue();
+        }
+        for (String[] pair : new String[][] {{"서울시", "부산 중구 1"}, {"부산 중구", "대구 중구 1"},
+                {"경기도 광주시", "전남광주 동구 1"}, {"광주광역시", "경기 광주시 1"}, {"서울시", null}}) {
+            assertThat(matches(pair[0], pair[1])).as(pair[0] + " / " + pair[1]).isFalse();
+        }
+    }
+
+    /** 인천은 2026년 7월에 구 이름이 바뀌었습니다. 다른 도시의 중구·동구·서구는 그대로입니다. */
+    @Test
+    void oldIncheonDistrictNamesMatchTheNewOnes() {
+        for (String[] pair : new String[][] {{"인천 중구", "인천 제물포구 차이나타운로 1"}, {"인천광역시 중구", "인천 영종구 1"},
+                {"인천 동구", "인천 제물포구 1"}, {"인천시 서구", "인천 서해구 1"}, {"인천 서구", "인천 검단구 1"},
+                {"인천 중구", "인천 중구 1"}, {"인천 제물포구", "인천 제물포구 1"}}) {
+            assertThat(matches(pair[0], pair[1])).as(pair[0] + " / " + pair[1]).isTrue();
+        }
+        for (String[] pair : new String[][] {{"인천 중구", "인천 연수구 1"}, {"인천 동구", "인천 영종구 1"},
+                {"인천 서구", "인천 제물포구 1"}, {"인천 중구", "부산 중구 1"}, {"부산 중구", "인천 제물포구 1"},
+                {"인천 중구", null}}) {
+            assertThat(matches(pair[0], pair[1])).as(pair[0] + " / " + pair[1]).isFalse();
+        }
+    }
+
+    private boolean matches(String region, String address) {
+        VideoPlaceService fresh = new VideoPlaceService(youtube, gemini, tmap, 50);
+        found(place("중앙시장", region));
+        when(tmap.searchPlaces(anyString(), anyInt())).thenReturn(page(poi("1", "중앙시장", address)));
+        return id(fresh.findPlaces(USER, request("aaaaaaaaaaa")).getPlaces().getFirst()) != null;
+    }
+
     @Test
     void villageAddressesAreNotPlaces() {
         found(place("팔괴리", "강원 영월군"), place("옛날우동", ""));
@@ -107,15 +146,36 @@ class VideoPlaceServiceTest {
     }
 
     @Test
-    void dailyLimitCountsOnlyNewAnalyses() {
+    void dailyLimitCountsEveryNewRequestToGemini() {
+        when(youtube.title("missing____")).thenThrow(new BusinessException(ErrorCode.VIDEO_NOT_AVAILABLE));
+        assertCode(() -> service.findPlaces(USER, request("missing____")), ErrorCode.VIDEO_NOT_AVAILABLE);
         when(gemini.findPlaces("failed_____")).thenThrow(new BusinessException(ErrorCode.VIDEO_ANALYSIS_UNAVAILABLE));
         assertCode(() -> service.findPlaces(USER, request("failed_____")), ErrorCode.VIDEO_ANALYSIS_UNAVAILABLE);
-        for (int i = 0; i < VideoPlaceService.DAILY_LIMIT; i++) {
+        for (int i = 1; i < VideoPlaceService.DAILY_LIMIT; i++) {
             service.findPlaces(USER, request("video_____" + i));
         }
         assertCode(() -> service.findPlaces(USER, request("one_too_man")), ErrorCode.VIDEO_ANALYSIS_LIMITED);
-        assertThat(service.findPlaces(USER, request("video_____0")).getPlaces()).isEmpty();
+        assertThat(service.findPlaces(USER, request("video_____1")).getPlaces()).isEmpty();
         service.findPlaces(2L, request("one_too_man"));
+        verify(gemini, times(VideoPlaceService.DAILY_LIMIT + 1)).findPlaces(any());
+    }
+
+    @Test
+    void theWholeServerStopsAtItsDailyLimit() {
+        VideoPlaceService small = new VideoPlaceService(youtube, gemini, tmap, 2);
+        small.findPlaces(1L, request("video_____1"));
+        small.findPlaces(2L, request("video_____2"));
+        assertCode(() -> small.findPlaces(3L, request("video_____3")), ErrorCode.VIDEO_ANALYSIS_LIMITED);
+        assertThat(small.findPlaces(3L, request("video_____1")).getPlaces()).isEmpty();
+        verify(gemini, times(2)).findPlaces(any());
+    }
+
+    @Test
+    void geminiIsNotCalledWithoutATmapKey() {
+        when(tmap.isConfigured()).thenReturn(false);
+        assertCode(() -> service.findPlaces(USER, request("aaaaaaaaaaa")), ErrorCode.TMAP_UNAVAILABLE);
+        verify(gemini, never()).findPlaces(any());
+        verifyNoInteractions(youtube);
     }
 
     @Test
@@ -129,7 +189,7 @@ class VideoPlaceServiceTest {
         when(gemini.isConfigured()).thenReturn(false);
         assertCode(() -> service.findPlaces(USER, request("aaaaaaaaaaa")), ErrorCode.VIDEO_ANALYSIS_UNAVAILABLE);
         verify(gemini, never()).findPlaces(any());
-        verifyNoInteractions(tmap);
+        verify(tmap, never()).searchPlaces(anyString(), anyInt());
     }
 
     private void found(VideoPlaceCandidate... places) {

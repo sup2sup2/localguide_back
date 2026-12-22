@@ -70,19 +70,20 @@ public class GeminiClient {
                         @Value("${masil.gemini.base-url:https://generativelanguage.googleapis.com}") String baseUrl,
                         @Value("${masil.gemini.model:gemini-3.6-flash}") String model) {
         this.model = model;
-        configured = !apiKey.isBlank();
+        String key = ApiKey.usable("GEMINI_API_KEY", apiKey);
+        configured = !key.isEmpty();
         HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(http);
         // 20분짜리 영상은 답이 오기까지 1분 넘게 걸릴 수 있습니다.
         factory.setReadTimeout(Duration.ofSeconds(150));
         client = RestClient.builder().requestFactory(factory).baseUrl(baseUrl)
-                .defaultHeader("x-goog-api-key", apiKey).build();
+                .defaultHeader("x-goog-api-key", key).build();
     }
 
     /** 영상에 나온 순서대로 돌려줍니다. 이름은 AI가 답한 값이라 실제 장소인지 따로 확인해야 합니다. */
     public List<VideoPlaceCandidate> findPlaces(String videoId) {
         if (!configured) {
-            log.warn("Gemini skipped: GEMINI_API_KEY is not set");
+            log.warn("Gemini skipped: GEMINI_API_KEY is not set or not usable");
             throw unavailable();
         }
         try {

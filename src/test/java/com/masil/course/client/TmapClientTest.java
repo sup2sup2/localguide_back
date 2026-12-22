@@ -16,6 +16,9 @@ import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 import com.masil.course.dto.CourseOptimizeResponse;
 import com.masil.course.dto.CourseRouteResponse;
@@ -29,6 +32,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /** 실제 TMAP 대신 같은 모양으로 답하는 가짜 서버에 요청을 보냅니다. */
+@ExtendWith(OutputCaptureExtension.class)
 class TmapClientTest {
     private static final LocalDateTime NINE = LocalDateTime.of(2026, 12, 20, 9, 0);
     private static final RoutePoint START = point("35.1151", "129.0415");
@@ -196,6 +200,15 @@ class TmapClientTest {
         TmapClient noKey = new TmapClient(" ", "http://127.0.0.1:" + server.getAddress().getPort() + "/tmap");
         assertCode(() -> noKey.searchPlaces("카페", 1), ErrorCode.TMAP_UNAVAILABLE);
         assertThat(requestedUri).isNull();
+    }
+
+    @Test
+    void brokenKeyIsNotUsedAndNeverLogged(CapturedOutput output) {
+        TmapClient broken = new TmapClient("발급받은-secret-키", "http://127.0.0.1:" + server.getAddress().getPort());
+        assertThat(broken.isConfigured()).isFalse();
+        assertCode(() -> broken.searchPlaces("카페", 1), ErrorCode.TMAP_UNAVAILABLE);
+        assertThat(requestedUri).isNull();
+        assertThat(output).contains("TMAP_APP_KEY").doesNotContain("secret");
     }
 
     @Test

@@ -31,6 +31,7 @@ import com.masil.course.dto.TmapPlaceResponse;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
 
+import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -50,15 +51,17 @@ public class TmapClient {
     private static final DateTimeFormatter PREDICTION_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'+0900'");
     private final RestClient placeClient;
     private final RestClient routeClient;
+    @Getter
     private final boolean configured;
 
     public TmapClient(@Value("${masil.tmap.app-key:}") String appKey,
                       @Value("${masil.tmap.base-url:https://apis.openapi.sk.com/tmap}") String baseUrl) {
-        configured = !appKey.isBlank();
+        String key = ApiKey.usable("TMAP_APP_KEY", appKey);
+        configured = !key.isEmpty();
         HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
-        placeClient = restClient(http, baseUrl, appKey, Duration.ofSeconds(5));
+        placeClient = restClient(http, baseUrl, key, Duration.ofSeconds(5));
         // 전국을 도는 코스(경유지 10곳)는 응답에 17초까지 걸렸습니다.
-        routeClient = restClient(http, baseUrl, appKey, Duration.ofSeconds(30));
+        routeClient = restClient(http, baseUrl, key, Duration.ofSeconds(30));
     }
 
     private static RestClient restClient(HttpClient http, String baseUrl, String appKey, Duration timeout) {
@@ -112,7 +115,7 @@ public class TmapClient {
 
     private <T> T call(String api, Supplier<T> request) {
         if (!configured) {
-            log.warn("TMAP {} skipped: TMAP_APP_KEY is not set", api);
+            log.warn("TMAP {} skipped: TMAP_APP_KEY is not set or not usable", api);
             throw new BusinessException(ErrorCode.TMAP_UNAVAILABLE);
         }
         try {
