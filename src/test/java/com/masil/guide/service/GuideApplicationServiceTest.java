@@ -24,6 +24,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import com.masil.chat.service.ChatRoomCommandService;
 import com.masil.content.dao.RegionDao;
 import com.masil.course.service.CourseService;
+import com.masil.file.service.FileService;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
 import com.masil.guide.dao.GuideApplicationDao;
@@ -54,7 +55,8 @@ class GuideApplicationServiceTest {
         chatCommands = mock(ChatRoomCommandService.class);
         refunds = mock(PaymentRefundService.class);
         var recruitService = new GuideRecruitService(recruits, applications, mock(CourseService.class),
-                mock(RegionDao.class), mock(LocalVerificationQueryService.class), chatCommands, refunds);
+                mock(RegionDao.class), mock(LocalVerificationQueryService.class), chatCommands, refunds,
+                mock(FileService.class));
         service = new GuideApplicationService(applications, recruits, recruitService, chatCommands, refunds);
     }
 

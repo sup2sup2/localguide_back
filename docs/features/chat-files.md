@@ -14,13 +14,13 @@
 ## 정책
 
 - 파일 저장은 `FileStorageService` 인터페이스로 분리해 나중에 S3 등으로 바꿀 수 있게 합니다. 이 인터페이스는 `file` 패키지 내부용입니다.
-- 다른 기능(추천 사진 `local-posts.md`, 채팅, 회원 탈퇴)은 `FileService`(`com.masil.file.service`)의 아래 공개 메서드를 부릅니다.
+- 다른 기능(추천 사진 `local-posts.md`, 모집 글 사진 `guide-recruits.md`, 채팅, 회원 탈퇴)은 `FileService`(`com.masil.file.service`)의 아래 공개 메서드를 부릅니다.
   - `findFile(fileId)`: 메타데이터 조회. 삭제 대기 파일도 돌려주므로 필요하면 `isPendingDelete()`를 봅니다.
   - `requireUsable(fileId, ownerId, domainType)`, `requireUsable(fileIds, ownerId, domainType)`: 글·메시지에 붙이기 전에 쓸 수 있는 파일인지 확인하고, 호출한 트랜잭션이 끝날 때까지 행을 잠급니다. 업로더 본인이 아니거나, `domainType`이 다르거나, 삭제 대기이거나, 없으면 `404 FILE_NOT_FOUND`입니다. 목록은 요청 순서대로 돌려주고, 빈 목록은 빈 목록, 같은 `fileId`가 두 번 있으면 `400 INVALID_REQUEST`입니다.
   - `markForDeletion(fileIds)`: 삭제 대기로 표시하고 커밋되면 디스크 파일과 행을 지웁니다(아래 "파일 삭제 흐름"). 없는 `fileId`는 건너뜁니다.
   - `markForDeletionByUploader(uploaderId, domainType)`: 그 회원이 올린 `domainType` 파일을 모두 `markForDeletion`과 같은 방식으로 처리합니다. 회원 탈퇴에서 회원 행을 지우기 전에 같은 트랜잭션 안에서 부릅니다.
 - **F801 업로드 검증**
-  - 허용 확장자는 `domainType`마다 다릅니다. `LOCAL_POST`는 `jpg`, `jpeg`, `png`, `gif`, `webp`이고, `CHAT`은 여기에 `pdf`, `txt`, `zip`을 더합니다.
+  - 허용 확장자는 `domainType`마다 다릅니다. `LOCAL_POST`와 `GUIDE_RECRUIT`(가이드 모집 글 사진)은 `jpg`, `jpeg`, `png`, `gif`, `webp`이고, `CHAT`은 여기에 `pdf`, `txt`, `zip`을 더합니다.
   - 확장자는 파일 이름의 마지막 점 뒤를 소문자로 바꿔 비교합니다. 확장자가 없거나 허용하지 않으면 `UNSUPPORTED_FILE_TYPE`입니다.
   - 저장하는 Content-Type은 클라이언트가 보낸 값이 아니라 확장자로 정합니다.
   - 크기는 파일당 10MB, 요청당 100MB까지입니다.
@@ -32,6 +32,7 @@
   - 다운로드 API는 비회원도 호출할 수 있고, 권한은 서버가 `domainType`별로 확인합니다.
   - `CHAT`은 업로더 본인과, 그 파일을 첨부한 메시지가 있는 채팅방의 참여자가 받을 수 있습니다. 방을 나간 회원은 받을 수 없고, 업로더가 탈퇴해도 남은 참여자는 계속 받을 수 있습니다.
   - `LOCAL_POST`는 숨김이 아닌 추천 글에 붙은 사진이면 비회원도 받을 수 있습니다. 아직 글에 붙지 않은 사진과 숨김 글의 사진은 업로더 본인만 받을 수 있습니다.
+  - `GUIDE_RECRUIT`도 `LOCAL_POST`와 같습니다. 숨김이 아닌 모집 글에 붙은 사진이면 비회원도 받을 수 있고, 나머지는 업로더 본인만 받을 수 있습니다.
   - 남의 파일, 비회원 요청, 삭제 대기 파일, 없는 파일은 파일이 있는지 알리지 않도록 모두 `404 FILE_NOT_FOUND`입니다. `files` 행은 있으나 디스크에 파일이 없을 때도 `404 FILE_NOT_FOUND`입니다(서버 로그에 경고를 남김).
 - **F801 파일 삭제 흐름**
   - 삭제할 파일에 삭제 대기(`pending_delete_at`)를 표시해 바로 다운로드를 막습니다.
@@ -57,7 +58,7 @@
 - 새로 참여한 회원도 참여 전 메시지를 이력으로 볼 수 있습니다. 참여 전 메시지는 미읽음으로 세지 않습니다.
 - **F701 그룹방 탈퇴 안내**: 그룹방 회원이 탈퇴하면 남은 참여자에게 `"{닉네임}님이 탈퇴했습니다."` 시스템 메시지(`SYSTEM`)를 남기고 미읽음 수와 채팅 목록에 반영합니다. 탈퇴 회원이 작성한 모집 글의 그룹방은 제외합니다(`users.md` "회원 탈퇴 정책" 4번).
 - 회원 탈퇴 시 채팅 보존 예외(작성자 익명화, 1:1 방 읽기 전용)와 파일 삭제 규칙은 `users.md` "회원 탈퇴 정책"을 따릅니다.
-  - 탈퇴 시 `markForDeletionByUploader`에는 `LOCAL_POST`만 넘깁니다. 탈퇴 회원의 `CHAT` 업로드는 `ChatWithdrawalService.handleWithdrawal`이 어떤 메시지에도 붙지 않은 파일만 골라 삭제 대기로 표시하고, 남는 메시지가 참조하는 첨부는 보존합니다.
+  - 탈퇴 시 `markForDeletionByUploader`에는 `LOCAL_POST`와 `GUIDE_RECRUIT`을 넘깁니다. 탈퇴 회원의 `CHAT` 업로드는 `ChatWithdrawalService.handleWithdrawal`이 어떤 메시지에도 붙지 않은 파일만 골라 삭제 대기로 표시하고, 남는 메시지가 참조하는 첨부는 보존합니다.
 
 ## 관련 화면
 
@@ -76,8 +77,8 @@
 | `POST` | `/api/v1/chat/rooms/{roomId}/summary` | 참여자 | 최근 대화를 AI로 요약. 요청 본문 없음. 응답 `data`: `{ summary, decisions, openQuestions, messageCount, hasOlder, createdAt }`. `messageCount`는 요약에 쓴 메시지 수, `hasOlder`는 더 오래된 메시지가 있어 요약에서 빠졌는지, `createdAt`은 요약을 만든 시각. 글로 쓴 메시지가 없으면 AI를 부르지 않고 `summary`는 `null`, 목록은 비어 있고 `messageCount`는 0. 오류: 없는 방·비참여 `404 NOT_FOUND`, 횟수 초과·이미 요약 중 `429 CHAT_SUMMARY_LIMITED`, AI 사용 불가 `503 CHAT_SUMMARY_UNAVAILABLE` |
 | `PATCH` | `/api/v1/chat/rooms/{roomId}/read` | 참여자 | 마지막 읽은 메시지 위치(`lastReadMessageId`) 갱신 |
 | `DELETE` | `/api/v1/chat/rooms/{roomId}/leave` | 참여자 | 채팅방 나가기. 읽기 전용이 아닌 방이면 `"{닉네임}님이 나갔습니다."` 안내를 남김(미읽음 수·목록 마지막 메시지에서 제외, 방 구독자에게만 실시간 전송, `messageType`은 `SYSTEM`). 남은 회원이 없는 1:1 읽기전용 방이면 방·메시지 최종 삭제 |
-| `POST` | `/api/v1/files` | 회원 | 이미지·파일 업로드. `multipart/form-data`로 `file`과 `domainType`(`LOCAL_POST`/`CHAT`)을 보냄. 확장자·용량 검증 후 로컬 저장. 응답 `data`: `{ fileId(문자열), domainType, originalName, contentType, fileSize }`. 오류: 빈 파일 `400 EMPTY_FILE`, 허용하지 않는 확장자 `400 UNSUPPORTED_FILE_TYPE`, 크기 초과 `413 PAYLOAD_TOO_LARGE`, `file` 파트 없음 `400 INVALID_REQUEST`, `domainType`이 없거나 잘못된 값 `400 INVALID_REQUEST`, `multipart/form-data`가 아님 `415 UNSUPPORTED_MEDIA_TYPE` |
-| `GET` | `/api/v1/files/{fileId}/download` | 권한 보유자 (비회원 호출 가능) | 권한 확인 후 파일 내용을 `Content-Disposition: attachment`(UTF-8 파일 이름)로 응답. `CHAT`은 업로더 본인과 첨부 메시지가 있는 방의 참여자, `LOCAL_POST`는 업로더 본인과, 숨김이 아닌 추천 글에 붙은 사진이면 누구나 받을 수 있음. 남의 파일·비회원·삭제 대기·없는 파일, DB 행은 있으나 디스크에 파일이 없음은 `404 FILE_NOT_FOUND` |
+| `POST` | `/api/v1/files` | 회원 | 이미지·파일 업로드. `multipart/form-data`로 `file`과 `domainType`(`LOCAL_POST`/`GUIDE_RECRUIT`/`CHAT`)을 보냄. 확장자·용량 검증 후 로컬 저장. 응답 `data`: `{ fileId(문자열), domainType, originalName, contentType, fileSize }`. 오류: 빈 파일 `400 EMPTY_FILE`, 허용하지 않는 확장자 `400 UNSUPPORTED_FILE_TYPE`, 크기 초과 `413 PAYLOAD_TOO_LARGE`, `file` 파트 없음 `400 INVALID_REQUEST`, `domainType`이 없거나 잘못된 값 `400 INVALID_REQUEST`, `multipart/form-data`가 아님 `415 UNSUPPORTED_MEDIA_TYPE` |
+| `GET` | `/api/v1/files/{fileId}/download` | 권한 보유자 (비회원 호출 가능) | 권한 확인 후 파일 내용을 `Content-Disposition: attachment`(UTF-8 파일 이름)로 응답. `CHAT`은 업로더 본인과 첨부 메시지가 있는 방의 참여자, `LOCAL_POST`는 업로더 본인과, 숨김이 아닌 추천 글에 붙은 사진이면 누구나 받을 수 있음(`GUIDE_RECRUIT`은 모집 글 기준으로 같음). 남의 파일·비회원·삭제 대기·없는 파일, DB 행은 있으나 디스크에 파일이 없음은 `404 FILE_NOT_FOUND` |
 
 ## WebSocket (STOMP)
 

@@ -74,4 +74,12 @@
                        JOIN local_posts p ON p.post_id = i.post_id
                        WHERE i.file_id = #{fileId} AND p.is_hidden = 0)
     </select>
+
+    <!-- 모집 글 사진 다운로드 권한: 숨김이 아닌 글에 붙은 사진입니다(guide_recruit_images·guide_recruits 읽기). -->
+    <select id="existsPublicGuideRecruitImage" resultType="boolean">
+        SELECT EXISTS (SELECT 1
+                       FROM guide_recruit_images i
+                       JOIN guide_recruits g ON g.recruit_id = i.recruit_id
+                       WHERE i.file_id = #{fileId} AND g.is_hidden = 0)
+    </select>
 </mapper>

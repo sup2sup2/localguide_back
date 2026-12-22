@@ -60,6 +60,7 @@ class UserServiceWithdrawTest {
         order.verify(chats).handleWithdrawal(USER_ID);
         order.verify(dao).findByIdForUpdate(USER_ID);
         order.verify(files).markForDeletionByUploader(USER_ID, FileDomainType.LOCAL_POST);
+        order.verify(files).markForDeletionByUploader(USER_ID, FileDomainType.GUIDE_RECRUIT);
         order.verify(likes).cancelAll(USER_ID);
         order.verify(dao).deleteById(USER_ID);
         verifyNoMoreInteractions(files);

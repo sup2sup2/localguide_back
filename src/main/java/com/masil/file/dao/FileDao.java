@@ -34,4 +34,7 @@ public interface FileDao {
 
     /** 이 파일이 숨김이 아닌 추천 글에 붙어 있으면 true입니다. */
     boolean existsPublicLocalPostImage(@Param("fileId") long fileId);
+
+    /** 이 파일이 숨김이 아닌 가이드 모집 글에 붙어 있으면 true입니다. */
+    boolean existsPublicGuideRecruitImage(@Param("fileId") long fileId);
 }
