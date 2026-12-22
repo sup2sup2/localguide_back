@@ -51,9 +51,11 @@ public enum ErrorCode {
     ADMIN_ACCOUNT_PROTECTED(HttpStatus.CONFLICT, "ADMIN_ACCOUNT_PROTECTED", "관리자 계정은 강제 탈퇴할 수 없습니다."),
     TOUR_SYNC_UNAVAILABLE(HttpStatus.CONFLICT, "TOUR_SYNC_UNAVAILABLE", "지금은 관광 정보 동기화를 실행할 수 없습니다. API 키 설정과 최초 적재 여부를 확인하거나, 진행 중인 동기화가 끝난 뒤 다시 시도해 주세요."),
     VIDEO_ANALYSIS_LIMITED(HttpStatus.TOO_MANY_REQUESTS, "VIDEO_ANALYSIS_LIMITED", "지금은 영상을 더 분석할 수 없습니다. 하루에 분석할 수 있는 횟수를 넘었거나 다른 영상을 분석하고 있습니다."),
+    CHAT_SUMMARY_LIMITED(HttpStatus.TOO_MANY_REQUESTS, "CHAT_SUMMARY_LIMITED", "지금은 대화를 더 요약할 수 없습니다. 하루에 요약할 수 있는 횟수를 넘었거나 다른 요약을 만들고 있습니다."),
     TMAP_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "TMAP_UNAVAILABLE", "지도 서비스를 지금 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."),
     PAYMENT_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "PAYMENT_UNAVAILABLE", "결제 서비스를 지금 사용할 수 없습니다. 이미 결제했다면 잠시 후 결제 내역을 확인해 주세요."),
     VIDEO_ANALYSIS_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "VIDEO_ANALYSIS_UNAVAILABLE", "영상 분석을 지금 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."),
+    CHAT_SUMMARY_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "CHAT_SUMMARY_UNAVAILABLE", "대화 요약을 지금 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "서버 오류가 발생했습니다.");
 
     private final HttpStatus status;

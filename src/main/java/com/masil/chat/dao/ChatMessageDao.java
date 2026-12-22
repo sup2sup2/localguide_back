@@ -21,6 +21,9 @@ public interface ChatMessageDao {
     List<ChatMessageRow> findPage(@Param("roomId") long roomId, @Param("cursor") Long cursor,
                                   @Param("limit") int limit);
 
+    /** 요약에 쓸 회원 메시지(TEXT·IMAGE·FILE)를 최신순으로 limit개 읽습니다. 첨부 정보는 채우지 않습니다. */
+    List<ChatMessageRow> findLatestForSummary(@Param("roomId") long roomId, @Param("limit") int limit);
+
     boolean existsInRoom(@Param("roomId") long roomId, @Param("messageId") long messageId);
 
     /** roomIds 방의 메시지가 참조하는 첨부 파일 ID입니다(잠그지 않음). 방 행을 배타 잠금한 뒤 부릅니다. */

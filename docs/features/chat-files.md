@@ -47,6 +47,13 @@
   - `LEAVE`는 미읽음 수에 세지 않고, 채팅 목록의 마지막 메시지 미리보기와 정렬에도 쓰지 않습니다.
   - 실시간으로는 방 채널(`/sub/chat/rooms/{roomId}`)로만 보내고, 목록 갱신 채널(`/sub/users/{userId}/chat-updates`)로는 보내지 않습니다. 이력 조회와 실시간 메시지의 `messageType`은 `SYSTEM`으로 보입니다.
   - 상대가 탈퇴해 읽기 전용이 된 1:1 방에서 나갈 때는 남기지 않습니다. 상대도 이미 나간 1:1 방에서는 남기지만 받는 사람이 없습니다.
+- **F701 대화 요약**
+  - 참여자가 요청하면 최근 대화를 외부 AI(Gemini, SSAFY GMS 경유)로 요약해 요청한 사람에게만 돌려줍니다. 1:1·그룹·읽기 전용 방 모두 됩니다. DB에 저장하지 않습니다.
+  - 최근 메시지 300개까지 씁니다. 시스템 메시지와 나가기 안내는 빼고, 사진과 파일은 `[사진]`·`[파일]`로만 보냅니다(파일 이름은 보내지 않음). 참여 전 메시지도 들어갑니다.
+  - 보낸 사람은 닉네임 대신 `참여자1`, `참여자2`로, 탈퇴한 회원은 `탈퇴한 회원`으로 보내고, 답에 나온 별칭은 서버가 지금 닉네임으로 되돌립니다. 본문에 적힌 이름이나 연락처는 가려지지 않습니다. 본문에 직접 쓴 `참여자2`는 별칭과 헷갈리지 않게 `참여자 2`로 띄어 보냅니다.
+  - 회원마다 하루 10번, 서버 전체 하루 100번, 동시에 3개, 회원마다 한 번에 하나로 제한합니다. AI에 보낸 요청은 실패해도 셉니다.
+  - 방마다 마지막 요약 하나를 서버 메모리에 보관합니다(최대 200방). 그 뒤로 대화가 바뀌지 않았으면 다시 쓰고 횟수에 넣지 않습니다. 서버를 다시 켜면 횟수와 요약이 비워집니다.
+  - 답을 기다리는 동안 요청한 회원이 방을 나갔으면 `404 NOT_FOUND`입니다.
 - 새로 참여한 회원도 참여 전 메시지를 이력으로 볼 수 있습니다. 참여 전 메시지는 미읽음으로 세지 않습니다.
 - **F701 그룹방 탈퇴 안내**: 그룹방 회원이 탈퇴하면 남은 참여자에게 `"{닉네임}님이 탈퇴했습니다."` 시스템 메시지(`SYSTEM`)를 남기고 미읽음 수와 채팅 목록에 반영합니다. 탈퇴 회원이 작성한 모집 글의 그룹방은 제외합니다(`users.md` "회원 탈퇴 정책" 4번).
 - 회원 탈퇴 시 채팅 보존 예외(작성자 익명화, 1:1 방 읽기 전용)와 파일 삭제 규칙은 `users.md` "회원 탈퇴 정책"을 따릅니다.
@@ -66,6 +73,7 @@
 | `GET` | `/api/v1/chat/rooms` | 회원 | F701 제공 시 마이페이지에서도 내 채팅방 목록 조회 (방 유형, 마지막 메시지, 읽지 않은 메시지 수, 읽기 전용 여부) |
 | `POST` | `/api/v1/chat/rooms/direct` | 회원 | 가이드에게 1:1 문의 채팅방 생성 또는 기존 방 조회 (`targetUserId`, `recruitId` 모두 필수). 값이 없거나 자기 자신이면 `400 INVALID_REQUEST`, 없는 모집 글(숨김·취소된 글은 허용)이거나 가이드가 탈퇴했으면 `404 NOT_FOUND`, `targetUserId`가 그 글의 작성자가 아니면 `403 FORBIDDEN` |
 | `GET` | `/api/v1/chat/rooms/{roomId}/messages` | 참여자 | 채팅방 메시지 이력 조회 (`cursor`, `size`) |
+| `POST` | `/api/v1/chat/rooms/{roomId}/summary` | 참여자 | 최근 대화를 AI로 요약. 요청 본문 없음. 응답 `data`: `{ summary, decisions, openQuestions, messageCount, hasOlder, createdAt }`. `messageCount`는 요약에 쓴 메시지 수, `hasOlder`는 더 오래된 메시지가 있어 요약에서 빠졌는지, `createdAt`은 요약을 만든 시각. 글로 쓴 메시지가 없으면 AI를 부르지 않고 `summary`는 `null`, 목록은 비어 있고 `messageCount`는 0. 오류: 없는 방·비참여 `404 NOT_FOUND`, 횟수 초과·이미 요약 중 `429 CHAT_SUMMARY_LIMITED`, AI 사용 불가 `503 CHAT_SUMMARY_UNAVAILABLE` |
 | `PATCH` | `/api/v1/chat/rooms/{roomId}/read` | 참여자 | 마지막 읽은 메시지 위치(`lastReadMessageId`) 갱신 |
 | `DELETE` | `/api/v1/chat/rooms/{roomId}/leave` | 참여자 | 채팅방 나가기. 읽기 전용이 아닌 방이면 `"{닉네임}님이 나갔습니다."` 안내를 남김(미읽음 수·목록 마지막 메시지에서 제외, 방 구독자에게만 실시간 전송, `messageType`은 `SYSTEM`). 남은 회원이 없는 1:1 읽기전용 방이면 방·메시지 최종 삭제 |
 | `POST` | `/api/v1/files` | 회원 | 이미지·파일 업로드. `multipart/form-data`로 `file`과 `domainType`(`LOCAL_POST`/`CHAT`)을 보냄. 확장자·용량 검증 후 로컬 저장. 응답 `data`: `{ fileId(문자열), domainType, originalName, contentType, fileSize }`. 오류: 빈 파일 `400 EMPTY_FILE`, 허용하지 않는 확장자 `400 UNSUPPORTED_FILE_TYPE`, 크기 초과 `413 PAYLOAD_TOO_LARGE`, `file` 파트 없음 `400 INVALID_REQUEST`, `domainType`이 없거나 잘못된 값 `400 INVALID_REQUEST`, `multipart/form-data`가 아님 `415 UNSUPPORTED_MEDIA_TYPE` |
