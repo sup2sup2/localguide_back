@@ -21,6 +21,7 @@ class TourApiClientRequestTest {
     private static final String KEY = "a+b/c==";
     private final List<String> requests = new CopyOnWriteArrayList<>();
     private volatile int status = 200;
+    private volatile String resultCode = "0000";
     private HttpServer server;
     private TourApiClient client;
 
@@ -30,9 +31,11 @@ class TourApiClientRequestTest {
         server.createContext("/", exchange -> {
             requests.add(exchange.getRequestURI().getRawPath() + "?" + exchange.getRequestURI().getRawQuery());
             byte[] body = """
-                    {"response":{"header":{"resultCode":"0000"},"body":{"totalCount":1,"items":{"item":[
-                     {"contentid":"1","title":"하나","showflag":"0"}]}}}}
-                    """.getBytes(StandardCharsets.UTF_8);
+                    {"response":{"header":{"resultCode":"%s"},"body":{"totalCount":1,"items":{"item":[
+                     {"contentid":"1","title":"하나","showflag":"0","parking":"가능",
+                      "originimgurl":"https://a.kr/1_image2_1.jpg","overview":"설명<br>둘째 줄",
+                      "homepage":"<a href=\\"https://example.com/?a=1&amp;b=2\\" target=\\"_blank\\">홈페이지</a>"}]}}}}
+                    """.formatted(resultCode).getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.sendResponseHeaders(status, body.length);
             exchange.getResponseBody().write(body);
@@ -60,6 +63,43 @@ class TourApiClientRequestTest {
         assertThat(requests.get(1)).contains("showflag=1");
         assertThat(requests.get(2)).startsWith("/areaBasedList2?").contains("contentTypeId=12",
                 "serviceKey=a%2Bb%2Fc%3D%3D").doesNotContain("modifiedtime");
+    }
+
+    @Test
+    void readsTheOverviewAndHomepageOfOnePlace() {
+        assertThat(client.detail("126508")).get().satisfies(detail -> {
+            assertThat(detail.getOverview()).isEqualTo("설명<br>둘째 줄");
+            assertThat(detail.getHomepage()).isEqualTo("https://example.com/?a=1&b=2");
+        });
+        assertThat(requests.getFirst()).startsWith("/detailCommon2?").contains("contentId=126508");
+        assertThat(client.detail("sample-1")).isEmpty();
+        assertThat(requests).hasSize(1);
+        status = 500;
+        assertThat(client.detail("126508")).isEmpty();
+    }
+
+    @Test
+    void readsUsageAndPhotosAndTellsFailureFromNothing() {
+        assertThat(client.usage("126508", 12)).get().extracting(usage -> usage.getItems().getFirst().getValue())
+                .isEqualTo("가능");
+        assertThat(client.photos("126508")).contains(List.of("https://a.kr/1_image2_1.jpg"));
+        assertThat(requests.get(0)).startsWith("/detailIntro2?").contains("contentId=126508", "contentTypeId=12");
+        assertThat(requests.get(1)).startsWith("/detailImage2?").contains("contentId=126508", "imageYN=Y");
+        // 하루 호출 한도를 넘어도 HTTP 200으로 옵니다. 없는 것으로 저장하면 안 됩니다.
+        resultCode = "22";
+        assertThat(client.usage("126508", 12)).isEmpty();
+        assertThat(client.photos("126508")).isEmpty();
+        assertThat(client.detail("126508")).isEmpty();
+    }
+
+    @Test
+    void takesOnlyTheFirstWebAddressOfTheHomepage() {
+        assertThat(TourApiClient.firstUrl("공식 www.masil.kr / https://b.kr")).isEqualTo("http://www.masil.kr");
+        assertThat(TourApiClient.firstUrl("<a href='HTTPS://a.kr/x'>a</a><a href='https://b.kr'>b</a>"))
+                .isEqualTo("HTTPS://a.kr/x");
+        assertThat(TourApiClient.firstUrl("https://a.kr/" + "x".repeat(500))).isEmpty();
+        assertThat(TourApiClient.firstUrl("javascript:alert(1)")).isEmpty();
+        assertThat(TourApiClient.firstUrl("")).isEmpty();
     }
 
     @Test

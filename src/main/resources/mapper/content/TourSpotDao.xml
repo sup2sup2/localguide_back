@@ -4,7 +4,7 @@
     <select id="findVisibleDetail" resultType="com.masil.content.dto.TourSpotDetail">
         SELECT s.spot_id, s.content_id, s.content_type_id, s.region_code,
                CONCAT_WS(' ', r.sido_name, r.sigungu_name) AS region_name, s.title, s.addr1, s.addr2,
-               s.mapx, s.mapy, s.first_image, s.overview, s.tel, s.homepage
+               s.mapx, s.mapy, s.first_image, s.photos, s.overview, s.ai_guide, s.usage_info, s.tel, s.homepage
         FROM tour_spots s
         JOIN regions r ON r.region_code = s.region_code
         WHERE s.spot_id = #{spotId} AND s.show_flag = 1
@@ -15,9 +15,37 @@
         SELECT region_code FROM tour_spots WHERE content_id = #{contentId}
     </select>
 
-    <update id="updateOverviewIfEmpty">
-        UPDATE tour_spots SET overview = #{overview}
-        WHERE spot_id = #{spotId} AND show_flag = 1 AND overview IS NULL
+    <!--
+        사진이 있는 곳만 가까운 순서로 찾습니다. 위도 0.09도와 경도 0.115도는 우리나라에서 약 10km입니다.
+        문화시설에 많이 섞여 있는 동네 도서관은 함께 갈 곳으로 맞지 않아 뺍니다.
+    -->
+    <select id="findNearby" resultType="com.masil.content.dto.NearbySpot">
+        SELECT spot_id, content_type_id, title, addr1, first_image,
+               ROUND(ST_Distance_Sphere(POINT(mapx, mapy), POINT(#{mapx}, #{mapy}))) AS distance
+        FROM tour_spots
+        WHERE show_flag = 1 AND spot_id != #{spotId} AND first_image != ''
+          AND title NOT LIKE '%도서관'
+          AND mapx BETWEEN #{mapx} - 0.115 AND #{mapx} + 0.115
+          AND mapy BETWEEN #{mapy} - 0.09 AND #{mapy} + 0.09
+          AND content_type_id IN
+        <foreach collection="contentTypeIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY distance, spot_id
+        LIMIT #{limit}
+    </select>
+
+    <!-- 이미 있는 값은 두고 빈 값만 채웁니다. 홈페이지가 없는 곳은 빈 문자열로 남겨 다시 묻지 않습니다. -->
+    <update id="updateDetailIfEmpty">
+        UPDATE tour_spots
+        SET overview = COALESCE(overview, #{detail.overview}), homepage = COALESCE(homepage, #{detail.homepage}),
+            usage_info = COALESCE(usage_info, CAST(#{detail.usageInfo} AS JSON)),
+            photos = COALESCE(photos, CAST(#{detail.photos} AS JSON))
+        WHERE spot_id = #{spotId} AND show_flag = 1
+    </update>
+
+    <!-- AI가 정리하는 동안 원본 설명이 바뀌었으면 옛 설명으로 만든 소개이므로 저장하지 않습니다. -->
+    <update id="updateAiGuide">
+        UPDATE tour_spots SET ai_guide = #{aiGuide}
+        WHERE spot_id = #{spotId} AND overview = #{overview}
     </update>
 
     <select id="findExistingContentIds" resultType="string">
@@ -28,8 +56,8 @@
 
     <!--
         TourAPI 목록으로 받은 항목을 content_id 기준으로 넣거나 갱신합니다. 목록에 있는 항목은 표출 중이므로 show_flag = 1입니다.
-        원본 수정시각이 바뀌면 캐시한 overview를 비워 상세 진입 때 다시 받게 합니다.
-        ON DUPLICATE KEY UPDATE는 왼쪽부터 계산하므로 overview를 modified_time보다 먼저 둡니다.
+        원본 수정시각이 바뀌면 캐시한 overview, homepage, ai_guide, usage_info, photos를 비워 상세 진입 때 다시 받게 합니다.
+        ON DUPLICATE KEY UPDATE는 왼쪽부터 계산하므로 이 칸들을 modified_time보다 먼저 둡니다.
     -->
     <insert id="upsertSpots">
         INSERT INTO tour_spots (content_id, content_type_id, region_code, title, addr1, addr2, mapx, mapy,
@@ -42,6 +70,10 @@
         AS new
         ON DUPLICATE KEY UPDATE
             overview = IF(new.modified_time &lt;=&gt; tour_spots.modified_time, tour_spots.overview, NULL),
+            homepage = IF(new.modified_time &lt;=&gt; tour_spots.modified_time, tour_spots.homepage, NULL),
+            ai_guide = IF(new.modified_time &lt;=&gt; tour_spots.modified_time, tour_spots.ai_guide, NULL),
+            usage_info = IF(new.modified_time &lt;=&gt; tour_spots.modified_time, tour_spots.usage_info, NULL),
+            photos = IF(new.modified_time &lt;=&gt; tour_spots.modified_time, tour_spots.photos, NULL),
             content_type_id = new.content_type_id,
             region_code = new.region_code,
             title = new.title,

@@ -6,7 +6,7 @@ Masil의 관광 정보·현지인 추천 조회와 회원 API를 제공하는 Sp
 
 | 기능 | 현재 확인할 수 있는 범위 |
 | --- | --- |
-| F101 관광 정보·추천 조회 | 통합 목록(12건 고정, `page` 1~1000), 최신순·이름순·좋아요순, 관광지 상세 조회와 설명 캐시 |
+| F101 관광 정보·추천 조회 | 통합 목록(12건 고정, `page` 1~1000), 최신순·이름순·좋아요순, 관광지 상세 조회(설명·홈페이지·이용 정보·사진 캐시, 근처 관광지와 음식점), 소개글을 정리한 AI 소개(회원) |
 | F102 검색·필터 | 출처(`ALL`·`TOUR`·`LOCAL`), 법정동 시/도·시/군/구 코드, 콘텐츠 유형 8종, 제목·주소 키워드 검색 |
 | F103 회원 관리 | 소셜 로그인 후 가입, 닉네임 중복 확인·변경, 탈퇴 전 삭제 건수 조회, 회원·추천 글·로그인 세션 삭제 |
 | F104 마이페이지 API | 내 정보, 내 추천 콘텐츠, 내 여행 코스, 내 모집 글, 내 참여 신청, 내 결제 내역, 내 정산 내역 조회. 현지인 인증과 그 밖의 활동 목록은 각 기능과 연동 예정 |
@@ -55,12 +55,13 @@ $env:SPRING_PROFILES_ACTIVE = 'local'
 
 ### API 키와 `.env`
 
-`TMAP_APP_KEY`, `TOUR_API_KEY`, `GEMINI_API_KEY`, `KAKAO_CLIENT_ID`·`KAKAO_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`, `TOSS_CLIENT_KEY`·`TOSS_SECRET_KEY`, `MASIL_JWT_SECRET` 같은 키는 OS 환경 변수로 설정하거나, 프로젝트 루트(`pom.xml`이 있는 폴더)의 `.env`에 `KEY=value` 형식으로 한 줄씩 적습니다.
+`TMAP_APP_KEY`, `TOUR_API_KEY`, `GEMINI_API_KEY`, `CLAUDE_API_KEY`, `KAKAO_CLIENT_ID`·`KAKAO_CLIENT_SECRET`, `GOOGLE_CLIENT_ID`·`GOOGLE_CLIENT_SECRET`, `TOSS_CLIENT_KEY`·`TOSS_SECRET_KEY`, `MASIL_JWT_SECRET` 같은 키는 OS 환경 변수로 설정하거나, 프로젝트 루트(`pom.xml`이 있는 폴더)의 `.env`에 `KEY=value` 형식으로 한 줄씩 적습니다.
 
 ```properties
 TMAP_APP_KEY=발급받은-앱키
 TOUR_API_KEY=발급받은-디코딩-키
 GEMINI_API_KEY=발급받은-GMS-키
+CLAUDE_API_KEY=발급받은-Claude-키
 ```
 
 - `.env`는 git이 추적하지 않습니다. `application.yaml`의 `spring.config.import: optional:file:.env[.properties]`로 읽고, 파일이 없으면 건너뜁니다.
@@ -100,7 +101,7 @@ GEMINI_API_KEY=발급받은-GMS-키
 
 아래 키는 OS 환경 변수나 `.env`에 설정합니다(위 "API 키와 `.env`").
 
-- **TourAPI** — `TOUR_API_KEY`에 공공데이터포털 '한국관광공사_국문 관광정보 서비스_GW' 디코딩 키를 설정합니다. 이 키로 캐시되지 않은 관광지 설명을 조회합니다.
+- **TourAPI** — `TOUR_API_KEY`에 공공데이터포털 '한국관광공사_국문 관광정보 서비스_GW' 디코딩 키를 설정합니다. 이 키로 캐시되지 않은 관광지 설명, 홈페이지 주소, 이용 정보, 사진을 조회합니다.
   - **최초 적재(F1001-A)**: `TOUR_API_KEY`와 함께 `$env:MASIL_TOURAPI_INITIALLOAD = 'true'`를 설정하고 서버를 시작하면, 시작 직후 8개 유형 목록을 1,000건씩 받아 `content_id` 기준으로 넣거나 갱신합니다. API 호출은 약 55회이고 1분 안에 끝납니다.
   - 결과는 서버 로그(`TourAPI initial load finished`)와 `tour_sync_logs`(`sync_type = 'INITIAL'`)에서 확인합니다. 성공 이력이 있으면 변수를 켜 두어도 다시 실행하지 않습니다. 적재가 실패해도 서버는 계속 동작하고, 이력에 `FAILED`와 원인이 남습니다. 받은 페이지까지는 저장되어 있으므로 다시 시작하면 이어서 갱신합니다.
   - 지역은 TourAPI 법정동 코드(`lDongRegnCd` + `lDongSignguCd`)로 연결하고, 지역 마스터에 없으면 주소로 찾습니다. 시/도도 알 수 없는 항목(주로 주소가 없는 여행코스)은 저장하지 않고 이력에 건수만 남깁니다.
@@ -109,6 +110,11 @@ GEMINI_API_KEY=발급받은-GMS-키
     - 마지막으로 성공한 날짜(`target_date`)의 전날부터 오늘까지 하루씩 받습니다. TourAPI가 당일 변경분을 늦게 공개하기 때문에 겹쳐서 받습니다. 서버가 꺼져 있었거나 실패한 날의 변경분도 다음 실행에서 반영하고, 이미 반영한 항목은 건너뜁니다.
     - 결과는 `tour_sync_logs`(`sync_type = 'SCHEDULED'`)에서 확인합니다. 실행 시각은 환경 변수 `MASIL_TOURAPI_SYNCCRON`(예: `0 30 4 * * *`)으로 바꾸고, `-`로 두면 실행하지 않습니다.
     - 관리자 수동 실행(F901)은 `POST /api/v1/admin/tour-sync/run`입니다. 끝날 때까지 기다려 결과 건수를 돌려주고, 이력은 `sync_type = 'MANUAL'`로 남습니다. 키가 없거나, 최초 적재 전이거나, 이미 실행 중이면 시작하지 않고 `TOUR_SYNC_UNAVAILABLE`(409)입니다. 중복 실행 방지는 서버 한 대를 기준으로 합니다.
+- **관광지 AI 소개(F1001-A)** — `CLAUDE_API_KEY`에 Claude API 키를 설정합니다. 없으면 이 API만 `PLACE_GUIDE_UNAVAILABLE`(503)이고, 화면은 관광공사 원문을 보여 줍니다. 유튜브 영상 분석과 대화 요약은 Gemini를 그대로 씁니다.
+  - `GET /api/v1/tour-spots/{spotId}/guide`(회원): 관광공사 소개글과 이용 정보를 Claude Sonnet 5.5에 보내 한 줄 소개(`headline`), 즐길 거리(`highlights`), 추천 대상(`recommendedFor`)으로 정리합니다. 자료에 없는 내용은 쓰지 않도록 요청하지만 틀릴 수 있으므로 화면에 AI가 정리했다고 알리고 원문도 함께 보여 줍니다.
+  - 화면에서 회원이 "AI로 한눈에 보기"를 누르거나 전에 펼쳐 본 장소에 다시 들어오면 부릅니다. 관광지마다 처음 한 번만 만들어 `tour_spots.ai_guide`에 저장합니다. 한 곳에 입력 약 1,700토큰, 출력 약 350토큰(약 0.7센트)을 쓰고 3~6초 걸렸습니다. 관광공사가 원본을 바꾸면 동기화할 때 비우고 다음에 누를 때 다시 만듭니다.
+  - 새로 만드는 횟수는 회원마다 하루 50번, 서버 전체는 하루 300번으로 제한합니다. 한 회원은 동시에 3개, 서버 전체는 5개까지 만듭니다. 서버 전체 횟수는 환경 변수 `MASIL_CLAUDE_GUIDEDAILYLIMIT`로 바꿉니다. 저장된 소개를 보는 것은 횟수에 넣지 않습니다. 소개글이 50자보다 짧으면 만들지 않습니다.
+  - 모델을 바꾸려면 `CLAUDE_MODEL`을 설정합니다. 자동 테스트는 실제 Claude를 부르지 않습니다.
 - **소셜 로그인** — 카카오는 `KAKAO_CLIENT_ID`와 `KAKAO_CLIENT_SECRET`, 구글은 `GOOGLE_CLIENT_ID`와 `GOOGLE_CLIENT_SECRET`을 설정합니다. 제공자를 켜려면 무작위 32바이트 이상을 Base64로 인코딩한 `MASIL_JWT_SECRET`이 필요합니다. 기존 Vue 프록시를 쓰는 경우 제공자 콘솔에 `http://localhost:5173/login/oauth2/code/kakao` 또는 `http://localhost:5173/login/oauth2/code/google`을 등록합니다. 카카오는 콘솔에서 닉네임 동의항목을 켜야 닉네임을 받을 수 있고, 켜지 않으면 닉네임이 기본값 `마실회원`(중복이면 `마실회원#1`처럼 접미사)으로 만들어집니다. 회원·토큰 스키마, 콜백 주소, 쿠키 규칙은 로그인 담당 브랜치와 맞춰야 합니다.
 - **여행 코스(F201)** — `TMAP_APP_KEY`에 SK open API(openapi.sk.com) 앱키를 설정합니다. 없으면 장소 검색·순서 추천·경로 조회만 `TMAP_UNAVAILABLE`(503)이고, 코스 저장·조회는 그대로 됩니다.
   - `GET /api/v1/tmap/places?keyword=&page=`: 한 페이지 20건(`page` 1~200). 결과의 필드 이름은 코스 저장 요청의 `stops`와 같고, 좌표는 자동차로 들어가는 입구 기준입니다.
@@ -224,6 +230,7 @@ $env:MASIL_RUN_MYSQL_TESTS = 'true'
 | `PAYMENT_UNAVAILABLE` | 503 | 토스 테스트 키 없음·시간 초과·알 수 없는 응답. 승인 요청이었다면 결과는 서버가 나중에 확정 |
 | `VIDEO_ANALYSIS_UNAVAILABLE` | 503 | Gemini 키 없음·한도 초과·시간 초과·알 수 없는 응답, 유튜브 응답 없음 |
 | `CHAT_SUMMARY_UNAVAILABLE` | 503 | Gemini 키 없음·한도 초과·시간 초과·알 수 없는 응답·답변 거절로 대화를 요약하지 못함 |
+| `PLACE_GUIDE_UNAVAILABLE` | 503 | Claude 키 없음·응답 없음·답변 거절, 하루 횟수나 동시 실행 수를 넘음, 정리할 소개글이 없거나 너무 짧음 |
 | `INTERNAL_ERROR` | 500 | 처리되지 않은 서버 오류 |
 
 ## 커밋 메시지
