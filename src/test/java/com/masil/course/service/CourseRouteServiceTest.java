@@ -32,6 +32,8 @@ class CourseRouteServiceTest {
     private static final String B = "{\"lat\":35.0517,\"lng\":129.0847}";
     private static final CourseRouteResponse ROUTE = new CourseRouteResponse(10, 20,
             List.of(new CourseLegResponse(10, 20)), new double[][] {{129, 35}});
+    private static final CourseRouteResponse WALK_ROUTE = new CourseRouteResponse(8, 600,
+            List.of(new CourseLegResponse(8, 600)), new double[][] {{129, 35}});
     private final JsonMapper json = JsonMapper.builder().build();
     private TmapClient tmap;
     private CourseRouteService service;
@@ -41,6 +43,7 @@ class CourseRouteServiceTest {
         tmap = mock(TmapClient.class);
         service = new CourseRouteService(tmap);
         when(tmap.route(any(), any(), any(), any())).thenReturn(ROUTE);
+        when(tmap.walk(any(), any(), any())).thenReturn(WALK_ROUTE);
         when(tmap.optimize(any(), any(), any(), any())).thenReturn(new CourseOptimizeResponse(List.of(1, 0), ROUTE));
     }
 
@@ -68,6 +71,29 @@ class CourseRouteServiceTest {
     }
 
     @Test
+    void walkingUsesTheWalkingRouteWhateverTheDepartureTime() {
+        assertThat(service.route(walk("09:00:00", A, B))).isSameAs(WALK_ROUTE);
+        assertThat(service.route(walk("21:00:00", A, B))).isSameAs(WALK_ROUTE);
+        verify(tmap, times(1)).walk(any(), any(), any());
+        verify(tmap, never()).route(any(), any(), any(), any());
+
+        // 같은 장소라도 자동차 결과와 섞이지 않습니다.
+        assertThat(service.route(request("09:00:00", A, B))).isSameAs(ROUTE);
+    }
+
+    @Test
+    void walkingOrderIsRecommendedWithoutTheCarApi() {
+        // 부산역 → B(영도) → A(수영) → 해운대가 더 짧습니다.
+        CourseOptimizeResponse result = service.optimize(walk("09:00:00", A, B));
+        assertThat(result.getStopOrder()).containsExactly(1, 0);
+        assertThat(result.getRoute()).isSameAs(WALK_ROUTE);
+        verify(tmap, never()).optimize(any(), any(), any(), any());
+
+        service.route(walk("09:00:00", B, A));
+        verify(tmap, times(1)).walk(any(), any(), any());
+    }
+
+    @Test
     void failuresAreNotCached() {
         when(tmap.route(any(), any(), any(), any()))
                 .thenThrow(new BusinessException(ErrorCode.TMAP_UNAVAILABLE)).thenReturn(ROUTE);
@@ -84,6 +110,11 @@ class CourseRouteServiceTest {
         assertCode(() -> service.route(request("09:00:00", "{\"lat\":91,\"lng\":129}")), ErrorCode.INVALID_REQUEST);
         assertCode(() -> service.route(json.readValue("{}", CourseRouteRequest.class)), ErrorCode.INVALID_REQUEST);
         assertCode(() -> service.optimize(request("09:00:00", A)), ErrorCode.INVALID_REQUEST);
+        assertCode(() -> service.optimize(walk("09:00:00", A)), ErrorCode.INVALID_REQUEST);
+        for (String mode : List.of("BUS", "walk", "")) {
+            assertCode(() -> service.route(requestBy(mode, "09:00:00", A, B)), ErrorCode.INVALID_REQUEST);
+            assertCode(() -> service.optimize(requestBy(mode, "09:00:00", A, B)), ErrorCode.INVALID_REQUEST);
+        }
 
         assertCode(() -> service.searchPlaces("  ", 1), ErrorCode.INVALID_REQUEST);
         assertCode(() -> service.searchPlaces("가".repeat(101), 1), ErrorCode.KEYWORD_TOO_LONG);
@@ -92,12 +123,25 @@ class CourseRouteServiceTest {
         verifyNoInteractions(tmap);
     }
 
+    /** 이동 수단을 보내지 않던 기존 요청입니다. */
     private CourseRouteRequest request(String time, String... stops) {
+        return read("", time, stops);
+    }
+
+    private CourseRouteRequest walk(String time, String... stops) {
+        return requestBy("WALK", time, stops);
+    }
+
+    private CourseRouteRequest requestBy(String mode, String time, String... stops) {
+        return read("\"travelMode\":\"" + mode + "\",", time, stops);
+    }
+
+    private CourseRouteRequest read(String mode, String time, String... stops) {
         return json.readValue("""
                 {"title":"저장 요청을 그대로 보내도 됩니다","departure":{"name":"부산역","lat":35.1151,"lng":129.0415},
                  "arrival":{"name":"해운대","lat":35.1587,"lng":129.1604},
-                 "departureTime":"2026-12-20T%s","stops":[%s]}
-                """.formatted(time, String.join(",", stops)), CourseRouteRequest.class);
+                 %s"departureTime":"2026-12-20T%s","stops":[%s]}
+                """.formatted(mode, time, String.join(",", stops)), CourseRouteRequest.class);
     }
 
     private static void assertCode(ThrowingCallable call, ErrorCode code) {

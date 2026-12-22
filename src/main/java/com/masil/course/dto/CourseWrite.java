@@ -3,6 +3,8 @@ package com.masil.course.dto;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
+import com.masil.course.domain.TravelMode;
+
 import lombok.Builder;
 import lombok.Getter;
 
@@ -20,6 +22,7 @@ public class CourseWrite {
     private final BigDecimal arrivalLat;
     private final BigDecimal arrivalLng;
     private final LocalDateTime departureTime;
+    private final TravelMode travelMode;
     private final int totalDistanceM;
     private final int totalDurationSec;
     private final String routePolyline;

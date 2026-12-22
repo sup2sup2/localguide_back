@@ -2,6 +2,8 @@ package com.masil.course.dto;
 
 import java.time.LocalDateTime;
 
+import com.masil.course.domain.TravelMode;
+
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
@@ -14,6 +16,7 @@ public class MyCourseResponse {
     private String departureName;
     private String arrivalName;
     private int stopCount;
+    private TravelMode travelMode;
     private int totalDurationSec;
     private LocalDateTime createdAt;
 }

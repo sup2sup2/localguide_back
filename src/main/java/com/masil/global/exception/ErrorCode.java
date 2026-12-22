@@ -24,6 +24,7 @@ public enum ErrorCode {
     INVALID_ORIGIN(HttpStatus.FORBIDDEN, "INVALID_ORIGIN", "허용되지 않은 요청 출처입니다."),
     LOCAL_VERIFICATION_REQUIRED(HttpStatus.FORBIDDEN, "LOCAL_VERIFICATION_REQUIRED", "해당 지역의 현지인 인증이 필요합니다."),
     PLACE_NOT_FOUND(HttpStatus.NOT_FOUND, "PLACE_NOT_FOUND", "장소를 찾을 수 없습니다."),
+    WALK_ROUTE_NOT_FOUND(HttpStatus.NOT_FOUND, "WALK_ROUTE_NOT_FOUND", "걸어서 갈 수 있는 경로를 찾지 못했습니다. 장소나 이동 수단을 바꿔 다시 시도해 주세요."),
     ROUTE_NOT_FOUND(HttpStatus.NOT_FOUND, "ROUTE_NOT_FOUND", "자동차로 갈 수 있는 경로를 찾지 못했습니다. 장소를 바꿔 다시 시도해 주세요."),
     NOT_FOUND(HttpStatus.NOT_FOUND, "NOT_FOUND", "요청한 리소스를 찾을 수 없습니다."),
     FILE_NOT_FOUND(HttpStatus.NOT_FOUND, "FILE_NOT_FOUND", "파일을 찾을 수 없습니다."),

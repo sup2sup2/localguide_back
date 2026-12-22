@@ -9,6 +9,7 @@ import java.util.Optional;
 import org.springframework.stereotype.Service;
 
 import com.masil.course.client.TmapClient;
+import com.masil.course.domain.TravelMode;
 import com.masil.course.dto.CourseOptimizeResponse;
 import com.masil.course.dto.CoursePlaceRequest;
 import com.masil.course.dto.CourseRouteRequest;
@@ -17,6 +18,7 @@ import com.masil.course.dto.CourseStopRequest;
 import com.masil.course.dto.RoutePoint;
 import com.masil.course.dto.TmapPlacePageResponse;
 import com.masil.course.support.RouteCache;
+import com.masil.course.support.StopOrder;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
 
@@ -54,6 +56,10 @@ public class CourseRouteService {
             // 하나뿐이면 바꿀 순서가 없습니다.
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
+        if (TravelMode.from(request.getTravelMode()) == TravelMode.WALK) {
+            List<Integer> order = StopOrder.shortest(departure, arrival, stops);
+            return new CourseOptimizeResponse(order, walk(departure, arrival, order.stream().map(stops::get).toList()));
+        }
         String key = "optimize " + key(departureTime, departure, arrival, stops);
         Optional<CourseOptimizeResponse> cached = cache.get(key, CourseOptimizeResponse.class);
         if (cached.isPresent()) {
@@ -72,12 +78,27 @@ public class CourseRouteService {
         RoutePoint departure = point(request.getDeparture());
         RoutePoint arrival = point(request.getArrival());
         List<RoutePoint> stops = stops(request);
+        if (TravelMode.from(request.getTravelMode()) == TravelMode.WALK) {
+            return walk(departure, arrival, stops);
+        }
         String key = "route " + key(departureTime, departure, arrival, stops);
         Optional<CourseRouteResponse> cached = cache.get(key, CourseRouteResponse.class);
         if (cached.isPresent()) {
             return cached.get();
         }
         CourseRouteResponse result = tmap.route(departureTime, departure, arrival, stops);
+        cache.put(key, result);
+        return result;
+    }
+
+    /** 걷는 시간은 출발 시각과 상관없으므로 시각이 달라도 같은 결과를 씁니다. */
+    private CourseRouteResponse walk(RoutePoint departure, RoutePoint arrival, List<RoutePoint> stops) {
+        String key = "walk" + key(departure, arrival, stops);
+        Optional<CourseRouteResponse> cached = cache.get(key, CourseRouteResponse.class);
+        if (cached.isPresent()) {
+            return cached.get();
+        }
+        CourseRouteResponse result = tmap.walk(departure, arrival, stops);
         cache.put(key, result);
         return result;
     }
@@ -105,7 +126,11 @@ public class CourseRouteService {
 
     private static String key(LocalDateTime departureTime, RoutePoint departure, RoutePoint arrival,
                               List<RoutePoint> stops) {
-        StringBuilder key = new StringBuilder().append(departureTime);
+        return departureTime + key(departure, arrival, stops);
+    }
+
+    private static String key(RoutePoint departure, RoutePoint arrival, List<RoutePoint> stops) {
+        StringBuilder key = new StringBuilder();
         append(key, departure);
         stops.forEach(stop -> append(key, stop));
         append(key, arrival);

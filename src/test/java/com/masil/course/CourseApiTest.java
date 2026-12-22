@@ -130,6 +130,21 @@ class CourseApiTest {
     }
 
     @Test
+    void travelModeIsSavedAndReturned() throws Exception {
+        String owner = token(newUser());
+        String walk = body("걷는 코스", "[]").replace("\"stops\"", "\"travelMode\":\"WALK\",\"stops\"");
+        String path = "/api/v1/courses/" + data(send("POST", "/api/v1/courses", owner, walk)).path("courseId").asString();
+        assertThat(data(send("GET", path, owner, null)).path("travelMode").asString()).isEqualTo("WALK");
+        assertThat(data(send("GET", "/api/v1/users/me/courses", owner, null)).path(0).path("travelMode").asString())
+                .isEqualTo("WALK");
+
+        // 이동 수단을 보내지 않으면 자동차로 저장합니다.
+        assertThat(data(send("PUT", path, owner, body("자동차 코스", "[]"))).path("travelMode").asString()).isEqualTo("CAR");
+        assertError(send("PUT", path, owner, walk.replace("WALK", "BUS")), 400, "INVALID_REQUEST");
+        assertError(send("POST", "/api/v1/courses/route", owner, walk), 503, "TMAP_UNAVAILABLE");
+    }
+
+    @Test
     void tmapEndpointsNeedLoginAndReportMissingKey() throws Exception {
         String user = token(newUser());
         String route = """

@@ -23,6 +23,8 @@ public class CourseRequest {
     /** 한국 시간입니다. 시간대(Z)가 붙은 값은 그대로 잘려 저장되지 않도록 받지 않습니다. */
     @JsonFormat(lenient = OptBoolean.FALSE)
     private LocalDateTime departureTime;
+    /** CAR(자동차) 또는 WALK(도보)입니다. 없으면 CAR입니다. */
+    private String travelMode;
     private List<CourseStopRequest> stops;
     private Integer totalDistanceM;
     private Integer totalDurationSec;
