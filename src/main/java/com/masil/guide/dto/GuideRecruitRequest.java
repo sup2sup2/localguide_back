@@ -1,6 +1,7 @@
 package com.masil.guide.dto;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.OptBoolean;
@@ -30,4 +31,6 @@ public class GuideRecruitRequest {
     private Integer maxParticipants;
     @JsonDeserialize(using = WholeNumberDeserializer.class)
     private Integer feeAmount;
+    /** 올려 둔 사진(GUIDE_RECRUIT)을 보여 줄 순서로 10장까지 보냅니다. 생략하면 등록은 사진 없이 하고, 수정은 사진을 그대로 둡니다. */
+    private List<Long> fileIds;
 }

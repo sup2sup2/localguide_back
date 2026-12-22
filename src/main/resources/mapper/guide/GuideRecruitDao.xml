@@ -90,4 +90,37 @@
     <update id="updateStatus">
         UPDATE guide_recruits SET status = #{status}, updated_at = CURRENT_TIMESTAMP WHERE recruit_id = #{recruitId}
     </update>
+
+    <select id="findImageFileIds" resultType="long">
+        SELECT file_id FROM guide_recruit_images WHERE recruit_id = #{recruitId} ORDER BY sort_order
+    </select>
+
+    <select id="findImages" resultType="com.masil.guide.dto.GuideRecruitImageRow">
+        SELECT CAST(recruit_id AS CHAR) AS recruit_id, file_id
+        FROM guide_recruit_images
+        WHERE recruit_id IN
+        <foreach collection="recruitIds" item="recruitId" open="(" separator="," close=")">#{recruitId}</foreach>
+        ORDER BY recruit_id, sort_order
+    </select>
+
+    <select id="existsImageOfOtherRecruit" resultType="boolean">
+        SELECT EXISTS (
+            SELECT 1 FROM guide_recruit_images
+            WHERE recruit_id &lt;&gt; #{recruitId} AND file_id IN
+            <foreach collection="fileIds" item="fileId" open="(" separator="," close=")">#{fileId}</foreach>
+        )
+    </select>
+
+    <delete id="deleteImages">
+        DELETE FROM guide_recruit_images WHERE recruit_id = #{recruitId}
+    </delete>
+
+    <!-- 목록 순서가 사진 순서(1부터)입니다. -->
+    <insert id="insertImages">
+        INSERT INTO guide_recruit_images (recruit_id, file_id, sort_order)
+        VALUES
+        <foreach collection="fileIds" item="fileId" index="index" separator=",">
+            (#{recruitId}, #{fileId}, #{index} + 1)
+        </foreach>
+    </insert>
 </mapper>

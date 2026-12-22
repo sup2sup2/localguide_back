@@ -2,7 +2,7 @@
 
 > 팀 기획서(1210 최종)를 기능 단위로 나눈 개발 기준 문서입니다. 기획이 바뀌면 이 문서를 고칩니다.
 
-## 전체 ERD (18개 테이블, `payments` 제외)
+## 전체 ERD (18개 테이블, `payments`·`guide_recruit_images` 제외)
 
 ![Masil ERD](images/erd.png)
 
@@ -17,7 +17,7 @@ ERD는 테이블과 외래 키 관계를 요약합니다. 가입 동의 시각, 
    - `local_verifications`에는 GPS 좌표를 두지 않고 `region_code`, `verified_at`, `expires_at`만 저장합니다.
    - 회원 삭제 시 사용자 보유 데이터는 `ON DELETE CASCADE`로 정리하고 남는 게시물의 `like_count`는 같은 트랜잭션에서 갱신합니다. `users` 행 삭제 시 `chat_messages.sender_id`, `files.uploader_id`, `payments.user_id`·`guide_id`는 `SET NULL`이 됩니다. 결제 기록은 지우지 않습니다. `guide_recruits` 행 삭제 시(탈퇴에 따른 연쇄 삭제 포함) `chat_rooms.recruit_id`가 `SET NULL`이 됩니다. 삭제 대상 파일은 `features/users.md` "회원 탈퇴 정책"의 파일 삭제 규칙으로 정리합니다.
 
-## 전체 테이블 목록 요약 (19개 테이블)
+## 전체 테이블 목록 요약 (20개 테이블)
 
 | 도메인 | 테이블명 | 설명 | 비고 |
 | --- | --- | --- | --- |
@@ -34,6 +34,7 @@ ERD는 테이블과 외래 키 관계를 요약합니다. 가입 동의 시각, 
 | **추천 · 소통** | `comments` | 추천 콘텐츠 댓글 및 1단계 대댓글 | `parent_comment_id` 자기 참조 |
 | **추천 · 소통** | `likes` | 추천 콘텐츠 좋아요 | `UK(post_id, user_id)` 중복 방지 |
 | **가이드 모집** | `guide_recruits` | 인증 현지인의 가이드 동행 모집 글 | `fee_amount`는 결제 금액 |
+| **가이드 모집** | `guide_recruit_images` | 모집 글 첨부 사진 매핑 (V19에서 추가) | 최대 10장 (`sort_order`) |
 | **가이드 모집** | `guide_applications` | 회원의 가이드 참여 신청 및 승인 상태 | `UK(recruit_id, user_id)` |
 | **가이드 모집** | `payments` | 참가비 결제·환불·정산 기록 (V14·V15에서 추가) | 탈퇴·삭제 후에도 보존 (`SET NULL`) |
 | **채팅 · 파일** | `chat_rooms` | 1:1 문의 및 모집 그룹 채팅방 | `is_read_only` (상대 탈퇴 1:1 방) |
@@ -184,7 +185,7 @@ ERD는 테이블과 외래 키 관계를 요약합니다. 가입 동의 시각, 
 | `comments` | `comment_id`(PK), `post_id`(FK CASCADE), `user_id`(FK CASCADE), `parent_comment_id`(FK self CASCADE NULL), `content`(TEXT), `is_hidden`(TINYINT) | 댓글 및 1단계 대댓글 (부모 댓글의 `parent_comment_id`가 `NULL`일 때만 대댓글 허용) |
 | `likes` | `like_id`(PK), `post_id`(FK CASCADE), `user_id`(FK CASCADE), `UK(post_id, user_id)`, `created_at` | 회원당 1회 좋아요 중복 방지 |
 
-### 가이드 모집 도메인 (`guide_recruits`, `guide_applications`, `payments`)
+### 가이드 모집 도메인 (`guide_recruits`, `guide_recruit_images`, `guide_applications`, `payments`)
 
 - **`guide_recruits`**
 
@@ -201,6 +202,15 @@ ERD는 테이블과 외래 키 관계를 요약합니다. 가입 동의 시각, 
 | `status` | `VARCHAR(20)` | `NOT NULL, DEFAULT 'OPEN'` | `OPEN`(모집중) / `CLOSED`(마감) / `CANCELED`(취소) |
 | `is_hidden` | `TINYINT` | `NOT NULL, DEFAULT 0` | 관리자 숨김 여부 |
 | `created_at` / `updated_at` | `DATETIME` | `NOT NULL` | 작성 / 수정 일시 |
+
+- **`guide_recruit_images`** (V19에서 추가)
+
+| 컬럼명 | 데이터 타입 | 제약 조건 | 설명 |
+| --- | --- | --- | --- |
+| `recruit_image_id` | `BIGINT` | `PK, AUTO_INCREMENT` | 모집 글 사진 PK |
+| `recruit_id` | `BIGINT` | `NOT NULL, FK(guide_recruits.recruit_id) CASCADE, UK1` | 모집 글 ID |
+| `file_id` | `BIGINT` | `NOT NULL, FK(files.file_id) CASCADE, UNIQUE` | 사진 파일 ID. 파일 하나는 글 하나에만 붙음 |
+| `sort_order` | `INT` | `NOT NULL, UK1` | 보여 줄 순서 (1~10) |
 
 - **`guide_applications`**
 
@@ -260,7 +270,7 @@ ERD는 테이블과 외래 키 관계를 요약합니다. 가입 동의 시각, 
 | --- | --- | --- | --- |
 | `file_id` | `BIGINT` | `PK, AUTO_INCREMENT` | 파일 PK |
 | `uploader_id` | `BIGINT` | `NULL, FK(users.user_id) SET NULL` | 업로드한 회원 ID. 회원 행 삭제 시 `NULL` |
-| `domain_type` | `VARCHAR(20)` | `NOT NULL` | 사용 기능 (`LOCAL_POST`, `CHAT`) |
+| `domain_type` | `VARCHAR(20)` | `NOT NULL` | 사용 기능 (`LOCAL_POST`, `GUIDE_RECRUIT`, `CHAT`) |
 | `original_name` | `VARCHAR(255)` | `NOT NULL` | 업로드한 원래 파일 이름 |
 | `stored_name` | `VARCHAR(100)` | `NOT NULL, UNIQUE` | 저장 파일 이름 (`UUID.확장자`) |
 | `storage_path` | `VARCHAR(500)` | `NOT NULL` | 업로드 폴더 기준 저장 위치 키 (예: `chat/2026/12/<uuid>.png`). 절대 경로는 저장하지 않음 |

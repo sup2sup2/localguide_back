@@ -6,6 +6,8 @@ import java.util.Set;
 public enum FileDomainType {
     /** 현지인 추천 글 사진 */
     LOCAL_POST(Set.of("jpg", "jpeg", "png", "gif", "webp")),
+    /** 가이드 모집 글 사진 */
+    GUIDE_RECRUIT(Set.of("jpg", "jpeg", "png", "gif", "webp")),
     /** 채팅 첨부 */
     CHAT(Set.of("jpg", "jpeg", "png", "gif", "webp", "pdf", "txt", "zip"));
 

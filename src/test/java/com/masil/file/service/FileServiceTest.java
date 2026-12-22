@@ -57,7 +57,8 @@ class FileServiceTest {
         storage = mock(FileStorageService.class);
         FileCleanupService cleanup = new FileCleanupService(files, storage, mock(PlatformTransactionManager.class));
         service = new FileService(files, storage, cleanup,
-                List.of(new LocalPostFileAccessPolicy(files), new ChatFileAccessPolicy(files)));
+                List.of(new LocalPostFileAccessPolicy(files), new GuideRecruitFileAccessPolicy(files),
+                        new ChatFileAccessPolicy(files)));
         doAnswer(invocation -> {
             FileWrite write = invocation.getArgument(0);
             ReflectionTestUtils.setField(write, "fileId", FILE);
@@ -204,6 +205,19 @@ class FileServiceTest {
 
         when(files.findById(FILE)).thenReturn(Optional.of(file(OWNER, FileDomainType.LOCAL_POST, LocalDateTime.now())));
         assertError(() -> service.download(null, FILE), ErrorCode.FILE_NOT_FOUND);
+    }
+
+    @Test
+    void anyoneCanDownloadPhotoOfPublicGuideRecruit() {
+        var resource = new ByteArrayResource(new byte[] {1});
+        when(storage.load(anyString())).thenReturn(resource);
+        when(files.findById(FILE)).thenReturn(Optional.of(file(OWNER, FileDomainType.GUIDE_RECRUIT, null)));
+        assertThat(service.download(OWNER, FILE).getResource()).isSameAs(resource);
+        assertError(() -> service.download(null, FILE), ErrorCode.FILE_NOT_FOUND);
+
+        when(files.existsPublicGuideRecruitImage(FILE)).thenReturn(true);
+        assertThat(service.download(OTHER, FILE).getResource()).isSameAs(resource);
+        assertThat(service.download(null, FILE).getResource()).isSameAs(resource);
     }
 
     @Test

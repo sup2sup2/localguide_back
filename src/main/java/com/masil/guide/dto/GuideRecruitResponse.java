@@ -1,6 +1,7 @@
 package com.masil.guide.dto;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 import com.masil.course.dto.CourseResponse;
 
@@ -29,6 +30,8 @@ public class GuideRecruitResponse {
     private final int approvedCount;
     private final int feeAmount;
     private final String status;
+    /** 보여 줄 순서입니다. 없으면 빈 목록입니다. */
+    private final List<GuideRecruitImageResponse> images;
     private final CourseResponse course;
     private final GuideApplicationResponse myApplication;
     private final LocalDateTime createdAt;

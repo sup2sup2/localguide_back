@@ -2,21 +2,29 @@ package com.masil.guide.service;
 
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.masil.chat.service.ChatRoomCommandService;
 import com.masil.content.dao.RegionDao;
 import com.masil.course.service.CourseService;
+import com.masil.file.domain.FileDomainType;
+import com.masil.file.service.FileService;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
 import com.masil.guide.dao.GuideApplicationDao;
 import com.masil.guide.dao.GuideRecruitDao;
 import com.masil.guide.dto.GuideApplicationResponse;
 import com.masil.guide.dto.GuideRecruitIdResponse;
+import com.masil.guide.dto.GuideRecruitImageResponse;
+import com.masil.guide.dto.GuideRecruitImageRow;
 import com.masil.guide.dto.GuideRecruitItem;
 import com.masil.guide.dto.GuideRecruitPageResponse;
 import com.masil.guide.dto.GuideRecruitRequest;
@@ -45,6 +53,7 @@ public class GuideRecruitService {
     static final int MAX_PARTICIPANTS = 100;
     static final int MAX_FEE = 10_000_000;
     static final int MAX_MEETING_YEARS = 1;
+    static final int MAX_IMAGES = 10;
 
     private final GuideRecruitDao recruits;
     private final GuideApplicationDao applications;
@@ -53,6 +62,7 @@ public class GuideRecruitService {
     private final LocalVerificationQueryService verifications;
     private final ChatRoomCommandService chatRooms;
     private final PaymentRefundService refunds;
+    private final FileService files;
 
     /** 최신순입니다. 지역 마스터에 없는 regionCode는 400 INVALID_PAGE_REQUEST입니다. */
     @Transactional(readOnly = true)
@@ -63,7 +73,7 @@ public class GuideRecruitService {
             throw new BusinessException(ErrorCode.INVALID_PAGE_REQUEST);
         }
         LocalDateTime now = LocalDateTime.now();
-        List<GuideRecruitItem> content = recruits.findRecruits(condition, now);
+        List<GuideRecruitItem> content = withImages(recruits.findRecruits(condition, now));
         long total = recruits.countRecruits(condition, now);
         return new GuideRecruitPageResponse(content, condition.getPage(), condition.getSize(), total,
                 Math.ceilDiv(total, condition.getSize()));
@@ -71,7 +81,20 @@ public class GuideRecruitService {
 
     @Transactional(readOnly = true)
     public List<GuideRecruitItem> findMine(long userId) {
-        return recruits.findMine(userId, LocalDateTime.now());
+        return withImages(recruits.findMine(userId, LocalDateTime.now()));
+    }
+
+    /** 글마다 따로 읽지 않도록 목록에 있는 글의 사진을 한 번에 읽어 나눠 담습니다. */
+    private List<GuideRecruitItem> withImages(List<GuideRecruitItem> items) {
+        if (items.isEmpty()) {
+            return items;
+        }
+        Map<String, List<GuideRecruitImageResponse>> images = recruits
+                .findImages(items.stream().map(GuideRecruitItem::getRecruitId).toList()).stream()
+                .collect(Collectors.groupingBy(GuideRecruitImageRow::getRecruitId,
+                        Collectors.mapping(row -> GuideRecruitImageResponse.from(row.getFileId()), Collectors.toList())));
+        items.forEach(item -> item.setImages(images.getOrDefault(item.getRecruitId(), List.of())));
+        return items;
     }
 
     /** viewerId는 로그인하지 않았으면 null입니다. */
@@ -95,6 +118,7 @@ public class GuideRecruitService {
                 .approvedCount(applications.countApproved(recruitId))
                 .feeAmount(recruit.getFeeAmount())
                 .status(recruit.getStatus())
+                .images(recruits.findImageFileIds(recruitId).stream().map(GuideRecruitImageResponse::from).toList())
                 .course(recruit.getCourseId() == null ? null : courses.get(viewerId, recruit.getCourseId()))
                 .myApplication(viewerId == null ? null : applications.findByUser(recruitId, viewerId)
                         .map(GuideApplicationResponse::from).orElse(null))
@@ -103,8 +127,12 @@ public class GuideRecruitService {
                 .build();
     }
 
-    /** 인증한 시/군/구에만 쓸 수 있습니다. 인증이 없거나 만료됐거나 다른 지역이면 403 LOCAL_VERIFICATION_REQUIRED입니다. */
-    @Transactional
+    /**
+     * 인증한 시/군/구에만 쓸 수 있습니다. 인증이 없거나 만료됐거나 다른 지역이면 403 LOCAL_VERIFICATION_REQUIRED입니다.
+     * READ COMMITTED로 실행합니다. REPEATABLE READ에서는 사진 행이 없는 글의 사진을 지울 때 이웃 글이 들어갈 자리까지 잠겨
+     * 동시에 올리는 글끼리 교착하고, 파일 잠금을 기다리는 사이 다른 글에 붙은 사진도 보이지 않습니다.
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public GuideRecruitIdResponse create(long userId, GuideRecruitRequest request) {
         if (request == null || request.getRegionCode() == null) {
             throw invalid();
@@ -114,6 +142,7 @@ public class GuideRecruitService {
         requireUpcoming(recruit.getMeetingAt(), LocalDateTime.now());
         requireOwnCourse(userId, recruit);
         recruits.insertRecruit(userId, request.getRegionCode(), recruit);
+        replaceImages(userId, recruit.getRecruitId(), request.getFileIds());
         return new GuideRecruitIdResponse(Long.toString(recruit.getRecruitId()));
     }
 
@@ -121,8 +150,9 @@ public class GuideRecruitService {
      * 지역을 뺀 내용을 통째로 바꿉니다. 인증이 만료되어도 수정할 수 있고, 취소했거나 모임이 시작한 글은 수정할 수 없습니다.
      * 시작한 모임을 다시 미래로 옮기면 받은 참가비가 옛 일정으로 정산되어 환불되지 않고, 같은 신청으로 두 번 결제될 수 있습니다.
      * 승인된 참여자가 있으면 모임 일시·장소·참가비를 바꾸거나 정원을 승인 인원보다 줄일 수 없습니다(409 RECRUIT_EDIT_RESTRICTED).
+     * 등록과 같은 이유로 READ COMMITTED로 실행합니다.
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public GuideRecruitResponse update(long userId, long recruitId, GuideRecruitRequest request) {
         LocalDateTime now = LocalDateTime.now();
         GuideRecruitRow current = lockOwn(userId, recruitId, now);
@@ -142,6 +172,7 @@ public class GuideRecruitService {
             throw new BusinessException(ErrorCode.RECRUIT_EDIT_RESTRICTED);
         }
         requireOwnCourse(userId, recruit);
+        replaceImages(userId, recruitId, request.getFileIds());
         recruits.updateRecruit(recruitId, recruit);
         return get(userId, recruitId);
     }
@@ -208,6 +239,28 @@ public class GuideRecruitService {
     private static void requireUpcoming(LocalDateTime meetingAt, LocalDateTime now) {
         if (!meetingAt.isAfter(now) || meetingAt.isAfter(now.plusYears(MAX_MEETING_YEARS))) {
             throw invalid();
+        }
+    }
+
+    /** 사진 목록을 요청 순서대로 바꾸고, 빠진 사진은 파일까지 지웁니다. fileIds가 null이면 사진을 그대로 둡니다. */
+    private void replaceImages(long userId, long recruitId, List<Long> fileIds) {
+        if (fileIds == null) {
+            return;
+        }
+        if (fileIds.size() > MAX_IMAGES) {
+            throw invalid();
+        }
+        // requireUsable이 파일 행을 잠그므로, 같은 파일을 두 글에 동시에 붙이는 요청은 차례로 처리됩니다.
+        files.requireUsable(fileIds, userId, FileDomainType.GUIDE_RECRUIT);
+        if (!fileIds.isEmpty() && recruits.existsImageOfOtherRecruit(recruitId, fileIds)) {
+            throw invalid();
+        }
+        List<Long> removed = new ArrayList<>(recruits.findImageFileIds(recruitId));
+        removed.removeAll(fileIds);
+        files.markForDeletion(removed);
+        recruits.deleteImages(recruitId);
+        if (!fileIds.isEmpty()) {
+            recruits.insertImages(recruitId, fileIds);
         }
     }
 

@@ -149,16 +149,18 @@ class AdminContentServiceTest {
         when(recruits.findRecruitForUpdate(eq(20L), any())).thenReturn(Optional.of(
                 recruit(20L, "CLOSED", LocalDateTime.now().plusDays(1), true)));
         when(chatRooms.findRoomIdsByRecruitId(20L)).thenReturn(List.of(9L, 3L));
+        when(recruits.findImageFileIds(20L)).thenReturn(List.of(5L, 6L));
 
         service.delete(ADMIN, "recruit", 20L);
 
-        // 모집 글 → 결제 → 채팅방 순서로 잠급니다.
-        var order = inOrder(recruits, refunds, chatRooms, admin);
+        // 모집 글 → 결제 → 채팅방 → 사진 파일 순서로 잠급니다.
+        var order = inOrder(recruits, refunds, chatRooms, files, admin);
         order.verify(recruits).findRecruitForUpdate(eq(20L), any());
         order.verify(refunds).refundRecruit(20L);
         order.verify(chatRooms).findRoomIdsByRecruitId(20L);
         order.verify(chatRooms).sendSystemMessage(3L, "모집이 취소되었습니다");
         order.verify(chatRooms).sendSystemMessage(9L, "모집이 취소되었습니다");
+        order.verify(files).markForDeletion(List.of(5L, 6L));
         order.verify(admin).deleteRecruit(20L);
     }
 
@@ -168,10 +170,12 @@ class AdminContentServiceTest {
                 recruit(20L, "CLOSED", LocalDateTime.now().minusMinutes(1), false)));
         when(recruits.findRecruitForUpdate(eq(21L), any())).thenReturn(Optional.of(
                 recruit(21L, "CANCELED", LocalDateTime.now().plusDays(1), false)));
+        when(recruits.findImageFileIds(20L)).thenReturn(List.of(5L));
 
         service.delete(ADMIN, "recruit", 20L);
         service.delete(ADMIN, "recruit", 21L);
 
+        verify(files).markForDeletion(List.of(5L));
         verify(admin).deleteRecruit(20L);
         verify(admin).deleteRecruit(21L);
         verifyNoInteractions(refunds);
