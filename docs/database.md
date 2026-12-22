@@ -135,6 +135,7 @@ ERD는 테이블과 외래 키 관계를 요약합니다. 가입 동의 시각, 
 | `departure_name` / `departure_lat` / `departure_lng` | `VARCHAR(150)` / `DECIMAL(10,7)` / `DECIMAL(11,7)` | `NOT NULL` | 출발지 이름 / WGS84 위도 / 경도 |
 | `arrival_name` / `arrival_lat` / `arrival_lng` | `VARCHAR(150)` / `DECIMAL(10,7)` / `DECIMAL(11,7)` | `NOT NULL` | 도착지 이름 / WGS84 위도 / 경도 |
 | `departure_time` | `DATETIME` | `NOT NULL` | 출발 예정 시각 |
+| `travel_mode` | `VARCHAR(10)` | `NOT NULL, DEFAULT 'CAR'` | 이동 수단 (`CAR` 자동차, `WALK` 도보). V16에서 추가 |
 | `total_distance_m` / `total_duration_sec` | `INT` | `NOT NULL, DEFAULT 0` | 총 거리(m) 및 예상 이동시간(초) |
 | `route_polyline` | `MEDIUMTEXT` | `NULL` | TMAP 경로 좌표 JSON |
 | `created_at` / `updated_at` | `DATETIME` | `NOT NULL` | 생성 / 수정 일시 |
