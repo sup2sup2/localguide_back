@@ -11,6 +11,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.text.Normalizer;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -157,6 +158,22 @@ class FileApiTest {
         assertError(upload(null, "CHAT", "a.txt", new byte[] {1}), 401, "UNAUTHORIZED");
         assertThat(jdbc.sql("SELECT COUNT(*) FROM files WHERE uploader_id = :id").param("id", ownerId)
                 .query(Long.class).single()).isEqualTo(1);
+    }
+
+    /** 한글은 UTF-8로 한 글자에 3바이트(자모로 분리되면 최대 9바이트)라, 톰캣 기본값(파트 헤더 512바이트)에서는 413이었습니다. */
+    @Test
+    void longKoreanFileNamesAreAcceptedAndCutTo255Characters() throws Exception {
+        String owner = token(newUser());
+
+        String composed = "각".repeat(251) + ".txt";
+        assertThat(uploadedName(owner, composed)).isEqualTo(composed);
+
+        // macOS처럼 자모로 분리된(NFD) 255자 이름은 765글자가 되어 확장자를 남기고 255글자로 줄입니다.
+        String decomposed = Normalizer.normalize("각".repeat(255), Normalizer.Form.NFD) + ".txt";
+        assertThat(decomposed).hasSize(769);
+        assertThat(uploadedName(owner, decomposed)).isEqualTo(decomposed.substring(0, 251) + ".txt");
+
+        assertError(upload(owner, "CHAT", "각".repeat(2000) + ".txt", new byte[] {1}), 413, "PAYLOAD_TOO_LARGE");
     }
 
     /** 이어 보기 조건은 삭제 대기 시각과 파일 ID를 함께 봅니다. 가장 오래된 시각으로 표시해 다른 행과 섞이지 않게 합니다. */

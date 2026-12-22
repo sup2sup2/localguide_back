@@ -14,6 +14,10 @@ server:
   # Behind a reverse proxy on an internal address, Tomcat's RemoteIpValve applies
   # X-Forwarded-Proto/Host/Port so the Origin check and OAuth redirect_uri see the public URL.
   forward-headers-strategy: native
+  tomcat:
+    # The default 512B rejects long Korean upload names with 413. A 255-character name takes up to 2,295 bytes
+    # in UTF-8 when decomposed (NFD, 9 bytes per syllable), plus the other part headers.
+    max-part-header-size: 4KB
 
 mybatis:
   mapper-locations: classpath:mapper/**/*.xml
