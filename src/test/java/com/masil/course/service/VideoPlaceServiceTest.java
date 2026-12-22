@@ -47,8 +47,9 @@ class VideoPlaceServiceTest {
         youtube = mock(YoutubeClient.class);
         gemini = mock(GeminiClient.class);
         tmap = mock(TmapClient.class);
-        service = new VideoPlaceService(youtube, gemini, tmap);
+        service = new VideoPlaceService(youtube, gemini, tmap, 50);
         when(gemini.isConfigured()).thenReturn(true);
+        when(tmap.isConfigured()).thenReturn(true);
         when(youtube.title(any())).thenReturn("영월 여행");
         when(tmap.searchPlaces(anyString(), anyInt())).thenReturn(page());
     }
@@ -107,15 +108,36 @@ class VideoPlaceServiceTest {
     }
 
     @Test
-    void dailyLimitCountsOnlyNewAnalyses() {
+    void dailyLimitCountsEveryNewRequestToGemini() {
+        when(youtube.title("missing____")).thenThrow(new BusinessException(ErrorCode.VIDEO_NOT_AVAILABLE));
+        assertCode(() -> service.findPlaces(USER, request("missing____")), ErrorCode.VIDEO_NOT_AVAILABLE);
         when(gemini.findPlaces("failed_____")).thenThrow(new BusinessException(ErrorCode.VIDEO_ANALYSIS_UNAVAILABLE));
         assertCode(() -> service.findPlaces(USER, request("failed_____")), ErrorCode.VIDEO_ANALYSIS_UNAVAILABLE);
-        for (int i = 0; i < VideoPlaceService.DAILY_LIMIT; i++) {
+        for (int i = 1; i < VideoPlaceService.DAILY_LIMIT; i++) {
             service.findPlaces(USER, request("video_____" + i));
         }
         assertCode(() -> service.findPlaces(USER, request("one_too_man")), ErrorCode.VIDEO_ANALYSIS_LIMITED);
-        assertThat(service.findPlaces(USER, request("video_____0")).getPlaces()).isEmpty();
+        assertThat(service.findPlaces(USER, request("video_____1")).getPlaces()).isEmpty();
         service.findPlaces(2L, request("one_too_man"));
+        verify(gemini, times(VideoPlaceService.DAILY_LIMIT + 1)).findPlaces(any());
+    }
+
+    @Test
+    void theWholeServerStopsAtItsDailyLimit() {
+        VideoPlaceService small = new VideoPlaceService(youtube, gemini, tmap, 2);
+        small.findPlaces(1L, request("video_____1"));
+        small.findPlaces(2L, request("video_____2"));
+        assertCode(() -> small.findPlaces(3L, request("video_____3")), ErrorCode.VIDEO_ANALYSIS_LIMITED);
+        assertThat(small.findPlaces(3L, request("video_____1")).getPlaces()).isEmpty();
+        verify(gemini, times(2)).findPlaces(any());
+    }
+
+    @Test
+    void geminiIsNotCalledWithoutATmapKey() {
+        when(tmap.isConfigured()).thenReturn(false);
+        assertCode(() -> service.findPlaces(USER, request("aaaaaaaaaaa")), ErrorCode.TMAP_UNAVAILABLE);
+        verify(gemini, never()).findPlaces(any());
+        verifyNoInteractions(youtube);
     }
 
     @Test
@@ -129,7 +151,7 @@ class VideoPlaceServiceTest {
         when(gemini.isConfigured()).thenReturn(false);
         assertCode(() -> service.findPlaces(USER, request("aaaaaaaaaaa")), ErrorCode.VIDEO_ANALYSIS_UNAVAILABLE);
         verify(gemini, never()).findPlaces(any());
-        verifyNoInteractions(tmap);
+        verify(tmap, never()).searchPlaces(anyString(), anyInt());
     }
 
     private void found(VideoPlaceCandidate... places) {

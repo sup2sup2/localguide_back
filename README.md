@@ -116,10 +116,10 @@ GEMINI_API_KEY=발급받은-GMS-키
   - 순서 추천 응답은 `stopOrder`(보낸 `stops`의 0부터 시작하는 위치를 추천 순서로 나열)와 그 순서의 `route`입니다. 경로를 따로 조회하지 않아도 됩니다.
   - 경로의 `legs`는 방문 순서대로 경유지 수 + 1개이고 마지막이 도착지까지의 구간입니다. `routePolyline`은 `[경도, 위도]` 쌍이며 최대 5,000개로 솎아 줍니다. 긴 코스는 응답에 20초 가까이 걸릴 수 있습니다.
   - 무료 한도는 하루에 순서 추천 50건, 경로 100건(경유지가 없는 경로와 장소 검색은 별도)이고 넘으면 차단됩니다. 그래서 같은 요청의 결과를 서버 메모리에 10분 보관합니다. 자동 테스트는 실제 TMAP을 부르지 않습니다.
-- **유튜브 영상으로 코스 만들기(F201)** — `GEMINI_API_KEY`에 SSAFY GMS 키를 설정합니다. 장소를 지도에서 찾으므로 `TMAP_APP_KEY`도 필요합니다. 키가 없으면 이 API만 `VIDEO_ANALYSIS_UNAVAILABLE`(503)입니다. 키에 한글이나 보이지 않는 글자가 섞여 있으면 없는 것으로 보고, 시작할 때 키 이름만 로그에 남깁니다.
+- **유튜브 영상으로 코스 만들기(F201)** — `GEMINI_API_KEY`에 SSAFY GMS 키를 설정합니다. 장소를 지도에서 찾으므로 `TMAP_APP_KEY`도 필요합니다. Gemini 키가 없으면 이 API만 `VIDEO_ANALYSIS_UNAVAILABLE`(503)이고, TMAP 키가 없으면 Gemini를 부르지 않고 `TMAP_UNAVAILABLE`(503)입니다. 키에 한글이나 보이지 않는 글자가 섞여 있으면 없는 것으로 보고, 시작할 때 키 이름만 로그에 남깁니다.
   - `POST /api/v1/courses/video-places`(회원, 본문 `{"videoUrl": "https://youtu.be/..."}`): 유튜브 oEmbed로 공개 영상인지 확인한 뒤 Gemini에 영상 주소를 보내 장소 이름을 받고, TMAP에서 이름과 시/군/구가 맞는 장소를 찾습니다. 영상을 내려받지 않고, 결과를 DB에 저장하지 않습니다.
   - 응답은 `videoId`, `title`, `places`(영상에 나온 순서, 최대 15곳)입니다. `place`는 TMAP 장소 검색 결과와 같은 모양이고, 지도에서 찾지 못했으면 `null`입니다. AI가 틀릴 수 있으므로 화면에서 사용자가 확인한 뒤 코스로 저장합니다.
-  - 긴 영상은 앞 20분까지 봅니다. 15분 영상 하나에 약 10만 토큰을 쓰고 15~30초 걸렸습니다. 그래서 회원마다 하루 10번으로 제한하고, 같은 영상의 결과는 서버 메모리에 24시간 보관합니다. 서버를 다시 켜면 둘 다 비워집니다.
+  - 긴 영상은 앞 20분까지 봅니다. 15분 영상 하나에 약 10만 토큰을 쓰고 15~30초 걸렸습니다. 그래서 회원마다 하루 10번, 서버 전체는 하루 50번으로 제한하고, 같은 영상의 결과는 서버 메모리에 24시간 보관합니다. Gemini에 보낸 요청은 실패해도 횟수에 넣습니다. 서버를 다시 켜면 횟수와 결과가 모두 비워집니다. 서버 전체 횟수는 OS 환경 변수 `MASIL_GEMINI_DAILYLIMIT`로 바꿉니다(`.env`에 넣으면 무시됩니다).
   - Google AI Studio 키를 쓰려면 `GEMINI_BASE_URL=https://generativelanguage.googleapis.com`을, 모델을 바꾸려면 `GEMINI_MODEL`을 함께 설정합니다. 자동 테스트는 실제 Gemini를 부르지 않습니다.
 - **참가비 결제(F602)** — 토스페이먼츠 개발자센터의 "API 개별 연동 키" 중 테스트 키 두 개를 `TOSS_CLIENT_KEY`(`test_ck_...`)와 `TOSS_SECRET_KEY`(`test_sk_...`)에 설정합니다. 사업자 등록이나 계약 없이 가입만 하면 받을 수 있습니다. 없거나 실결제 키(`live_...`)면 주문과 승인이 `PAYMENT_UNAVAILABLE`(503)이고, 모집·신청은 그대로 됩니다. 결제위젯용 키(`test_gck_...`, `test_gsk_...`)는 주문번호 조회를 할 수 없어 쓰지 않습니다. 자동 테스트는 실제 토스를 부르지 않습니다.
 - **현지인 동네 인증(F301)** — `TMAP_APP_KEY`가 필요합니다. 없으면 `POST /api/v1/local-verifications`가 `TMAP_UNAVAILABLE`(503)이고, 인증 상태 조회는 그대로 됩니다. 실제 키로 서울 중구, 수원시 장안구, 광주 서구(`12240`), 세종 좌표가 맞는 시/군/구로 바뀌는 것을 확인했습니다. 현재 위치가 선택한 지역과 다르면 `REGION_MISMATCH`(400), 다른 기능이 쓸 `LocalVerificationQueryService.requireVerified`는 그 지역의 인증이 없거나 만료되면 `LOCAL_VERIFICATION_REQUIRED`(403)를 던집니다. 추천 글(F401)과 모집 글(F601) 등록에 연동했습니다.
@@ -215,7 +215,7 @@ $env:MASIL_RUN_MYSQL_TESTS = 'true'
 | `CHAT_PARTNER_LEFT` | 409 | 상대가 나간 1:1 채팅방에 메시지 전송(STOMP `/user/queue/errors`로 받음) |
 | `ADMIN_ACCOUNT_PROTECTED` | 409 | 관리자가 자기 계정이나 다른 관리자 계정을 강제 탈퇴 |
 | `TOUR_SYNC_UNAVAILABLE` | 409 | TourAPI 키 없음·최초 적재 전·다른 동기화 실행 중이라 수동 동기화를 시작하지 못함 |
-| `VIDEO_ANALYSIS_LIMITED` | 429 | 영상 분석 하루 횟수(회원마다 10번)를 넘었거나, 내 다른 분석이 진행 중이거나, 서버에서 3개를 분석하는 중 |
+| `VIDEO_ANALYSIS_LIMITED` | 429 | 영상 분석 하루 횟수(회원마다 10번, 서버 전체 50번)를 넘었거나, 내 다른 분석이 진행 중이거나, 서버에서 3개를 분석하는 중 |
 | `TMAP_UNAVAILABLE` | 503 | TMAP 키 없음·한도 초과·시간 초과·알 수 없는 응답 |
 | `PAYMENT_UNAVAILABLE` | 503 | 토스 테스트 키 없음·시간 초과·알 수 없는 응답. 승인 요청이었다면 결과는 서버가 나중에 확정 |
 | `VIDEO_ANALYSIS_UNAVAILABLE` | 503 | Gemini 키 없음·한도 초과·시간 초과·알 수 없는 응답, 유튜브 응답 없음 |

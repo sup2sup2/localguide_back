@@ -10,6 +10,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import com.masil.course.client.GeminiClient;
@@ -27,14 +28,12 @@ import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
 
 import lombok.AllArgsConstructor;
-import lombok.RequiredArgsConstructor;
 
 /**
  * 유튜브 여행 영상에 나온 장소를 코스 경유지 후보로 바꿉니다. 아무것도 저장하지 않습니다.
  * AI가 답한 이름은 틀릴 수 있으므로 TMAP에서 이름과 지역이 맞는 장소를 찾은 것만 좌표를 붙입니다.
  */
 @Service
-@RequiredArgsConstructor
 public class VideoPlaceService {
     static final int DAILY_LIMIT = 10;
     private static final int MAX_RUNNING = 3;
@@ -45,8 +44,17 @@ public class VideoPlaceService {
     private final TmapClient tmap;
     /** 같은 영상을 다시 분석하지 않습니다. TMAP이 실패해 다시 요청해도 AI는 부르지 않습니다. */
     private final RouteCache cache = new RouteCache(Duration.ofHours(24), 200, System::nanoTime);
-    private final VideoAnalysisLimit limit = new VideoAnalysisLimit(DAILY_LIMIT, MAX_RUNNING,
-            () -> LocalDate.now(ZoneId.of("Asia/Seoul")));
+    private final VideoAnalysisLimit limit;
+
+    /** 서버 전체의 하루 횟수는 팀이 함께 쓰는 Gemini 크레딧에 맞춰 설정으로 바꿀 수 있습니다. */
+    public VideoPlaceService(YoutubeClient youtube, GeminiClient gemini, TmapClient tmap,
+                             @Value("${masil.gemini.daily-limit:50}") int dailyTotal) {
+        this.youtube = youtube;
+        this.gemini = gemini;
+        this.tmap = tmap;
+        limit = new VideoAnalysisLimit(DAILY_LIMIT, dailyTotal, MAX_RUNNING,
+                () -> LocalDate.now(ZoneId.of("Asia/Seoul")));
+    }
 
     public VideoPlacesResponse findPlaces(long userId, VideoPlaceRequest request) {
         String videoId = Optional.ofNullable(request).map(VideoPlaceRequest::getVideoUrl)
@@ -69,18 +77,22 @@ public class VideoPlaceService {
         if (!gemini.isConfigured()) {
             throw new BusinessException(ErrorCode.VIDEO_ANALYSIS_UNAVAILABLE);
         }
+        if (!tmap.isConfigured()) {
+            // 장소를 찾을 수 없으면 분석해도 쓸 수 없으므로 AI를 부르기 전에 멈춥니다.
+            throw new BusinessException(ErrorCode.TMAP_UNAVAILABLE);
+        }
         if (!limit.tryStart(userId)) {
             throw new BusinessException(ErrorCode.VIDEO_ANALYSIS_LIMITED);
         }
-        boolean analyzed = false;
+        boolean sent = false;
         try {
             String title = youtube.title(videoId);
+            sent = true;
             Analysis analysis = new Analysis(title, gemini.findPlaces(videoId));
             cache.put(videoId, analysis);
-            analyzed = true;
             return analysis;
         } finally {
-            limit.finish(userId, analyzed);
+            limit.finish(userId, sent);
         }
     }
 
