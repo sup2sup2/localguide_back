@@ -164,6 +164,22 @@ class GuideRecruitImageApiTest {
         assertThat(stored).allSatisfy(path -> assertThat(path).doesNotExist());
     }
 
+    @Test
+    void deletionByAdminRemovesPhotosWithTheRecruit() throws Exception {
+        String a = upload(guide, "GUIDE_RECRUIT");
+        String b = upload(guide, "GUIDE_RECRUIT");
+        String recruit = create(body(a + "," + b));
+        String kept = upload(guide, "GUIDE_RECRUIT");
+        create(body(kept));
+        List<Path> stored = storedPaths(a, b);
+        assertThat(stored).hasSize(2).allSatisfy(path -> assertThat(path).exists());
+
+        data(send("DELETE", "/api/v1/admin/contents/recruit/" + recruit, admin(), null));
+        assertThat(count("SELECT COUNT(*) FROM files WHERE file_id IN (" + a + "," + b + ")")).isZero();
+        assertThat(stored).allSatisfy(path -> assertThat(path).doesNotExist());
+        assertThat(download(kept, null)).isEqualTo(200);
+    }
+
     /** 사진 없는 글을 함께 올려도 서로 잠금을 기다리다 실패하지 않습니다. */
     @Test
     void recruitsCanBeCreatedAtTheSameTime() throws Exception {
@@ -221,6 +237,14 @@ class GuideRecruitImageApiTest {
     private List<Path> storedPaths(String... ids) {
         return jdbc.sql("SELECT storage_path FROM files WHERE file_id IN (:ids)").param("ids", List.of(ids))
                 .query(String.class).list().stream().map(UPLOAD_DIR::resolve).toList();
+    }
+
+    private String admin() {
+        LocalDateTime now = LocalDateTime.now();
+        long id = users.signUp("google", UUID.randomUUID().toString(), "사진관리자", now, now).getUserId();
+        userIds.add(id);
+        jdbc.sql("UPDATE users SET role = 'ADMIN' WHERE user_id = :id").param("id", id).update();
+        return sessions.open(id).getAccessToken();
     }
 
     private String verifiedGuide() {

@@ -96,7 +96,7 @@ public class AdminContentService {
      *   <li>추천 글: 사진 파일을 삭제 대기로 표시하고 글을 지웁니다. 댓글·좋아요·사진 연결은 함께 지워집니다(작성자 삭제와 같음).</li>
      *   <li>댓글: 대댓글도 함께 지워집니다.</li>
      *   <li>모집 글: 모임 전이고 취소하지 않은 글이면 받은 참가비를 모두 환불하고, 연결된 채팅방(방 ID 오름차순)에
-     *       "모집이 취소되었습니다"를 남긴 뒤 지웁니다. 신청은 함께 지워지고 결제 기록과 채팅방은 남습니다.</li>
+     *       "모집이 취소되었습니다"를 남긴 뒤 지웁니다. 사진 파일은 삭제 대기로 표시하고, 신청은 함께 지워지고 결제 기록과 채팅방은 남습니다.</li>
      * </ul>
      */
     @Transactional
@@ -117,6 +117,7 @@ public class AdminContentService {
                     chatRooms.findRoomIdsByRecruitId(id).stream().sorted()
                             .forEach(roomId -> chatRooms.sendSystemMessage(roomId, CANCEL_MESSAGE));
                 }
+                files.markForDeletion(recruits.findImageFileIds(id));
                 admin.deleteRecruit(id);
             }
             case COMMENT -> {
