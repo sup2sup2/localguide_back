@@ -78,6 +78,18 @@ class UserServiceSignUpTest {
         assertThat(nicknameFor("마실 user_01!")).isEqualTo("마실user01");
     }
 
+    /** 한글로 분류되지만 보이지 않거나 완성된 글자와 똑같이 보이는 문자는 쓸 수 없습니다. */
+    @Test
+    void invisibleAndLookalikeHangulIsNotAllowed() {
+        assertThat(nicknameFor("\u3164\u3164\u3164")).isEqualTo("마실회원");
+        assertThat(nicknameFor("마실\u3164\u115F")).isEqualTo("마실");
+        for (String nickname : new String[] {"\u3164\u3164", "마실\u3164", "\u1106\u1161\u1109\u1175\u11AF", "마실\uFFA0"}) {
+            assertThatThrownBy(() -> service.checkNickname(1L, nickname)).isInstanceOfSatisfying(BusinessException.class,
+                    ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.INVALID_NICKNAME));
+        }
+        assertThat(service.checkNickname(1L, "마실ㅋㅋㅠ").isAvailable()).isTrue();
+    }
+
     @Test
     void longNameIsCutToTwelveCharacters() {
         assertThat(nicknameFor("가나다라마바사아자차카타")).isEqualTo("가나다라마바사아자차카타");

@@ -29,8 +29,10 @@ import lombok.RequiredArgsConstructor;
 @Service
 @RequiredArgsConstructor
 public class UserService {
-    private static final Pattern NICKNAME = Pattern.compile("[\\p{IsHangul}A-Za-z0-9]{2,12}");
-    private static final Pattern NON_NICKNAME = Pattern.compile("[^\\p{IsHangul}A-Za-z0-9]");
+    /** 한글은 완성된 글자와 낱자(ㅋ, ㅠ)만 받습니다. IsHangul에는 보이지 않는 글자(U+3164)와 겉모습이 같은 조합용 자모도 들어 있습니다. */
+    private static final String NICKNAME_CHARACTERS = "가-힣ㄱ-ㅎㅏ-ㅣA-Za-z0-9";
+    private static final Pattern NICKNAME = Pattern.compile("[" + NICKNAME_CHARACTERS + "]{2,12}");
+    private static final Pattern NON_NICKNAME = Pattern.compile("[^" + NICKNAME_CHARACTERS + "]");
     private static final String DEFAULT_NICKNAME = "마실회원";
     private static final int MAX_NICKNAME_LENGTH = 12;
     private static final int MAX_PROVIDER_USER_ID_LENGTH = 100;

@@ -162,6 +162,14 @@ class CourseApiTest {
         assertError(send("POST", "/api/v1/courses", owner, "{\"title\":\"출발지 없음\"}"), 400, "INVALID_REQUEST");
         assertError(send("POST", "/api/v1/courses", owner, "not json"), 400, "INVALID_REQUEST");
         assertError(send("GET", "/api/v1/courses/abc", owner, null), 400, "INVALID_REQUEST");
+        String stop = "[{\"externalPlaceId\":\"p1\",\"placeName\":\"장소\",\"lat\":35,\"lng\":129}]";
+        assertError(send("POST", "/api/v1/courses", owner, body("출처 없음", stop)), 400, "INVALID_REQUEST");
+        String valid = body("출발 시각", "[]");
+        for (String time : List.of("+10000-01-01T09:00:00", "0999-12-31T09:00:00", "2026-12-20T09:00:00Z")) {
+            String invalid = valid.replace("2026-12-20T09:00:00", time);
+            assertError(send("POST", "/api/v1/courses", owner, invalid), 400, "INVALID_REQUEST");
+            assertError(send("POST", "/api/v1/courses/route", owner, invalid), 400, "INVALID_REQUEST");
+        }
         assertThat(count("SELECT COUNT(*) FROM travel_courses WHERE user_id = " + userIds.get(0))).isZero();
     }
 

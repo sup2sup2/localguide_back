@@ -51,6 +51,7 @@ public class LocalPostService {
     private static final Set<Integer> PLACE_CONTENT_TYPES = Set.of(12, 14, 15, 28, 32, 38, 39);
     private static final BigDecimal MAX_LAT = BigDecimal.valueOf(90);
     private static final BigDecimal MAX_LNG = BigDecimal.valueOf(180);
+    private static final int MAX_COORDINATE_SCALE = 30;
 
     private final LocalPostDao posts;
     private final LikeDao likes;
@@ -251,9 +252,9 @@ public class LocalPostService {
         return stripped;
     }
 
-    /** DECIMAL(10,7)·(11,7)에 맞게 소수 7자리로 반올림합니다. */
+    /** DECIMAL(10,7)·(11,7)에 맞게 소수 7자리로 반올림합니다. 1e-9000000처럼 자릿수가 긴 값은 반올림이 오래 걸려 받지 않습니다. */
     private static BigDecimal coordinate(BigDecimal value, BigDecimal limit) {
-        if (value == null || value.abs().compareTo(limit) > 0) {
+        if (value == null || value.scale() > MAX_COORDINATE_SCALE || value.abs().compareTo(limit) > 0) {
             throw invalid();
         }
         return value.setScale(7, RoundingMode.HALF_UP);

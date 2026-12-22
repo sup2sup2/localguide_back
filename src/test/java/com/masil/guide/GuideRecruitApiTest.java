@@ -278,6 +278,30 @@ class GuideRecruitApiTest {
     }
 
     @Test
+    void ambiguousOrOutOfRangeValuesAreRejected() throws Exception {
+        String guide = verifiedGuide();
+        String valid = body("북촌 산책", 3);
+        String meeting = "\"" + MEETING + "\"";
+        for (String invalid : List.of(
+                // 시간대가 붙은 일시, 1년 넘게 남은 일시
+                valid.replace(meeting, "\"" + MEETING + "Z\""),
+                valid.replace(meeting, "\"" + MEETING + "+09:00\""),
+                valid.replace(meeting, "\"" + MEETING.plusYears(1) + "\""),
+                valid.replace(meeting, "\"9999-12-30T10:00:00\""),
+                valid.replace(meeting, "\"+10000-01-01T10:00:00\""),
+                valid.replace("5000", "\"\""),
+                valid.replace("5000", "1000.9"),
+                valid.replace("\"maxParticipants\":3", "\"maxParticipants\":3.5"))) {
+            assertThat(invalid).isNotEqualTo(valid);
+            assertError(send("POST", RECRUITS, guide, invalid), 400, "INVALID_REQUEST");
+        }
+        // 참가비를 빼면 무료입니다.
+        String free = create(guide, valid.replace(",\"feeAmount\":5000", ""));
+        assertThat(data(send("GET", RECRUITS + "/" + free, null, null)).path("feeAmount").asInt()).isZero();
+        create(guide, valid.replace(meeting, "\"" + LocalDateTime.now().plusYears(1).minusDays(1) + "\""));
+    }
+
+    @Test
     void reapplyingCountsAsANewApplication() throws Exception {
         String guide = verifiedGuide();
         String recruit = create(guide, body("북촌 산책", 3));

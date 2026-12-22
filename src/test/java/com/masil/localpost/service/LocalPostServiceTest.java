@@ -312,6 +312,7 @@ class LocalPostServiceTest {
                 body -> body.remove("place"),
                 body -> placeOf(body).put("sourceType", "KAKAO"),
                 body -> placeOf(body).remove("address"),
+                body -> placeOf(body).put("lat", new BigDecimal("1e-9000000")),
                 body -> placeOf(body).put("lat", 91));
 
         for (Consumer<Map<String, Object>> change : invalid) {

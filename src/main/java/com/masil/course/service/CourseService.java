@@ -42,6 +42,7 @@ public class CourseService {
     private static final Set<String> SOURCE_TYPES = Set.of("TOUR_API", "TMAP");
     private static final BigDecimal MAX_LAT = BigDecimal.valueOf(90);
     private static final BigDecimal MAX_LNG = BigDecimal.valueOf(180);
+    private static final int MAX_COORDINATE_SCALE = 30;
 
     private final CourseDao courses;
     private final ObjectMapper json;
@@ -148,7 +149,7 @@ public class CourseService {
         }
         CoursePlaceRequest departure = require(request.getDeparture());
         CoursePlaceRequest arrival = require(request.getArrival());
-        LocalDateTime departureTime = require(request.getDepartureTime()).truncatedTo(ChronoUnit.SECONDS);
+        LocalDateTime departureTime = departureTime(request.getDepartureTime()).truncatedTo(ChronoUnit.SECONDS);
         return CourseWrite.builder()
                 .userId(userId)
                 .title(text(request.getTitle(), 100))
@@ -174,7 +175,8 @@ public class CourseService {
         }
         List<CourseStopWrite> stops = new ArrayList<>();
         for (CourseStopRequest stop : requests) {
-            if (stop == null || !SOURCE_TYPES.contains(stop.getSourceType())) {
+            // Set.of()는 contains(null)에서 예외가 납니다.
+            if (stop == null || stop.getSourceType() == null || !SOURCE_TYPES.contains(stop.getSourceType())) {
                 throw invalid();
             }
             stops.add(CourseStopWrite.builder()
@@ -221,6 +223,15 @@ public class CourseService {
         return value == null || value.isBlank() ? null : text(value, max);
     }
 
+    /** DATETIME에 저장할 수 있는 연도(1000~9999)여야 합니다. */
+    static LocalDateTime departureTime(LocalDateTime value) {
+        int year = require(value).getYear();
+        if (year < 1000 || year > 9999) {
+            throw invalid();
+        }
+        return value;
+    }
+
     static BigDecimal latitude(BigDecimal value) {
         return coordinate(value, MAX_LAT);
     }
@@ -229,9 +240,12 @@ public class CourseService {
         return coordinate(value, MAX_LNG);
     }
 
-    /** DECIMAL(10,7)·(11,7)에 맞게 소수 7자리로 반올림합니다. 범위를 넘으면 400입니다. */
+    /**
+     * DECIMAL(10,7)·(11,7)에 맞게 소수 7자리로 반올림합니다. 범위를 넘으면 400입니다.
+     * 1e-9000000처럼 자릿수가 긴 값은 반올림이 오래 걸려 받지 않습니다.
+     */
     private static BigDecimal coordinate(BigDecimal value, BigDecimal limit) {
-        if (value == null || value.abs().compareTo(limit) > 0) {
+        if (value == null || value.scale() > MAX_COORDINATE_SCALE || value.abs().compareTo(limit) > 0) {
             throw invalid();
         }
         return value.setScale(7, RoundingMode.HALF_UP);
