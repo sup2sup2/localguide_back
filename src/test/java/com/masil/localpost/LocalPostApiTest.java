@@ -33,6 +33,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 import com.masil.auth.service.AuthService;
+import com.masil.chat.ChatFixtures;
 import com.masil.file.domain.FileDomainType;
 import com.masil.file.service.FileService;
 import com.masil.user.service.UserService;
@@ -252,7 +253,8 @@ class LocalPostApiTest {
         long others = upload(partnerId);
         String partner = token(partnerId);
         String roomId = data(send("POST", "/api/v1/chat/rooms/direct", partner,
-                "{\"targetUserId\":\"" + ownerId + "\"}")).path("roomId").asString();
+                "{\"targetUserId\":\"%d\",\"recruitId\":\"%d\"}".formatted(ownerId,
+                        ChatFixtures.insertRecruit(jdbc, ownerId, "사진 문의 모집")))).path("roomId").asString();
         roomIds.add(Long.parseLong(roomId));
         jdbc.sql("INSERT INTO chat_messages (room_id, sender_id, message_type, file_id) VALUES (:room, :sender, 'IMAGE', :file)")
                 .param("room", roomId).param("sender", ownerId).param("file", sentChat).update();
@@ -278,7 +280,8 @@ class LocalPostApiTest {
         JsonNode room = data(send("GET", "/api/v1/chat/rooms", partner, null)).path(0);
         assertThat(room.path("roomId").asString()).isEqualTo(roomId);
         assertThat(room.path("readOnly").asBoolean()).isTrue();
-        assertThat(count("SELECT COUNT(*) FROM chat_messages WHERE sender_id IS NULL AND room_id = " + roomId)).isEqualTo(1);
+        assertThat(count("SELECT COUNT(*) FROM chat_messages WHERE sender_id IS NULL AND message_type = 'IMAGE'"
+                + " AND room_id = " + roomId)).isEqualTo(1);
         assertThat(storedPath(sentChat)).exists();
         assertThat(storedPath(others)).exists();
         assertThat(count("SELECT COUNT(*) FROM files WHERE pending_delete_at IS NULL AND file_id IN (" + sentChat + ","
