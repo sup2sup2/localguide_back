@@ -357,6 +357,69 @@ class PaymentApiTest {
                 .containsExactly("REFUNDED", "PAID", "FAILED");
     }
 
+    /** 한 건을 처리하다 예외가 나도 뒤에 있는 다른 회원의 결제와 환불은 마무리합니다. */
+    @Test
+    void oneBrokenPaymentDoesNotStopTheRecoveryOfOthers() throws Exception {
+        String broken = recruit(FEE);
+        String brokenOrder = loseResponse(broken);
+        // 정산 예정일을 저장할 수 없는 일시입니다. 지금은 API로 넣을 수 없지만 예전에 저장된 글이 있을 수 있습니다.
+        jdbc.sql("UPDATE guide_recruits SET meeting_at = '9999-12-30 10:00:00' WHERE recruit_id = :id")
+                .param("id", broken).update();
+        String recruit = recruit(FEE);
+        String lostOrder = loseResponse(recruit);
+        TOSS.confirm = FakeToss.Confirm.APPROVE;
+        String refunding = token(newUser("환불"));
+        String refundOrder = pay(refunding, join(recruit, refunding));
+        TOSS.cancelFailures = 1;
+        data(send("DELETE", RECRUITS + "/" + recruit + "/applications/me", refunding, null));
+        await(() -> TOSS.cancelFailures == 0);
+
+        List<String> orders = List.of(brokenOrder, lostOrder, refundOrder);
+        for (int i = 0; i < orders.size(); i++) {
+            jdbc.sql("UPDATE payments SET updated_at = CURRENT_TIMESTAMP - INTERVAL :minutes MINUTE WHERE order_id = :id")
+                    .param("minutes", 30 - i).param("id", orders.get(i)).update();
+        }
+        recover();
+        assertThat(orders).extracting(this::status).containsExactly("CONFIRMING", "PAID", "REFUNDED");
+    }
+
+    /** 취소하고 다시 승인받는 사이 참가비가 바뀌면, 열어 둔 결제창으로 옛 금액을 낼 수 없습니다. */
+    @Test
+    void reapprovedApplicantCannotPayTheOldFee() throws Exception {
+        String recruit = recruit(FEE);
+        String traveler = token(newUser("여행자"));
+        String application = join(recruit, traveler);
+        String oldOrder = order(traveler, application).path("orderId").asString();
+        data(send("DELETE", RECRUITS + "/" + recruit + "/applications/me", traveler, null));
+        data(send("PUT", RECRUITS + "/" + recruit, guide, recruitBody("북촌 산책", 8000)));
+        join(recruit, traveler);
+
+        assertError(confirm(traveler, oldOrder, FEE), 409, "PAYMENT_NOT_ALLOWED");
+        assertThat(TOSS.approvals).hasValue(0);
+        assertThat(order(traveler, application).path("amount").asInt()).isEqualTo(8000);
+    }
+
+    /** 시작한 모임을 다시 미래로 옮기면 옛 일정으로 정산되고 같은 신청을 두 번 결제하게 됩니다. */
+    @Test
+    void startedMeetingCannotBeMovedAndSettledApplicationIsNotPaidAgain() throws Exception {
+        String recruit = recruit(FEE);
+        String traveler = token(newUser("여행자"));
+        String application = join(recruit, traveler);
+        String orderId = pay(traveler, application);
+        startMeeting(recruit);
+        data(send("DELETE", RECRUITS + "/" + recruit + "/applications/me", traveler, null));
+        assertError(send("PUT", RECRUITS + "/" + recruit, guide, recruitBody("북촌 산책", FEE)), 409, "RECRUIT_NOT_OPEN");
+
+        // 이미 미래로 옮긴 글이 남아 있어도, 정산까지 끝난 신청은 다시 결제하지 않습니다.
+        makeDue(orderId);
+        settlements.settleDue();
+        jdbc.sql("UPDATE guide_recruits SET meeting_at = :at WHERE recruit_id = :id")
+                .param("at", LocalDateTime.now().plusDays(5)).param("id", recruit).update();
+        join(recruit, traveler);
+        assertError(openOrder(traveler, application), 409, "ALREADY_PAID");
+        assertThat(TOSS.approvals).hasValue(1);
+    }
+
     @Test
     void guideIsSettledThreeDaysAfterTheMeetingWithoutTheFee() throws Exception {
         String recruit = recruit(5555);
@@ -443,13 +506,29 @@ class PaymentApiTest {
     }
 
     private String recruit(int fee) throws Exception {
-        String id = data(send("POST", RECRUITS, guide, """
-                {"regionCode":"11110","title":"북촌 산책","description":"함께 걸어요","meetingAt":"%s",
-                 "meetingPlace":"경복궁역 3번 출구","maxParticipants":10,"feeAmount":%d}
-                """.formatted(LocalDateTime.now().plusDays(3).truncatedTo(ChronoUnit.SECONDS), fee)))
-                .path("recruitId").asString();
+        return recruit("북촌 산책", fee);
+    }
+
+    private String recruit(String title, int fee) throws Exception {
+        String id = data(send("POST", RECRUITS, guide, recruitBody(title, fee))).path("recruitId").asString();
         recruitIds.add(id);
         return id;
+    }
+
+    private static String recruitBody(String title, int fee) {
+        return """
+                {"regionCode":"11110","title":"%s","description":"함께 걸어요","meetingAt":"%s",
+                 "meetingPlace":"경복궁역 3번 출구","maxParticipants":10,"feeAmount":%d}
+                """.formatted(title, LocalDateTime.now().plusDays(3).truncatedTo(ChronoUnit.SECONDS), fee);
+    }
+
+    /** 새 회원이 결제했고 토스는 승인했지만 응답을 받지 못한 주문입니다. */
+    private String loseResponse(String recruit) throws Exception {
+        String traveler = token(newUser("끊김"));
+        String orderId = order(traveler, join(recruit, traveler)).path("orderId").asString();
+        TOSS.confirm = FakeToss.Confirm.APPROVE_BUT_LOSE_RESPONSE;
+        assertError(confirm(traveler, orderId, FEE), 503, "PAYMENT_UNAVAILABLE");
+        return orderId;
     }
 
     private String apply(String recruit, String token) throws Exception {

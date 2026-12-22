@@ -195,12 +195,12 @@ $env:MASIL_RUN_MYSQL_TESTS = 'true'
 | `DUPLICATE_NICKNAME` | 409 | 이미 사용 중인 닉네임 |
 | `NICKNAME_GENERATION_FAILED` | 409 | 가입 시 사용 가능한 닉네임을 만들지 못함 |
 | `COURSE_IN_USE` | 409 | 추천 글이나 취소하지 않은 모집 글(숨김 글 포함)에 연결된 코스 삭제 시도 |
-| `RECRUIT_NOT_OPEN` | 409 | 마감·취소했거나 모임 일시가 지난 모집에 신청·마감·취소·승인·거절·결제, 취소한 모집 글 수정 |
+| `RECRUIT_NOT_OPEN` | 409 | 마감·취소했거나 모임 일시가 지난 모집에 신청·마감·취소·승인·거절·결제, 취소했거나 모임 일시가 지난 모집 글 수정 |
 | `RECRUIT_FULL` | 409 | 승인 인원이 정원에 도달한 모집에 신청하거나 승인 |
 | `RECRUIT_EDIT_RESTRICTED` | 409 | 승인된 참여자가 있는 모집의 일시·장소·참가비를 바꾸거나 정원을 승인 인원보다 줄임 |
 | `ALREADY_APPLIED` | 409 | 이미 신청했거나 거절된 모집에 다시 신청 |
 | `APPLICATION_NOT_PENDING` | 409 | 이미 승인·거절되었거나 신청자가 취소한 신청을 승인·거절 |
-| `PAYMENT_NOT_ALLOWED` | 409 | 승인되지 않은 신청이나 참가비가 없는 모집을 결제 |
+| `PAYMENT_NOT_ALLOWED` | 409 | 승인되지 않은 신청이나 참가비가 없는 모집을 결제, 주문을 만든 뒤 참가비가 바뀐 결제 승인 |
 | `ALREADY_PAID` | 409 | 이미 결제한 신청의 주문을 다시 만듦 |
 | `PAYMENT_IN_PROGRESS` | 409 | 앞선 결제의 결과를 확인하는 중 |
 | `PAYMENT_REJECTED` | 409 | 토스가 승인하지 않음(한도 초과, 인증 만료 등). 돈은 나가지 않았고 새 주문으로 다시 결제 |

@@ -27,7 +27,7 @@
 
     <select id="findActiveByApplicationForUpdate" resultType="com.masil.payment.dto.PaymentRow">
         <include refid="select"/>
-        WHERE application_id = #{applicationId} AND status IN ('READY', 'CONFIRMING', 'PAID')
+        WHERE application_id = #{applicationId} AND status IN ('READY', 'CONFIRMING', 'PAID', 'SETTLED')
         ORDER BY payment_id DESC
         LIMIT 1
         FOR UPDATE
