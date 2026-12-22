@@ -81,15 +81,15 @@ class AdminContentServiceTest {
     }
 
     @Test
-    void commentToggleLocksPostFirstThenReadsCommentAgain() {
-        when(comments.findComment(30L)).thenReturn(Optional.of(comment(30L, 10L, false)),
-                Optional.of(comment(30L, 10L, true)));
+    void commentToggleLocksPostFirstThenReadsCommentWithLock() {
+        when(comments.findComment(30L)).thenReturn(Optional.of(comment(30L, 10L, false)));
+        when(admin.findCommentForUpdate(30L)).thenReturn(Optional.of(comment(30L, 10L, true)));
         // 잠그는 사이에 다른 관리자가 숨겼으면 잠근 뒤의 값을 뒤집습니다.
         assertThat(service.toggleHidden(ADMIN, "comment", 30L).isHidden()).isFalse();
         var order = inOrder(comments, posts, admin);
         order.verify(comments).findComment(30L);
         order.verify(posts).findPostForUpdate(10L);
-        order.verify(comments).findComment(30L);
+        order.verify(admin).findCommentForUpdate(30L);
         order.verify(admin).updateCommentHidden(30L, false);
     }
 
@@ -114,7 +114,8 @@ class AdminContentServiceTest {
 
     @Test
     void deletingCommentRemovedWhileLockingIsNotFound() {
-        when(comments.findComment(30L)).thenReturn(Optional.of(comment(30L, 10L, false)), Optional.empty());
+        when(comments.findComment(30L)).thenReturn(Optional.of(comment(30L, 10L, false)));
+        when(admin.findCommentForUpdate(30L)).thenReturn(Optional.empty());
         assertError(() -> service.delete(ADMIN, "comment", 30L), ErrorCode.NOT_FOUND);
         verify(comments, never()).deleteComment(anyLong());
     }
@@ -134,10 +135,12 @@ class AdminContentServiceTest {
     @Test
     void deleteCommentLocksPostFirst() {
         when(comments.findComment(30L)).thenReturn(Optional.of(comment(30L, 10L, true)));
+        when(admin.findCommentForUpdate(30L)).thenReturn(Optional.of(comment(30L, 10L, true)));
         service.delete(ADMIN, "comment", 30L);
-        var order = inOrder(comments, posts);
+        var order = inOrder(comments, posts, admin);
         order.verify(comments).findComment(30L);
         order.verify(posts).findPostForUpdate(10L);
+        order.verify(admin).findCommentForUpdate(30L);
         order.verify(comments).deleteComment(30L);
     }
 

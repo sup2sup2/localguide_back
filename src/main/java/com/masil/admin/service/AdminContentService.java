@@ -135,11 +135,11 @@ public class AdminContentService {
         return recruits.findRecruitForUpdate(recruitId, now).orElseThrow(AdminContentService::notFound);
     }
 
-    /** 댓글의 소속 글을 잠근 뒤 댓글을 다시 읽습니다. 잠그는 사이에 지워졌으면 404입니다. */
+    /** 댓글의 소속 글을 잠근 뒤 댓글을 잠금 읽기로 다시 읽어 최신 값을 봅니다. 그사이 지워졌으면 404입니다. */
     private CommentRow lockComment(long commentId) {
         CommentRow comment = comments.findComment(commentId).orElseThrow(AdminContentService::notFound);
         posts.findPostForUpdate(comment.getPostId());
-        return comments.findComment(commentId).orElseThrow(AdminContentService::notFound);
+        return admin.findCommentForUpdate(commentId).orElseThrow(AdminContentService::notFound);
     }
 
     private static BusinessException notFound() {

@@ -130,7 +130,7 @@ TOUR_API_KEY=발급받은-디코딩-키
   - `GET /api/v1/admin/users`(`nickname`, `verificationStatus`, `page`, `size`), `DELETE /api/v1/admin/users/{userId}`, `DELETE /api/v1/admin/users/{userId}/local-verification`, `PATCH /api/v1/admin/contents/{contentType}/{id}/hide`, `DELETE /api/v1/admin/contents/{contentType}/{id}`(`contentType`은 `post`·`recruit`·`comment`), `GET /api/v1/admin/contents/{contentType}/hidden`(`page`, `size`), `GET /api/v1/admin/tour-sync/logs`(`page`, `size`), `POST /api/v1/admin/tour-sync/run`
   - 숨긴 콘텐츠 목록은 ID 내림차순이고, 항목은 `contentType`, `id`, `postId`(댓글만), `title`(추천 글·모집 글만), `content`(댓글만), `authorId`, `authorNickname`, `createdAt`입니다. 해당하지 않는 값은 `null`입니다. `size`는 기본 12·최대 50입니다.
   - 강제 탈퇴는 `UserService.withdraw`를 그대로 불러 일반 탈퇴와 같은 정리 규칙을 적용합니다. 관리자 본인과 다른 관리자는 `ADMIN_ACCOUNT_PROTECTED`(409)입니다.
-  - 숨김·삭제 SQL 중 각 기능의 매퍼에 없는 것(회원 목록, 숨긴 콘텐츠 목록, 숨김 UPDATE, 모집 글 DELETE, 동기화 이력 조회)은 `mapper/admin/AdminDao.xml`에 둡니다. 추천 글·모집 글은 그 행을, 댓글은 소속 글을 먼저 잠급니다.
+  - 숨김·삭제 SQL 중 각 기능의 매퍼에 없는 것(회원 목록, 숨긴 콘텐츠 목록, 댓글 행 잠금 읽기, 숨김 UPDATE, 모집 글 DELETE, 동기화 이력 조회)은 `mapper/admin/AdminDao.xml`에 둡니다. 추천 글·모집 글은 그 행을, 댓글은 소속 글을 먼저 잠급니다.
 - **회원·마이페이지** — 내 정보 응답에 현지인 인증 상태를 연결해야 합니다. 모집 취소 시스템 메시지처럼 채팅방을 잠그는 작업은 `UserService.withdraw`에서 `ChatWithdrawalService.handleWithdrawal(userId)`보다 먼저 부릅니다.
 - **지역 데이터·DB 변경** — `V4`가 기존 테이블을 `docs/database.md`의 이름(`users`, `refresh_tokens`, `tour_spots`, `local_posts`, `regions`)으로 바꿉니다. `regions`에는 공공데이터포털 '국토교통부_전국 법정동'(2026-07-29 파일) 기준 시/도 16개와 시/군/구 256개가 들어 있습니다. 2026-06-30 광주광역시·전라남도 통합으로 두 지역은 `12`(전남광주통합특별시)입니다. 구가 있는 시(수원시 등)는 구 단위(`수원시 장안구`)로만 고릅니다. 이전 데이터는 지역 이름으로 시/군/구에 연결하고, 찾지 못하면 시/도에 연결합니다. 로컬 샘플은 `db/local/R__local_samples.sql`(반복 실행 마이그레이션)에 있습니다.
 

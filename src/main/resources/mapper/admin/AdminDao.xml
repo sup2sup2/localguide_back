@@ -84,6 +84,14 @@
         WHERE is_hidden = 1
     </select>
 
+    <!-- 소속 글을 잠근 뒤 댓글의 최신 값을 읽습니다. 잠금 읽기라 REPEATABLE READ 스냅숏보다 늦게 커밋된 변경도 봅니다. -->
+    <select id="findCommentForUpdate" resultType="com.masil.localpost.dto.CommentRow">
+        SELECT comment_id, post_id, user_id, parent_comment_id, content, is_hidden AS hidden, created_at
+        FROM comments
+        WHERE comment_id = #{commentId}
+        FOR UPDATE
+    </select>
+
     <!-- updated_at은 ON UPDATE CURRENT_TIMESTAMP이므로, 관리자 숨김이 글의 수정 시각을 바꾸지 않게 그대로 다시 넣습니다. -->
     <update id="updatePostHidden">
         UPDATE local_posts SET is_hidden = #{hidden}, updated_at = updated_at WHERE post_id = #{postId}
