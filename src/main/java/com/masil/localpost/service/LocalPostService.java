@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Set;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.masil.content.dao.RegionDao;
@@ -58,8 +59,12 @@ public class LocalPostService {
     private final RegionDao regions;
     private final LocalVerificationQueryService verifications;
 
-    /** 인증한 시/군/구에만 쓸 수 있습니다. 인증이 없거나 만료됐거나 다른 지역이면 403 LOCAL_VERIFICATION_REQUIRED입니다. */
-    @Transactional
+    /**
+     * 인증한 시/군/구에만 쓸 수 있습니다. 인증이 없거나 만료됐거나 다른 지역이면 403 LOCAL_VERIFICATION_REQUIRED입니다.
+     * READ COMMITTED로 실행합니다. REPEATABLE READ에서는 사진 행이 없는 글의 사진을 지울 때 이웃 글이 들어갈 자리까지 잠겨
+     * 동시에 올리는 글끼리 교착하고, 파일 잠금을 기다리는 사이 다른 글에 붙은 사진도 보이지 않습니다.
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public LocalPostIdResponse create(long userId, LocalPostRequest request) {
         if (request == null || request.getRegionCode() == null
                 || !(PLACE.equals(request.getPostType()) || COURSE.equals(request.getPostType()))) {
@@ -87,8 +92,11 @@ public class LocalPostService {
         return toResponse(post, viewerId, owner);
     }
 
-    /** 제목·본문·장소(또는 코스)·사진을 통째로 바꿉니다. 지역과 postType은 바꿀 수 없습니다. 인증이 만료되어도 수정할 수 있습니다. */
-    @Transactional
+    /**
+     * 제목·본문·장소(또는 코스)·사진을 통째로 바꿉니다. 지역과 postType은 바꿀 수 없습니다. 인증이 만료되어도 수정할 수 있습니다.
+     * 등록과 같은 이유로 READ COMMITTED로 실행합니다.
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public LocalPostResponse update(long userId, long postId, LocalPostRequest request) {
         LocalPostRow post = lockOwnPost(userId, postId);
         if (request == null || (request.getPostType() != null && !request.getPostType().equals(post.getPostType()))

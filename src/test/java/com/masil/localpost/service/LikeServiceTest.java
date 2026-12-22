@@ -38,7 +38,7 @@ class LikeServiceTest {
     void setUp() {
         likes = mock(LikeDao.class);
         posts = mock(LocalPostDao.class);
-        service = new LikeService(likes, posts);
+        service = new LikeService(likes, posts, new LikedPostReader(likes));
     }
 
     @Test

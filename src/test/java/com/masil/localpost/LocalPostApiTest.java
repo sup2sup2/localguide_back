@@ -18,6 +18,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -31,11 +32,14 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.masil.auth.service.AuthService;
 import com.masil.chat.ChatFixtures;
 import com.masil.file.domain.FileDomainType;
 import com.masil.file.service.FileService;
+import com.masil.localpost.service.LikeService;
 import com.masil.user.service.UserService;
 
 import tools.jackson.databind.JsonNode;
@@ -62,6 +66,12 @@ class LocalPostApiTest {
 
     @Autowired
     FileService fileService;
+
+    @Autowired
+    LikeService likeService;
+
+    @Autowired
+    PlatformTransactionManager transactions;
 
     @Autowired
     JdbcClient jdbc;
@@ -405,6 +415,61 @@ class LocalPostApiTest {
         assertLikeCount(postId, 7);
         assertLikeCount(otherPostId, 7);
         assertThat(count("SELECT COUNT(*) FROM comments WHERE post_id = " + postId)).isZero();
+    }
+
+    /** 탈퇴가 시작된 뒤, 회원 행을 잠그기 전에 누른 좋아요도 빠뜨리지 않고 돌려줍니다. */
+    @Test
+    void likeCommittedDuringWithdrawalIsAlsoGivenBack() throws Exception {
+        long postId = insertPost(newUser(), "PLACE", null);
+        long userId = newUser();
+        String user = token(userId);
+        new TransactionTemplate(transactions).executeWithoutResult(tx -> {
+            // 탈퇴 트랜잭션의 첫 조회입니다. REPEATABLE READ에서는 이때의 스냅숏을 끝까지 봅니다.
+            assertThat(count("SELECT COUNT(*) FROM likes WHERE user_id = " + userId)).isZero();
+            assertThat(http.sendAsync(request("POST", "/api/v1/local-posts/" + postId + "/likes", user, null),
+                    HttpResponse.BodyHandlers.ofString()).join().statusCode()).isEqualTo(200);
+            jdbc.sql("SELECT user_id FROM users WHERE user_id = :id FOR UPDATE").param("id", userId)
+                    .query(Long.class).single();
+            likeService.cancelAll(userId);
+        });
+        assertLikeCount(postId, 0);
+    }
+
+    /** 사진 있는 글을 동시에 올리거나 고쳐도 교착으로 실패하지 않습니다. */
+    @Test
+    void postsWithPhotosAreSavedConcurrently() throws Exception {
+        long ownerId = newUser();
+        String owner = token(ownerId);
+        verifyRegion(ownerId, "11110", LocalDateTime.now().plusDays(1));
+        for (int round = 0; round < 8; round++) {
+            List<String> created = new ArrayList<>();
+            for (var response : sendAll(IntStream.range(0, 4).mapToObj(i -> request("POST", "/api/v1/local-posts", owner,
+                    withRegion(body("동시 등록", "서울 종로구 사직로 1", upload(ownerId))))).toList())) {
+                created.add(data(response).path("postId").asString());
+            }
+            for (var response : sendAll(created.stream().map(id -> request("PUT", "/api/v1/local-posts/" + id, owner,
+                    body("동시 수정", "서울 종로구 사직로 1", upload(ownerId), upload(ownerId)))).toList())) {
+                data(response);
+            }
+        }
+    }
+
+    @Test
+    void samePhotoCannotBeAttachedTwiceEvenConcurrently() throws Exception {
+        long ownerId = newUser();
+        String owner = token(ownerId);
+        verifyRegion(ownerId, "11110", LocalDateTime.now().plusDays(1));
+        for (int round = 0; round < 8; round++) {
+            String post = withRegion(body("같은 사진", "서울 종로구 사직로 1", upload(ownerId)));
+            var responses = sendAll(IntStream.range(0, 2)
+                    .mapToObj(i -> request("POST", "/api/v1/local-posts", owner, post)).toList());
+            assertThat(responses).extracting(HttpResponse::statusCode).containsExactlyInAnyOrder(200, 400);
+        }
+    }
+
+    private List<HttpResponse<String>> sendAll(List<HttpRequest> requests) {
+        return requests.stream().map(request -> http.sendAsync(request, HttpResponse.BodyHandlers.ofString())).toList()
+                .stream().map(CompletableFuture::join).toList();
     }
 
     private int commentCountInList(long postId) throws Exception {

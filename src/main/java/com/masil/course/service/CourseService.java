@@ -10,6 +10,7 @@ import java.util.Objects;
 import java.util.Set;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.masil.course.dao.CourseDao;
@@ -65,8 +66,12 @@ public class CourseService {
         return toResponse(course, owner);
     }
 
-    /** 경유지는 요청 순서대로 통째로 바꿉니다. */
-    @Transactional
+    /**
+     * 경유지는 요청 순서대로 통째로 바꿉니다.
+     * READ COMMITTED로 실행합니다. REPEATABLE READ에서는 경유지를 지울 때 이웃 코스의 경유지가 들어갈 자리까지 잠겨
+     * 동시에 고치는 코스끼리 교착합니다.
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public CourseResponse update(long userId, long courseId, CourseRequest request) {
         lockOwnCourse(userId, courseId);
         CourseWrite course = toCourse(userId, request);

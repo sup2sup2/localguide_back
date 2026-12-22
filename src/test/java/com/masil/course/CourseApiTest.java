@@ -8,8 +8,10 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -163,6 +165,30 @@ class CourseApiTest {
         assertThat(count("SELECT COUNT(*) FROM travel_courses WHERE user_id = " + userIds.get(0))).isZero();
     }
 
+    /** 경유지가 없던 코스들에 동시에 경유지를 넣어도 교착으로 실패하지 않습니다. */
+    @Test
+    void coursesAreUpdatedConcurrently() throws Exception {
+        String owner = token(newUser());
+        for (int round = 0; round < 8; round++) {
+            List<String> paths = new ArrayList<>();
+            for (int i = 0; i < 4; i++) {
+                paths.add("/api/v1/courses/" + data(send("POST", "/api/v1/courses", owner, body("동시", "[]")))
+                        .path("courseId").asString());
+            }
+            // 첫 번째는 빈 코스에 넣고, 두 번째는 이웃한 코스들의 경유지를 늘립니다.
+            for (int count = 1; count <= 2; count++) {
+                String stops = "[" + String.join(",", Collections.nCopies(count,
+                        "{\"sourceType\":\"TMAP\",\"externalPlaceId\":\"p\",\"placeName\":\"장소\",\"lat\":35,\"lng\":129}")) + "]";
+                List<CompletableFuture<HttpResponse<String>>> calls = paths.stream()
+                        .map(path -> http.sendAsync(request("PUT", path, owner, body("동시 수정", stops)),
+                                HttpResponse.BodyHandlers.ofString())).toList();
+                for (var call : calls) {
+                    assertThat(data(call.join()).path("stops").size()).isEqualTo(count);
+                }
+            }
+        }
+    }
+
     private long newUser() {
         LocalDateTime now = LocalDateTime.now();
         long id = users.signUp("google", UUID.randomUUID().toString(), "코스회원", now, now).getUserId();
@@ -197,6 +223,10 @@ class CourseApiTest {
     }
 
     private HttpResponse<String> send(String method, String path, String token, String body) throws Exception {
+        return http.send(request(method, path, token, body), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpRequest request(String method, String path, String token, String body) {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).method(method,
                 body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body));
         if (body != null) {
@@ -205,7 +235,7 @@ class CourseApiTest {
         if (token != null) {
             request.header("Authorization", "Bearer " + token);
         }
-        return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        return request.build();
     }
 
     private JsonNode data(HttpResponse<String> response) {
