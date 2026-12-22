@@ -22,6 +22,7 @@
 | TMAP · [ReverseGeocoding](https://tmap-skopenapi.readme.io/reference/reversegeocoding) | 위도(`lat`), 경도(`lon`), 주소 유형(`addressType`) | 현지인 동네 인증 시 브라우저 GPS 좌표를 법정동 시/군/구로 변환 |
 
 - 장소는 출처(`TOUR_API` / `TMAP`)의 ID, 이름, 주소, 위도·경도(WGS84)로 다루며, 좌표는 TMAP 경로 요청에, TourAPI `contentId`는 상세 조회에 활용합니다.
+- 출발 시각은 한국 시간으로 보내고 `Z` 같은 시간대는 붙이지 않습니다(붙이면 `400 INVALID_REQUEST`).
 
 ## 코스 조회 권한
 
