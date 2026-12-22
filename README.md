@@ -19,6 +19,7 @@ Masil의 관광 정보·현지인 추천 조회와 회원 API를 제공하는 Sp
 | F602 참가비 결제 | 승인된 신청의 참가비를 토스페이먼츠 테스트 결제로 결제, 신청·모집 취소와 탈퇴 시 전액 환불, 응답을 받지 못한 결제·환불의 자동 마무리, 모임 3일 뒤 수수료 10%를 뺀 모의 정산(송금 없음). 가짜 토스 서버로 검증했으며 실제 토스 테스트 키로는 검증하지 않음 |
 | F701 실시간 채팅 | 1:1 문의방 생성·재사용(두 회원·모집 글당 하나), 그룹방·시스템 메시지(가이드 모집 연동용 `ChatRoomCommandService`), 메시지 이력(최신순 커서), 미읽음 수·읽음 위치, 나가기, STOMP(`/ws-stomp`) 실시간 전송·이미지/파일 첨부, 탈퇴 시 1:1 방 읽기 전용(`ChatWithdrawalService`) |
 | F801 파일 저장 | 이미지·파일 업로드(`domainType`별 확장자, 파일당 10MB), 업로더 본인·채팅방 참여자(`CHAT`)·공개 추천 글의 사진(`LOCAL_POST`, 비회원 포함) 다운로드, 삭제 대기 표시 후 디스크·행 정리 |
+| F901 관리자 대시보드 | 관리자(`role = 'ADMIN'`) 전용 회원 목록·닉네임·인증 상태 검색, 강제 탈퇴(일반 탈퇴와 같은 정리, 관리자 계정 제외), 현지인 인증 해제, 추천 글·모집 글·댓글 숨김 토글·영구 삭제(모임 전 모집 글은 환불·취소 알림), TourAPI 동기화 이력 조회·수동 실행. API와 응답 형식은 `docs/features/admin.md` |
 | F1001-A TourAPI 최초 적재 | 전국 8개 콘텐츠 유형 목록을 `tour_spots`에 한 번 적재(실행 방법은 아래 TourAPI 항목), 실행 이력은 `tour_sync_logs`. 테스트 DB에서 약 5만 건 적재를 확인함 |
 | F1001-B TourAPI 변경분 동기화 | 매일 03:00(한국 시간)에 바뀐 관광 정보만 반영하고, 비표출로 바뀐 항목은 `show_flag = 0`으로 숨김. 실행 이력은 `tour_sync_logs`. 테스트 DB에서 실제 TourAPI로 닷새 치(약 6,760건) 반영을 확인함 |
 
@@ -90,7 +91,7 @@ TOUR_API_KEY=발급받은-디코딩-키
 - 참여 신청은 `POST /api/v1/guide-recruits/{recruitId}/applications`(`message` 500자까지, 생략 가능), 내 신청 취소는 `DELETE .../applications/me`, 작성자의 신청자 목록은 `GET .../applications`입니다. 스스로 취소한 신청은 다시 신청할 수 있고, 거절된 신청은 다시 할 수 없습니다(`ALREADY_APPLIED`).
 - 작성자는 `PATCH /api/v1/guide-applications/{applicationId}/approve`·`reject`로 신청을 처리합니다. 마감한 뒤에도 모임 전까지 처리할 수 있습니다. 첫 승인 때 그룹 채팅방을 만들고, 승인된 회원이 신청을 취소하면 그 방에서도 나갑니다. 정원이 차도 글은 자동으로 마감되지 않고, 새 신청과 승인이 `RECRUIT_FULL`(409)이 됩니다.
 - 참가비 결제는 승인된 신청의 `applicationId`를 `POST /api/v1/payments`로 보내 `orderId`·`orderName`·`amount`·`clientKey`를 받고, 토스 결제창이 끝난 뒤 받은 `paymentKey`·`orderId`·`amount`를 `POST /api/v1/payments/confirm`으로 보내면 끝납니다. 같은 승인 요청을 다시 보내도 한 번만 결제됩니다. 환불은 신청 취소·모집 취소·탈퇴가 함께 합니다. 가이드의 정산 내역은 `GET /api/v1/users/me/settlements`입니다. 순서와 상태는 `docs/features/payments.md`에 있습니다.
-- 회원 탈퇴(`DELETE /api/v1/users/me`)는 회원의 추천 글, 댓글, 좋아요(남는 글의 좋아요 수도 줄임), 여행 코스, 가이드 모집 글과 참여 신청, 로그인 세션(refresh token)과 추천 글용 업로드 사진(글에 붙이지 않은 것 포함)을 함께 삭제합니다. 모임 전인 모집 글에 연결된 채팅방에는 지우기 전에 "모집이 취소되었습니다"를 남깁니다. 채팅방과 메시지는 남기고 1:1 방은 읽기 전용으로 바꾸며, 채팅 첨부(`CHAT`)는 남는 메시지에 붙지 않은 것만 지웁니다. 삭제 건수는 `GET /api/v1/users/me/withdrawal-preview`로 미리 확인합니다. (기능 문서에는 없는 보조 API입니다.)
+- 회원 탈퇴(`DELETE /api/v1/users/me`)는 회원의 추천 글, 댓글, 좋아요(남는 글의 좋아요 수도 줄임), 여행 코스, 가이드 모집 글과 참여 신청, 로그인 세션(refresh token)과 추천 글용 업로드 사진(글에 붙이지 않은 것 포함)을 함께 삭제합니다. 모임 전인 모집 글에 연결된 채팅방에는 지우기 전에 "모집이 취소되었습니다"를 남깁니다. 채팅방과 메시지는 남기고 1:1 방은 읽기 전용으로 바꾸며, 참여 중인 그룹 채팅방(본인이 작성한 모집 글의 방 제외)에는 "{닉네임}님이 탈퇴했습니다."를 남기고, 채팅 첨부(`CHAT`)는 남는 메시지에 붙지 않은 것만 지웁니다. 삭제 건수는 `GET /api/v1/users/me/withdrawal-preview`로 미리 확인합니다. (기능 문서에는 없는 보조 API입니다.)
 - `POST /api/v1/auth/refresh`는 한 번에 하나만 보내야 합니다. 여러 탭을 포함해 갱신 요청을 직렬화하지 않으면 동시 갱신이 refresh token 재사용으로 판정되어 해당 로그인 세션 전체가 폐기되고 401이 반환됩니다.
 - 리버스 프록시 뒤에서 실행할 때는 프록시가 내부 주소(사설 대역·루프백)에서 접속하고 `X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-Port`를 보내야 합니다. 프록시는 클라이언트가 보낸 같은 이름의 헤더를 지우고 자기 값으로 덮어써야 합니다. 이 값으로 refresh·logout·agreements의 Origin 검사와 OAuth `redirect_uri`가 공개 주소를 기준으로 동작합니다.
 
@@ -106,7 +107,7 @@ TOUR_API_KEY=발급받은-디코딩-키
   - **변경분 동기화(F1001-B)**: 서버가 켜져 있으면 매일 03:00(한국 시간)에 자동으로 실행합니다. `TOUR_API_KEY`가 없거나 최초 적재에 성공한 이력이 없으면 건너뜁니다.
     - 마지막으로 성공한 날짜(`target_date`)의 전날부터 오늘까지 하루씩 받습니다. TourAPI가 당일 변경분을 늦게 공개하기 때문에 겹쳐서 받습니다. 서버가 꺼져 있었거나 실패한 날의 변경분도 다음 실행에서 반영하고, 이미 반영한 항목은 건너뜁니다.
     - 결과는 `tour_sync_logs`(`sync_type = 'SCHEDULED'`)에서 확인합니다. 실행 시각은 환경 변수 `MASIL_TOURAPI_SYNCCRON`(예: `0 30 4 * * *`)으로 바꾸고, `-`로 두면 실행하지 않습니다.
-    - 관리자 수동 실행(F901)은 `TourSyncService.sync(TourSyncService.MANUAL)`을 호출하면 됩니다. 결과가 빈 값이면 키가 없거나, 최초 적재 전이거나, 이미 실행 중이라 시작하지 않은 것입니다. 중복 실행 방지는 서버 한 대를 기준으로 합니다.
+    - 관리자 수동 실행(F901)은 `POST /api/v1/admin/tour-sync/run`입니다. 끝날 때까지 기다려 결과 건수를 돌려주고, 이력은 `sync_type = 'MANUAL'`로 남습니다. 키가 없거나, 최초 적재 전이거나, 이미 실행 중이면 시작하지 않고 `TOUR_SYNC_UNAVAILABLE`(409)입니다. 중복 실행 방지는 서버 한 대를 기준으로 합니다.
 - **소셜 로그인** — 카카오는 `KAKAO_CLIENT_ID`와 `KAKAO_CLIENT_SECRET`, 구글은 `GOOGLE_CLIENT_ID`와 `GOOGLE_CLIENT_SECRET`을 설정합니다. 제공자를 켜려면 무작위 32바이트 이상을 Base64로 인코딩한 `MASIL_JWT_SECRET`이 필요합니다. 기존 Vue 프록시를 쓰는 경우 제공자 콘솔에 `http://localhost:5173/login/oauth2/code/kakao` 또는 `http://localhost:5173/login/oauth2/code/google`을 등록합니다. 카카오는 콘솔에서 닉네임 동의항목을 켜야 닉네임을 받을 수 있고, 켜지 않으면 닉네임이 기본값 `마실회원`(중복이면 `마실회원#1`처럼 접미사)으로 만들어집니다. 회원·토큰 스키마, 콜백 주소, 쿠키 규칙은 로그인 담당 브랜치와 맞춰야 합니다.
 - **여행 코스(F201)** — `TMAP_APP_KEY`에 SK open API(openapi.sk.com) 앱키를 설정합니다. 없으면 장소 검색·순서 추천·경로 조회만 `TMAP_UNAVAILABLE`(503)이고, 코스 저장·조회는 그대로 됩니다.
   - `GET /api/v1/tmap/places?keyword=&page=`: 한 페이지 20건(`page` 1~200). 결과의 필드 이름은 코스 저장 요청의 `stops`와 같고, 좌표는 자동차로 들어가는 입구 기준입니다.
@@ -117,13 +118,17 @@ TOUR_API_KEY=발급받은-디코딩-키
 - **참가비 결제(F602)** — 토스페이먼츠 개발자센터의 "API 개별 연동 키" 중 테스트 키 두 개를 `TOSS_CLIENT_KEY`(`test_ck_...`)와 `TOSS_SECRET_KEY`(`test_sk_...`)에 설정합니다. 사업자 등록이나 계약 없이 가입만 하면 받을 수 있습니다. 없거나 실결제 키(`live_...`)면 주문과 승인이 `PAYMENT_UNAVAILABLE`(503)이고, 모집·신청은 그대로 됩니다. 결제위젯용 키(`test_gck_...`, `test_gsk_...`)는 주문번호 조회를 할 수 없어 쓰지 않습니다. 자동 테스트는 실제 토스를 부르지 않습니다.
 - **현지인 동네 인증(F301)** — `TMAP_APP_KEY`가 필요합니다. 없으면 `POST /api/v1/local-verifications`가 `TMAP_UNAVAILABLE`(503)이고, 인증 상태 조회는 그대로 됩니다. 실제 키로 서울 중구, 수원시 장안구, 광주 서구(`12240`), 세종 좌표가 맞는 시/군/구로 바뀌는 것을 확인했습니다. 현재 위치가 선택한 지역과 다르면 `REGION_MISMATCH`(400), 다른 기능이 쓸 `LocalVerificationQueryService.requireVerified`는 그 지역의 인증이 없거나 만료되면 `LOCAL_VERIFICATION_REQUIRED`(403)를 던집니다. 추천 글(F401)과 모집 글(F601) 등록에 연동했습니다.
 - **실시간 채팅(F701)** — 외부 키는 필요 없습니다. 서버 한 대의 메모리 브로커(simple broker)를 씁니다.
-  - REST: `GET /api/v1/chat/rooms`(내 방 목록, 최근 활동순), `POST /api/v1/chat/rooms/direct`(`targetUserId`, `recruitId` 선택), `GET /api/v1/chat/rooms/{roomId}/messages?cursor=&size=`(최신순, `size` 기본 30·최대 100, 다음 페이지는 `nextCursor`), `PATCH /api/v1/chat/rooms/{roomId}/read`(`lastReadMessageId`, 앞으로만 이동), `DELETE /api/v1/chat/rooms/{roomId}/leave`. 방이 없거나 참여자가 아니면 `404 NOT_FOUND`입니다.
-  - 방 요약(`roomId`, `roomType`, `title`, `recruitId`, `readOnly`, `otherUser`, `lastMessage`, `lastMessageAt`, `lastReadMessageId`, `unreadCount`)은 목록·방 생성·읽음 응답과 실시간 갱신에 같은 모양입니다. 미읽음 수는 내 읽음 위치 뒤의 메시지 중 내가 보내지 않은 것(시스템 메시지 포함)입니다. 탈퇴한 회원은 `senderId`·`otherUser.userId`가 `null`이고 이름은 `"탈퇴한 회원"`입니다.
+  - REST: `GET /api/v1/chat/rooms`(내 방 목록, 최근 활동순), `POST /api/v1/chat/rooms/direct`(`targetUserId`, `recruitId` 선택), `GET /api/v1/chat/rooms/{roomId}/messages?cursor=&size=`(최신순, `size` 기본 30·최대 100, 다음 페이지는 `nextCursor`), `PATCH /api/v1/chat/rooms/{roomId}/read`(`lastReadMessageId`, 앞으로만 이동), `DELETE /api/v1/chat/rooms/{roomId}/leave`. 방이 없거나 참여자가 아니면 `404 NOT_FOUND`입니다. 나가면 읽기 전용이 아닌 방(1:1·그룹)에 "{닉네임}님이 나갔습니다." 안내를 남기고 방 구독자에게만 실시간으로 보냅니다. 이 안내는 `messageType`이 `SYSTEM`으로 보이며(DB에는 `LEAVE`), 미읽음 수와 목록의 마지막 메시지에는 들어가지 않습니다. 새로 참여한 회원도 참여 전 메시지를 이력으로 봅니다.
+  - 방 요약(`roomId`, `roomType`, `title`, `recruitId`, `readOnly`, `otherUser`, `lastMessage`, `lastMessageAt`, `lastReadMessageId`, `unreadCount`)은 목록·방 생성·읽음 응답과 실시간 갱신에 같은 모양입니다. 미읽음 수는 내 읽음 위치 뒤의 메시지 중 내가 보내지 않은 것(시스템 메시지 포함, 나가기 안내 제외)입니다. 탈퇴한 회원은 `senderId`·`otherUser.userId`가 `null`이고 이름은 `"탈퇴한 회원"`입니다.
   - WebSocket: `/ws-stomp`(SockJS 없음, 같은 출처만). STOMP `CONNECT`에 `Authorization: Bearer {accessToken}`을 넣습니다. 구독은 `/sub/chat/rooms/{roomId}`(참여자), `/sub/users/{userId}/chat-updates`(본인), `/user/queue/errors`(내 전송 오류)이고, 보내기는 `SEND /pub/chat/messages` 본문 `{ roomId, messageType(TEXT/IMAGE/FILE), content, fileId }`입니다. TEXT는 1~1000자, IMAGE·FILE은 먼저 `domainType=CHAT`으로 올린 내 파일의 `fileId`만 붙이고 `content`는 비웁니다.
   - 메시지는 DB 트랜잭션이 커밋된 뒤에만 방 구독자와 참여자의 `chat-updates`로 보냅니다. 전송 오류(형식 `400 INVALID_REQUEST`, 방 없음·비참여 `NOT_FOUND`, 읽기 전용 `CHAT_ROOM_READ_ONLY`, 첨부 `FILE_NOT_FOUND`·`UNSUPPORTED_FILE_TYPE`)는 보낸 연결의 `/user/queue/errors`로 공통 응답 형식으로 오고 연결은 유지됩니다.
   - 연결 인증 실패·허용하지 않은 구독·`/pub/chat/messages` 밖으로의 SEND는 STOMP `ERROR` 프레임(`message` 헤더에 `UNAUTHORIZED`·`NOT_FOUND`·`FORBIDDEN`, 본문은 공통 응답 형식) 뒤 연결이 끊깁니다. 액세스 토큰이 만료되면 서버가 연결을 끊으므로 토큰을 갱신하고 다시 연결합니다. 방을 나가면 이미 한 구독으로도 그 방 메시지를 받지 않습니다.
-  - 가이드 모집(F601)은 `ChatRoomCommandService`의 `createGroupRoom`·`addParticipant`·`sendSystemMessage`·`findRoomIdsByRecruitId`를 씁니다. 참여 신청 취소로 그룹방에서 나가게 할 때는 `leaveGroupRoom(recruitId, userId)`를 씁니다. 1:1 방을 열 때 `recruitId`를 주면 있는 모집 글이어야 하고(숨김·취소된 글 포함), 없으면 `404 NOT_FOUND`입니다. `createGroupRoom`도 모집 글이 없으면 `404 NOT_FOUND`입니다. `chat_rooms.recruit_id`는 `V13`에서 `guide_recruits` FK(`ON DELETE SET NULL`)를 걸어, 탈퇴로 모집 글이 지워지면 방은 남고 `recruitId`가 `null`이 됩니다.
+  - 가이드 모집(F601)은 `ChatRoomCommandService`의 `createGroupRoom`·`addParticipant`·`sendSystemMessage`·`findRoomIdsByRecruitId`를 씁니다. 참여 신청 취소로 그룹방에서 나가게 할 때는 `leaveGroupRoom(recruitId, userId)`를 씁니다(사용자의 나가기와 같은 나가기 안내를 남김). 1:1 방을 열 때 `recruitId`를 주면 있는 모집 글이어야 하고(숨김·취소된 글 포함), 없으면 `404 NOT_FOUND`입니다. `createGroupRoom`도 모집 글이 없으면 `404 NOT_FOUND`입니다. `chat_rooms.recruit_id`는 `V13`에서 `guide_recruits` FK(`ON DELETE SET NULL`)를 걸어, 탈퇴로 모집 글이 지워지면 방은 남고 `recruitId`가 `null`이 됩니다.
   - 한 연결에서 아주 빠르게 연달아 보낸 메시지는 저장 순서가 바뀔 수 있습니다(수신 순서 보장 옵션을 켜지 않음).
+- **관리자 대시보드(F901)** — 외부 키는 필요 없습니다(수동 동기화만 `TOUR_API_KEY` 필요). 관리자 계정은 DB에서 `role = 'ADMIN'`으로 직접 지정하고, `/api/v1/admin/**`는 ADMIN만 호출할 수 있습니다(그 밖의 회원은 `403 FORBIDDEN`).
+  - `GET /api/v1/admin/users`(`nickname`, `verificationStatus`, `page`, `size`), `DELETE /api/v1/admin/users/{userId}`, `DELETE /api/v1/admin/users/{userId}/local-verification`, `PATCH /api/v1/admin/contents/{contentType}/{id}/hide`, `DELETE /api/v1/admin/contents/{contentType}/{id}`(`contentType`은 `post`·`recruit`·`comment`), `GET /api/v1/admin/tour-sync/logs`(`page`, `size`), `POST /api/v1/admin/tour-sync/run`
+  - 강제 탈퇴는 `UserService.withdraw`를 그대로 불러 일반 탈퇴와 같은 정리 규칙을 적용합니다. 관리자 본인과 다른 관리자는 `ADMIN_ACCOUNT_PROTECTED`(409)입니다.
+  - 숨김·삭제 SQL 중 각 기능의 매퍼에 없는 것(회원 목록, 숨김 UPDATE, 모집 글 DELETE, 동기화 이력 조회)은 `mapper/admin/AdminDao.xml`에 둡니다. 추천 글·모집 글은 그 행을, 댓글은 소속 글을 먼저 잠급니다.
 - **회원·마이페이지** — 내 정보 응답에 현지인 인증 상태를 연결해야 합니다. 모집 취소 시스템 메시지처럼 채팅방을 잠그는 작업은 `UserService.withdraw`에서 `ChatWithdrawalService.handleWithdrawal(userId)`보다 먼저 부릅니다.
 - **지역 데이터·DB 변경** — `V4`가 기존 테이블을 `docs/database.md`의 이름(`users`, `refresh_tokens`, `tour_spots`, `local_posts`, `regions`)으로 바꿉니다. `regions`에는 공공데이터포털 '국토교통부_전국 법정동'(2026-07-29 파일) 기준 시/도 16개와 시/군/구 256개가 들어 있습니다. 2026-06-30 광주광역시·전라남도 통합으로 두 지역은 `12`(전남광주통합특별시)입니다. 구가 있는 시(수원시 등)는 구 단위(`수원시 장안구`)로만 고릅니다. 이전 데이터는 지역 이름으로 시/군/구에 연결하고, 찾지 못하면 시/도에 연결합니다. 로컬 샘플은 `db/local/R__local_samples.sql`(반복 실행 마이그레이션)에 있습니다.
 
@@ -149,7 +154,7 @@ $env:MASIL_RUN_MYSQL_TESTS = 'true'
 .\mvnw.cmd verify
 ```
 
-개발 DB를 건드리지 않도록 `MASIL_DB_PORT`를 설정하지 않으면 통합 테스트는 실행되지 않습니다. 통합 테스트는 목록 필터·페이지 범위와 숨김 항목, 모의 OAuth 가입, JWT 갱신·재사용 감지·로그아웃·탈퇴, 프록시 헤더 기준 Origin 검사, TourAPI 적재의 저장·이력 SQL, 현지인 인증의 저장·교체·만료, 채팅 REST(방 생성·재사용·이력·미읽음·읽음·나가기)와 STOMP(연결 인증·출처 검사·구독 권한·실시간 전송·전송 오류·읽기 전용 거부·토큰 만료 시 연결 종료), 탈퇴 시 채팅 보존·첨부 정리, 채팅방 참여자의 첨부 다운로드를 확인합니다. 끝나면 `docker stop masil-backend-test-db`로 테스트 컨테이너를 종료합니다.
+개발 DB를 건드리지 않도록 `MASIL_DB_PORT`를 설정하지 않으면 통합 테스트는 실행되지 않습니다. 통합 테스트는 목록 필터·페이지 범위와 숨김 항목, 모의 OAuth 가입, JWT 갱신·재사용 감지·로그아웃·탈퇴, 프록시 헤더 기준 Origin 검사, TourAPI 적재의 저장·이력 SQL, 현지인 인증의 저장·교체·만료, 채팅 REST(방 생성·재사용·이력(참여 전 메시지 포함)·미읽음·읽음·나가기 안내)와 STOMP(연결 인증·출처 검사·구독 권한·실시간 전송·전송 오류·읽기 전용 거부·토큰 만료 시 연결 종료), 탈퇴 시 채팅 보존·첨부 정리·그룹방 탈퇴 안내, 채팅방 참여자의 첨부 다운로드, 관리자 API(회원 검색·인증 상태 필터·페이지, 강제 탈퇴와 관리자 계정 보호, 인증 해제, 숨김 토글과 추천 글 수정 시각 유지, 댓글·글·모집 글 영구 삭제와 취소 알림, 동기화 이력 정렬, 키 없을 때 수동 동기화 409)를 확인합니다. 끝나면 `docker stop masil-backend-test-db`로 테스트 컨테이너를 종료합니다.
 
 ## 에러 응답
 
@@ -198,6 +203,8 @@ $env:MASIL_RUN_MYSQL_TESTS = 'true'
 | `PAYMENT_IN_PROGRESS` | 409 | 앞선 결제의 결과를 확인하는 중 |
 | `PAYMENT_REJECTED` | 409 | 토스가 승인하지 않음(한도 초과, 인증 만료 등). 돈은 나가지 않았고 새 주문으로 다시 결제 |
 | `CHAT_ROOM_READ_ONLY` | 409 | 상대가 탈퇴해 읽기 전용이 된 1:1 채팅방에 메시지 전송(STOMP `/user/queue/errors`로 받음) |
+| `ADMIN_ACCOUNT_PROTECTED` | 409 | 관리자가 자기 계정이나 다른 관리자 계정을 강제 탈퇴 |
+| `TOUR_SYNC_UNAVAILABLE` | 409 | TourAPI 키 없음·최초 적재 전·다른 동기화 실행 중이라 수동 동기화를 시작하지 못함 |
 | `TMAP_UNAVAILABLE` | 503 | TMAP 키 없음·한도 초과·시간 초과·알 수 없는 응답 |
 | `PAYMENT_UNAVAILABLE` | 503 | 토스 테스트 키 없음·시간 초과·알 수 없는 응답. 승인 요청이었다면 결과는 서버가 나중에 확정 |
 | `INTERNAL_ERROR` | 500 | 처리되지 않은 서버 오류 |

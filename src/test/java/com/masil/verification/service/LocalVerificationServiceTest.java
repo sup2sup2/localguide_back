@@ -206,6 +206,19 @@ class LocalVerificationServiceTest {
         assertThat(service.getMine(USER).isVerified()).isTrue();
     }
 
+    @Test
+    void revokeDeletesVerificationInWriterTransactionAndMissingIsNotFound() throws Exception {
+        when(dao.deleteByUserId(USER)).thenReturn(1);
+        service.revoke(USER);
+        verify(writer).delete(USER);
+        verify(dao).deleteByUserId(USER);
+
+        when(dao.deleteByUserId(USER)).thenReturn(0);
+        assertError(() -> service.revoke(USER), ErrorCode.NOT_FOUND);
+        assertThat(LocalVerificationWriter.class.getMethod("delete", long.class)
+                .isAnnotationPresent(Transactional.class)).isTrue();
+    }
+
     private LocalVerification captureUpsert() {
         ArgumentCaptor<LocalVerification> captor = ArgumentCaptor.forClass(LocalVerification.class);
         verify(dao).upsert(captor.capture());

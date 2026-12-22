@@ -12,7 +12,8 @@ import com.masil.chat.dto.ChatRoomRow;
 import com.masil.chat.dto.ChatRoomWrite;
 
 /**
- * chat_rooms를 읽고 씁니다. 요약 조회는 닉네임을 위해 users를, 1:1 방의 모집 글 확인은 guide_recruits를 읽기만 합니다.
+ * chat_rooms를 읽고 씁니다. 요약 조회는 닉네임을 위해 users를, 1:1 방의 모집 글 확인과 탈퇴 안내 방 찾기는
+ * guide_recruits를 읽기만 합니다.
  */
 @Mapper
 public interface ChatRoomDao {
@@ -55,6 +56,12 @@ public interface ChatRoomDao {
 
     /** userId가 큰 쪽 회원인 DIRECT 방입니다(이미 나간 방 포함). 인덱스로 찾아 그 방 행만 잠급니다. */
     List<ChatRoom> findDirectRoomsOfHighUserForUpdate(@Param("userId") long userId);
+
+    /**
+     * 탈퇴 안내를 남길 GROUP 방 ID입니다(방 ID 순). userId가 참여 중인 GROUP 방 중 userId가 작성한 모집 글의 방은 뺍니다.
+     * 잠그지 않는 일반 읽기입니다.
+     */
+    List<Long> findGroupRoomIdsForWithdrawalNotice(@Param("userId") long userId);
 
     /** 방의 마지막 메시지 ID를 앞으로만 옮깁니다. 방 행을 배타 잠금한 트랜잭션에서 부릅니다. */
     int updateLastMessageId(@Param("roomId") long roomId, @Param("messageId") long messageId);

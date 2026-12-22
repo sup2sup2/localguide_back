@@ -12,7 +12,7 @@ import com.masil.verification.dto.LocalVerificationRow;
 import lombok.RequiredArgsConstructor;
 
 /**
- * 현지인 인증 저장만 트랜잭션으로 묶습니다. {@link LocalVerificationService}만 씁니다.
+ * 현지인 인증 저장·삭제만 트랜잭션으로 묶습니다. {@link LocalVerificationService}만 씁니다.
  * <p>
  * TMAP 호출(최대 약 8초) 동안 DB 연결을 잡지 않으려고 저장을 별도 빈으로 나눴습니다.
  * 같은 클래스 안에서 부르면 Spring 프록시를 거치지 않아 {@code @Transactional}이 적용되지 않으므로,
@@ -28,5 +28,11 @@ class LocalVerificationWriter {
     public Optional<LocalVerificationRow> save(LocalVerification verification) {
         dao.upsert(verification);
         return dao.findStatusByUserId(verification.getUserId());
+    }
+
+    /** 회원의 인증을 지우고 지운 행 수를 돌려줍니다. */
+    @Transactional
+    public int delete(long userId) {
+        return dao.deleteByUserId(userId);
     }
 }

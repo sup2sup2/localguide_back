@@ -92,4 +92,15 @@ public class LocalVerificationService {
         log.info("Local verification saved: userId={}, regionCode={}", userId, regionCode);
         return saved.map(row -> LocalVerificationResponse.of(row, now)).orElseGet(LocalVerificationResponse::none);
     }
+
+    /**
+     * 관리자가 회원의 인증을 강제로 해제합니다(F901). 인증 기록이 없으면 404 NOT_FOUND입니다.
+     * 이미 쓴 추천 글·모집 글은 그대로 두고, 다시 인증하기 전까지 새 글 작성만 막힙니다.
+     */
+    public void revoke(long userId) {
+        if (writer.delete(userId) == 0) {
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+        }
+        log.info("Local verification revoked: userId={}", userId);
+    }
 }

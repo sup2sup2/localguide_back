@@ -38,7 +38,7 @@ public class ChatRoomResponse {
         ChatLastMessageResponse last = null;
         if (row.getLastMessageId() != null) {
             last = new ChatLastMessageResponse(Long.toString(row.getLastMessageId()),
-                    row.getLastMessageType().name(),
+                    ChatDisplay.messageType(row.getLastMessageType()),
                     ChatDisplay.preview(row.getLastMessageType(), row.getLastContent()),
                     toId(row.getLastSenderId()),
                     ChatDisplay.senderNickname(row.getLastMessageType(), row.getLastSenderId(),

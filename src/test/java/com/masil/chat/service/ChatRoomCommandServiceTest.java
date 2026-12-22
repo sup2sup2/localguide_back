@@ -214,7 +214,7 @@ class ChatRoomCommandServiceTest {
     }
 
     @Test
-    void leaveGroupRoomRemovesMemberLikeLeavingAndLeavesSystemMessage() {
+    void leaveGroupRoomRemovesMemberLikeLeavingAndLeavesLeaveMessage() {
         when(rooms.findIdByKey("group:7")).thenReturn(ROOM);
         when(rooms.findByIdForUpdate(ROOM)).thenReturn(Optional.of(groupRoom(ROOM, 40L)));
         when(participants.delete(ROOM, MEMBER)).thenReturn(1);
@@ -223,7 +223,7 @@ class ChatRoomCommandServiceTest {
             return null;
         }).when(messages).insert(any());
         when(messages.findById(300L)).thenReturn(Optional.of(
-                messageRow(300L, ROOM, null, null, ChatMessageType.SYSTEM, "참여자님이 나갔습니다.")));
+                messageRow(300L, ROOM, null, null, ChatMessageType.LEAVE, "참여자님이 나갔습니다.")));
 
         assertThat(service.leaveGroupRoom(7L, MEMBER)).isTrue();
 
@@ -233,18 +233,21 @@ class ChatRoomCommandServiceTest {
         order.verify(participants).delete(ROOM, MEMBER);
         ArgumentCaptor<ChatMessageWrite> write = ArgumentCaptor.forClass(ChatMessageWrite.class);
         verify(messages).insert(write.capture());
-        assertThat(write.getValue().getMessageType()).isEqualTo(ChatMessageType.SYSTEM);
+        assertThat(write.getValue().getMessageType()).isEqualTo(ChatMessageType.LEAVE);
         assertThat(write.getValue().getSenderId()).isNull();
         assertThat(write.getValue().getContent()).isEqualTo("참여자님이 나갔습니다.");
         verify(rooms).updateLastMessageId(ROOM, 300L);
         verify(rooms, never()).deleteById(anyLong());
-        // 나간 회원의 구독을 먼저 끊고, 시스템 메시지를 보냅니다.
+        // 나간 회원의 구독을 먼저 끊고, 안내를 SYSTEM으로 방 구독자에게만 보냅니다(채팅 목록 방 요약은 보내지 않음).
         assertThat(events.events).hasSize(2);
         assertThat(events.events.get(0)).isInstanceOfSatisfying(ChatAccessEvent.class, event -> {
             assertThat(event.getType()).isEqualTo(ChatAccessEvent.Type.REVOKE);
             assertThat(event.getUserId()).isEqualTo(MEMBER);
         });
-        assertThat(events.events.get(1)).isInstanceOf(ChatBroadcastEvent.class);
+        assertThat(events.events.get(1)).isInstanceOfSatisfying(ChatBroadcastEvent.class, event -> {
+            assertThat(event.getMessage().getMessageType()).isEqualTo("SYSTEM");
+            assertThat(event.getRoomUpdates()).isEmpty();
+        });
     }
 
     @Test

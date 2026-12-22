@@ -83,4 +83,21 @@ class ChatResponseMappingTest {
         assertThat(file.getFile().getOriginalName()).isEqualTo("메모.txt");
         assertThat(file.getFile().getFileSize()).isEqualTo(12L);
     }
+
+    @Test
+    void leaveMessageIsSentAsSystemMessage() {
+        ChatMessageResponse leave = ChatMessageResponse.from(
+                messageRow(6L, 5L, null, null, ChatMessageType.LEAVE, "여행자님이 나갔습니다."));
+        assertThat(leave.getMessageType()).isEqualTo("SYSTEM");
+        assertThat(leave.getContent()).isEqualTo("여행자님이 나갔습니다.");
+        assertThat(leave.getSenderId()).isNull();
+        assertThat(leave.getSenderNickname()).isNull();
+
+        ChatRoomResponse room = ChatRoomResponse.from(roomRow(5L, 1L, Map.of("lastMessageId", 6L,
+                "lastMessageType", ChatMessageType.LEAVE, "lastContent", "여행자님이 나갔습니다.",
+                "lastMessageAt", NOW)));
+        assertThat(room.getLastMessage().getMessageType()).isEqualTo("SYSTEM");
+        assertThat(room.getLastMessage().getPreview()).isEqualTo("여행자님이 나갔습니다.");
+        assertThat(room.getLastMessage().getSenderNickname()).isNull();
+    }
 }
