@@ -8,6 +8,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -39,6 +40,9 @@ public class VideoPlaceService {
     private static final int MAX_RUNNING = 3;
     /** "영월군 영월읍 팔괴리"처럼 장소가 아니라 마을 주소인 검색 결과입니다. */
     private static final Pattern VILLAGE = Pattern.compile("(.*[시군구] )?(.*[읍면] )?\\S+[읍면동리]");
+    /** 이름만으로 시/도를 알 수 있는 도시입니다. "서울", "서울시", "서울특별시"를 같은 곳으로 봅니다. */
+    private static final Pattern METRO =
+            Pattern.compile("(서울|부산|대구|인천|광주|대전|울산|세종)(시|특별시|광역시|특별자치시)?");
     private final YoutubeClient youtube;
     private final GeminiClient gemini;
     private final TmapClient tmap;
@@ -133,15 +137,24 @@ public class VideoPlaceService {
     }
 
     /**
-     * 이름이 같은 다른 지역의 장소를 고르지 않도록 시/군/구를 비교합니다.
-     * 시/도는 "부산광역시"와 "부산"처럼 표기가 달라 비교하지 않습니다. 시/군/구를 모르면 통과시킵니다.
+     * 이름이 같은 다른 지역의 장소를 고르지 않도록 특별시·광역시와 시/군/구를 비교합니다. 모르는 값은 통과시킵니다.
+     * TMAP은 시/도를 "서울", "세종시", "전남광주"처럼 적으므로 도시 이름이 들어 있는지만 봅니다.
+     * "광주시"는 광주광역시일 수도, 경기 광주시일 수도 있어 둘 다 받습니다.
      */
     private static boolean inRegion(String address, String region) {
+        // -1을 주지 않으면 ","만 있을 때 빈 배열이 됩니다.
+        String[] parts = region.split("[\\s,]+", -1);
+        Matcher metro = METRO.matcher(parts[0]);
+        boolean inMetro = metro.matches();
         String district = null;
-        for (String part : region.split("[\\s,]+")) {
-            if (part.matches(".+[시군구]") && !part.matches(".+(특별시|광역시|자치시)")) {
-                district = part;
+        for (int i = inMetro ? 1 : 0; i < parts.length; i++) {
+            if (parts[i].matches(".+[시군구]") && !parts[i].matches(".+(특별시|광역시|자치시)")) {
+                district = parts[i];
             }
+        }
+        if (inMetro && (address == null
+                || !(address.split(" ")[0].contains(metro.group(1)) || address.contains(parts[0])))) {
+            return false;
         }
         return district == null || (address != null && address.contains(district));
     }

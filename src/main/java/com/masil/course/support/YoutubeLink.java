@@ -14,6 +14,7 @@ import java.util.regex.Pattern;
 public final class YoutubeLink {
     private static final int MAX_LENGTH = 500;
     private static final Set<String> HOSTS = Set.of("youtube.com", "www.youtube.com", "m.youtube.com");
+    private static final Pattern HAS_SCHEME = Pattern.compile("[A-Za-z][A-Za-z0-9+.-]*://");
     private static final Pattern VIDEO_ID = Pattern.compile("[A-Za-z0-9_-]{11}");
     private static final Pattern PATH = Pattern.compile("/(?:shorts|live|embed)/([^/]+)/?");
     private static final Pattern QUERY = Pattern.compile("(?:^|&)v=([^&]*)");
@@ -29,7 +30,7 @@ public final class YoutubeLink {
         }
         URI uri;
         try {
-            uri = new URI(link.contains("://") ? link : "https://" + link);
+            uri = new URI(HAS_SCHEME.matcher(link).lookingAt() ? link : "https://" + link);
         } catch (URISyntaxException ex) {
             return Optional.empty();
         }

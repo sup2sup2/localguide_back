@@ -80,6 +80,29 @@ class VideoPlaceServiceTest {
                 .map(VideoPlaceServiceTest::id).toList()).containsExactly(null, "2", null);
     }
 
+    /** TMAP은 시/도를 "서울", "세종시", "전남광주"처럼 적습니다. */
+    @Test
+    void cityNamesMatchHoweverTheyAreWritten() {
+        for (String[] pair : new String[][] {{"서울시", "서울 종로구 사직로 161"}, {"서울특별시 종로구", "서울 종로구 사직로 161"},
+                {"부산시", "부산 해운대구 1"}, {"세종시", "세종시 다솜로 216"}, {"세종특별자치시", "세종시 다솜로 216"},
+                {"광주광역시 동구", "전남광주 동구 문화전당로 38"}, {"광주시", "전남광주 동구 문화전당로 38"},
+                {"광주시", "경기 광주시 남한산성면 1"}, {"경기도 광주시", "경기 광주시 남한산성면 1"}, {"제주도 제주시", "제주 제주시 조천읍 1"},
+                {",", "부산 중구 1"}}) {
+            assertThat(matches(pair[0], pair[1])).as(pair[0] + " / " + pair[1]).isTrue();
+        }
+        for (String[] pair : new String[][] {{"서울시", "부산 중구 1"}, {"부산 중구", "대구 중구 1"},
+                {"경기도 광주시", "전남광주 동구 1"}, {"광주광역시", "경기 광주시 1"}, {"서울시", null}}) {
+            assertThat(matches(pair[0], pair[1])).as(pair[0] + " / " + pair[1]).isFalse();
+        }
+    }
+
+    private boolean matches(String region, String address) {
+        VideoPlaceService fresh = new VideoPlaceService(youtube, gemini, tmap, 50);
+        found(place("중앙시장", region));
+        when(tmap.searchPlaces(anyString(), anyInt())).thenReturn(page(poi("1", "중앙시장", address)));
+        return id(fresh.findPlaces(USER, request("aaaaaaaaaaa")).getPlaces().getFirst()) != null;
+    }
+
     @Test
     void villageAddressesAreNotPlaces() {
         found(place("팔괴리", "강원 영월군"), place("옛날우동", ""));

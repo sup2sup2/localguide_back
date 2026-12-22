@@ -14,7 +14,7 @@ class YoutubeLinkTest {
                 "https://www.youtube.com/watch?app=desktop&v=" + ID + "&t=30s", "http://m.youtube.com/watch?v=" + ID,
                 "https://youtu.be/" + ID + "?si=abc", "https://youtube.com/shorts/" + ID + "?feature=share",
                 "https://www.youtube.com/live/" + ID, "https://www.youtube.com/embed/" + ID,
-                "  youtu.be/" + ID + "  ", "HTTPS://WWW.YOUTUBE.COM/watch?v=" + ID}) {
+                "www.youtube.com/watch?v=" + ID + "&next=https://example.com", "  youtu.be/" + ID + "  ", "HTTPS://WWW.YOUTUBE.COM/watch?v=" + ID}) {
             assertThat(YoutubeLink.videoId(url)).as(url).contains(ID);
         }
     }
@@ -27,7 +27,8 @@ class YoutubeLinkTest {
                 "https://evil.example/watch?v=" + ID, "https://youtube.com.evil.example/watch?v=" + ID,
                 "https://www.youtube.com@evil.example/watch?v=" + ID, "https://youtu.be/../" + ID,
                 "file:///watch?v=" + ID, "javascript://www.youtube.com/watch?v=" + ID, "https://youtu.be/한글",
-                "https://www.youtube.com/watch?v=" + ID + "&x=" + "a".repeat(500), "http://", "://"}) {
+                "https://www.youtube.com/watch?v=" + ID + "&x=" + "a".repeat(500), "http://", "://",
+                "//www.youtube.com/watch?v=" + ID, "//www.youtube.com/watch?v=" + ID + "&next=https://example.com"}) {
             assertThat(YoutubeLink.videoId(url)).as(url).isEmpty();
         }
     }
