@@ -207,7 +207,7 @@ ERD는 테이블과 외래 키 관계를 요약합니다. 가입 동의 시각, 
 | `user_id` | `BIGINT` | `NOT NULL, FK(users.user_id) CASCADE, UK1` | 신청 회원 ID (모집당 1회 신청) |
 | `message` | `VARCHAR(500)` | `NULL` | 신청 한마디 |
 | `status` | `VARCHAR(20)` | `NOT NULL, DEFAULT 'PENDING'` | `PENDING` / `APPROVED` / `REJECTED` / `CANCELED` |
-| `created_at` / `updated_at` | `DATETIME` | `NOT NULL` | 신청 / 상태 변경 일시 |
+| `created_at` / `updated_at` | `DATETIME` | `NOT NULL` | 신청(다시 신청하면 그때로 바뀜) / 상태 변경 일시 |
 
 - **`payments`**
 
@@ -245,6 +245,7 @@ ERD는 테이블과 외래 키 관계를 요약합니다. 가입 동의 시각, 
 
 - `chat_rooms` 보조 컬럼
   - `room_key`: 같은 방을 두 번 만들지 않게 하는 고유 키입니다. 1:1 방은 `direct:{작은 회원 ID}:{큰 회원 ID}:{recruitId, 없으면 0}`, 그룹방은 `group:{recruitId}`입니다.
+  - `title`: 그룹방을 만들 때의 모집 제목입니다. 화면에는 모집 글의 현재 제목을 보여 주고, 글이 지워졌을 때만 이 값을 씁니다. 1:1 방은 `NULL`입니다.
   - `user_low_id`·`user_high_id`: 1:1 방 두 회원의 ID(작은 쪽·큰 쪽)이고 그룹방은 `NULL`입니다. 탈퇴한 회원의 ID도 남깁니다.
   - `last_message_id`: 방의 마지막 메시지 ID입니다. 메시지를 저장하는 트랜잭션에서 갱신합니다.
 - 인덱스: `idx_chat_rooms_recruit(recruit_id)`, `idx_chat_rooms_user_low(user_low_id)`, `idx_chat_rooms_user_high(user_high_id)`, `idx_chat_participants_user(user_id)`, `idx_chat_messages_room_message(room_id, message_id)`, `idx_chat_messages_sender(sender_id)`, `idx_chat_messages_file(file_id)`

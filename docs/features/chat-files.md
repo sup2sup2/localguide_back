@@ -24,19 +24,24 @@
   - 확장자는 파일 이름의 마지막 점 뒤를 소문자로 바꿔 비교합니다. 확장자가 없거나 허용하지 않으면 `UNSUPPORTED_FILE_TYPE`입니다.
   - 저장하는 Content-Type은 클라이언트가 보낸 값이 아니라 확장자로 정합니다.
   - 크기는 파일당 10MB, 요청당 100MB까지입니다.
-  - 원래 파일 이름은 경로 부분(마지막 `/`, `\` 앞)과 제어 문자를 빼고 앞뒤 공백을 지운 뒤 기록합니다. 255자를 넘으면 255자로 자르고, 이때 확장자(점 포함 16자 이하)는 남깁니다. 정리한 뒤 이름이 비면 `UNSUPPORTED_FILE_TYPE`입니다.
+  - 원래 파일 이름은 경로 부분(마지막 `/`, `\` 앞)과 제어 문자를 빼고 앞뒤 공백을 지운 뒤 기록합니다. 255자를 넘으면 255자로 자르고, 이때 확장자(점 포함 16자 이하)는 남깁니다. 정리한 뒤 이름이 비면 `UNSUPPORTED_FILE_TYPE`입니다. 긴 한글 이름도 받을 수 있게 업로드 파트의 헤더 크기를 4KB까지 허용합니다(`application.yaml`).
 - **F801 저장 방식**
   - 저장 파일 이름은 `UUID.확장자`입니다. 저장 위치 키 `<domainType 소문자>/<yyyy>/<MM>/<UUID.확장자>`(예: `chat/2026/12/<uuid>.png`)를 `files.storage_path`에 기록합니다. 키는 업로드 폴더 기준 상대 경로이고 절대 경로는 저장하지 않습니다.
   - 업로드 폴더는 `masil.file.upload-dir`(환경 변수 `MASIL_FILE_UPLOAD_DIR`, 기본 `./uploads`)입니다.
 - **F801 다운로드 권한**
   - 다운로드 API는 비회원도 호출할 수 있고, 권한은 서버가 `domainType`별로 확인합니다.
   - `CHAT`은 업로더 본인과, 그 파일을 첨부한 메시지가 있는 채팅방의 참여자가 받을 수 있습니다. 방을 나간 회원은 받을 수 없고, 업로더가 탈퇴해도 남은 참여자는 계속 받을 수 있습니다.
-  - `LOCAL_POST`는 현재 업로더 본인만 받을 수 있습니다. 숨김이 아닌 추천 글에 연결된 사진의 공개 다운로드는 `local_post_images` 테이블이 생기면 `FileAccessPolicy`에 추가할 예정입니다.
+  - `LOCAL_POST`는 숨김이 아닌 추천 글에 붙은 사진이면 비회원도 받을 수 있습니다. 아직 글에 붙지 않은 사진과 숨김 글의 사진은 업로더 본인만 받을 수 있습니다.
   - 남의 파일, 비회원 요청, 삭제 대기 파일, 없는 파일은 파일이 있는지 알리지 않도록 모두 `404 FILE_NOT_FOUND`입니다. `files` 행은 있으나 디스크에 파일이 없을 때도 `404 FILE_NOT_FOUND`입니다(서버 로그에 경고를 남김).
 - **F801 파일 삭제 흐름**
   - 삭제할 파일에 삭제 대기(`pending_delete_at`)를 표시해 바로 다운로드를 막습니다.
   - 트랜잭션이 커밋되면 디스크 파일을 지우고 `files` 행을 삭제합니다. 롤백되면 표시도 취소되고 아무것도 지우지 않습니다.
-  - 디스크 삭제가 실패하면 행과 삭제 대기 표시를 남깁니다. `FileCleanupService.retryPendingDeletes`로 다시 정리하며, 이때 디스크에 파일이 없으면 삭제된 것으로 봅니다. 재시도를 자동으로 실행하는 스케줄러는 아직 없습니다.
+  - 디스크 삭제가 실패하면 행과 삭제 대기 표시를 남깁니다. 서버가 10분마다(시작하고 5분 뒤부터) 오래된 순으로 100개씩 다시 정리하며(`FileCleanupScheduler`), 이때 디스크에 파일이 없으면 삭제된 것으로 봅니다. 계속 실패하는 파일이 있어도 다음 회차는 그다음 파일부터 이어서 봅니다.
+- **F701 1:1 문의방**
+  - 모집 글의 가이드에게만 엽니다. `recruitId`는 필수이고, `targetUserId`가 그 글의 작성자가 아니면 `403 FORBIDDEN`입니다. 회원과 모집 글마다 방은 하나이고, 이미 있으면 그 방을 돌려줍니다.
+  - 상대가 나간 방에는 메시지를 보낼 수 없습니다(`409 CHAT_PARTNER_LEFT`). 문의한 회원이 방을 다시 열면 둘 다 다시 참여해 보낼 수 있습니다.
+  - 전에 `recruitId` 없이 만든 방은 이력 조회와 전송이 그대로 되지만 다시 열 수는 없습니다.
+- **F701 그룹방 제목**: 모집 글의 현재 제목을 보여 줍니다. 글이 지워졌으면 방을 만들 때의 제목을 씁니다.
 - **F701 나가기 안내**
   - 채팅방(1:1·그룹)을 나가면 `"{닉네임}님이 나갔습니다."` 안내를 메시지 종류 `LEAVE`로 저장합니다. 사용자 API(`DELETE .../leave`)와 참여 신청 취소(`ChatRoomCommandService.leaveGroupRoom`) 모두 같습니다.
   - `LEAVE`는 미읽음 수에 세지 않고, 채팅 목록의 마지막 메시지 미리보기와 정렬에도 쓰지 않습니다.
@@ -59,12 +64,12 @@
 | Method | URL | 권한 | 기능 설명 |
 | --- | --- | --- | --- |
 | `GET` | `/api/v1/chat/rooms` | 회원 | F701 제공 시 마이페이지에서도 내 채팅방 목록 조회 (방 유형, 마지막 메시지, 읽지 않은 메시지 수, 읽기 전용 여부) |
-| `POST` | `/api/v1/chat/rooms/direct` | 회원 | 가이드에게 1:1 문의 채팅방 생성 또는 기존 방 조회 (`targetUserId`, `recruitId`). 없는 회원이나 없는 모집 글(숨김·취소된 글은 허용)이면 `404 NOT_FOUND` |
+| `POST` | `/api/v1/chat/rooms/direct` | 회원 | 가이드에게 1:1 문의 채팅방 생성 또는 기존 방 조회 (`targetUserId`, `recruitId` 모두 필수). 값이 없거나 자기 자신이면 `400 INVALID_REQUEST`, 없는 모집 글(숨김·취소된 글은 허용)이거나 가이드가 탈퇴했으면 `404 NOT_FOUND`, `targetUserId`가 그 글의 작성자가 아니면 `403 FORBIDDEN` |
 | `GET` | `/api/v1/chat/rooms/{roomId}/messages` | 참여자 | 채팅방 메시지 이력 조회 (`cursor`, `size`) |
 | `PATCH` | `/api/v1/chat/rooms/{roomId}/read` | 참여자 | 마지막 읽은 메시지 위치(`lastReadMessageId`) 갱신 |
 | `DELETE` | `/api/v1/chat/rooms/{roomId}/leave` | 참여자 | 채팅방 나가기. 읽기 전용이 아닌 방이면 `"{닉네임}님이 나갔습니다."` 안내를 남김(미읽음 수·목록 마지막 메시지에서 제외, 방 구독자에게만 실시간 전송, `messageType`은 `SYSTEM`). 남은 회원이 없는 1:1 읽기전용 방이면 방·메시지 최종 삭제 |
 | `POST` | `/api/v1/files` | 회원 | 이미지·파일 업로드. `multipart/form-data`로 `file`과 `domainType`(`LOCAL_POST`/`CHAT`)을 보냄. 확장자·용량 검증 후 로컬 저장. 응답 `data`: `{ fileId(문자열), domainType, originalName, contentType, fileSize }`. 오류: 빈 파일 `400 EMPTY_FILE`, 허용하지 않는 확장자 `400 UNSUPPORTED_FILE_TYPE`, 크기 초과 `413 PAYLOAD_TOO_LARGE`, `file` 파트 없음 `400 INVALID_REQUEST`, `domainType`이 없거나 잘못된 값 `400 INVALID_REQUEST`, `multipart/form-data`가 아님 `415 UNSUPPORTED_MEDIA_TYPE` |
-| `GET` | `/api/v1/files/{fileId}/download` | 권한 보유자 (비회원 호출 가능) | 권한 확인 후 파일 내용을 `Content-Disposition: attachment`(UTF-8 파일 이름)로 응답. `CHAT`은 업로더 본인과 첨부 메시지가 있는 방의 참여자, `LOCAL_POST`는 현재 업로더 본인만 받을 수 있고 공개 추천 이미지 권한은 추가 예정. 남의 파일·비회원·삭제 대기·없는 파일, DB 행은 있으나 디스크에 파일이 없음은 `404 FILE_NOT_FOUND` |
+| `GET` | `/api/v1/files/{fileId}/download` | 권한 보유자 (비회원 호출 가능) | 권한 확인 후 파일 내용을 `Content-Disposition: attachment`(UTF-8 파일 이름)로 응답. `CHAT`은 업로더 본인과 첨부 메시지가 있는 방의 참여자, `LOCAL_POST`는 업로더 본인과, 숨김이 아닌 추천 글에 붙은 사진이면 누구나 받을 수 있음. 남의 파일·비회원·삭제 대기·없는 파일, DB 행은 있으나 디스크에 파일이 없음은 `404 FILE_NOT_FOUND` |
 
 ## WebSocket (STOMP)
 
@@ -73,7 +78,7 @@
 | **Connect** | `wss://{host}/ws-stomp` | 회원 (JWT) | STOMP `CONNECT` 프레임의 `Authorization: Bearer {accessToken}`으로 인증. 서버는 토큰 만료 시 연결을 종료하며 클라이언트는 토큰 갱신 후 재연결 |
 | **SUBSCRIBE** | `/sub/chat/rooms/{roomId}` | 방 참여자 | 특정 채팅방의 실시간 텍스트·이미지·파일·시스템 메시지 구독 |
 | **SUBSCRIBE** | `/sub/users/{userId}/chat-updates` | 본인 | 채팅 목록 화면의 최신 메시지·미읽음 수 실시간 배지 갱신 구독 |
-| **PUBLISH** | `/pub/chat/messages` | 방 참여자 | 채팅방 메시지 전송 (`roomId`, `messageType`, `content`, `fileId`; 읽기 전용 방은 서버에서 거부) |
+| **PUBLISH** | `/pub/chat/messages` | 방 참여자 | 채팅방 메시지 전송 (`roomId`, `messageType`, `content`, `fileId`; 읽기 전용 방과 상대가 나간 1:1 방은 서버에서 거부) |
 
 ## 사용 테이블
 
