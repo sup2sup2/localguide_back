@@ -73,8 +73,10 @@ public class TourInitialLoadService {
                 loadType(contentTypeId, regions, counts);
             }
         } catch (RuntimeException ex) {
+            // DB 예외 메시지에는 SQL이 길게 들어가 이력을 저장하지 못할 수 있으므로 종류만 남깁니다.
+            String reason = ex instanceof IllegalStateException ? ex.getMessage() : ex.getClass().getSimpleName();
             syncLogDao.finish(start.getSyncId(), "FAILED", counts.inserted, counts.updated, 0,
-                    "중단: " + ex.getMessage() + skippedNote(counts));
+                    "중단: " + reason + skippedNote(counts));
             throw ex;
         }
         String note = counts.skipped == 0 ? null : skippedNote(counts).strip();
@@ -87,14 +89,21 @@ public class TourInitialLoadService {
     private void loadType(int contentTypeId, RegionResolver regions, Counts counts) {
         int pageNo = 1;
         int received = 0;
+        int total = 0;
         while (true) {
             TourApiPage page = tourApi.areaBasedList(contentTypeId, pageNo, PAGE_SIZE);
+            // 빈 페이지는 전체 건수도 0으로 올 수 있어, 그때는 앞 페이지에서 받은 건수와 비교합니다.
+            total = page.getTotalCount() > 0 ? page.getTotalCount() : total;
             if (page.getItems().isEmpty()) {
+                if (received < total) {
+                    throw new IllegalStateException("TourAPI가 유형 %d의 %d건 중 %d건만 보냈습니다."
+                            .formatted(contentTypeId, total, received));
+                }
                 break;
             }
             save(page.getItems(), contentTypeId, regions, counts);
             received += page.getItems().size();
-            if (received >= page.getTotalCount()) {
+            if (received >= total) {
                 break;
             }
             pageNo++;
