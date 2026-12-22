@@ -16,10 +16,10 @@
         INSERT INTO guide_applications (recruit_id, user_id, message) VALUES (#{recruitId}, #{userId}, #{message})
     </insert>
 
-    <!-- 취소한 신청을 다시 대기로 돌립니다. -->
+    <!-- 취소한 신청을 다시 대기로 돌립니다. 새로 신청한 것으로 보고 신청 일시도 바꿉니다. -->
     <update id="reapply">
         UPDATE guide_applications
-        SET status = 'PENDING', message = #{message}, updated_at = CURRENT_TIMESTAMP
+        SET status = 'PENDING', message = #{message}, created_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP
         WHERE application_id = #{applicationId}
     </update>
 
@@ -46,7 +46,7 @@
     </select>
 
     <select id="findByRecruit" resultType="com.masil.guide.dto.GuideApplicationRow">
-        <include refid="selectApplication"/> WHERE a.recruit_id = #{recruitId} ORDER BY a.application_id
+        <include refid="selectApplication"/> WHERE a.recruit_id = #{recruitId} ORDER BY a.created_at, a.application_id
     </select>
 
     <select id="countApproved" resultType="int">

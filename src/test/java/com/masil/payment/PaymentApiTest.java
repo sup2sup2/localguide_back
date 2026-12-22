@@ -247,7 +247,7 @@ class PaymentApiTest {
         JsonNode mine = data(send("GET", "/api/v1/users/me/payments", staying, null)).path(0);
         assertThat(mine.path("recruitId").isNull()).isTrue();
         assertThat(mine.path("orderName").asString()).isEqualTo("북촌 산책");
-        assertThat(mine.path("cancelReason").asString()).isEqualTo("가이드의 모집 취소");
+        assertThat(mine.path("cancelReason").asString()).isEqualTo("가이드의 탈퇴");
     }
 
     @Test
@@ -418,6 +418,37 @@ class PaymentApiTest {
         join(recruit, traveler);
         assertError(openOrder(traveler, application), 409, "ALREADY_PAID");
         assertThat(TOSS.approvals).hasValue(1);
+    }
+
+    /** 지운 글은 recruit_id가 비어도 모집 글별로 나눠 보여 줍니다. 환불 이유에는 누가 왜 지웠는지 적습니다. */
+    @Test
+    void recruitsDeletedByAnAdminStaySeparateInSettlementsAndExplainRefunds() throws Exception {
+        long adminId = newUser("관리자");
+        jdbc.sql("UPDATE users SET role = 'ADMIN' WHERE user_id = :id").param("id", adminId).update();
+        String admin = token(adminId);
+        LocalDateTime due = LocalDateTime.now().plusDays(1).truncatedTo(ChronoUnit.SECONDS);
+        for (String title : List.of("북촌 산책", "서촌 산책")) {
+            String recruit = recruit(title, FEE);
+            String traveler = token(newUser("여행자"));
+            String orderId = pay(traveler, join(recruit, traveler));
+            startMeeting(recruit);
+            jdbc.sql("UPDATE payments SET settle_due_at = :due WHERE order_id = :id").param("due", due)
+                    .param("id", orderId).update();
+            data(send("DELETE", "/api/v1/admin/contents/recruit/" + recruit, admin, null));
+        }
+        JsonNode settlements = data(send("GET", "/api/v1/users/me/settlements", guide, null));
+        assertThat(settlements.size()).isEqualTo(2);
+        assertThat(List.of(settlements.path(0).path("title").asString(), settlements.path(1).path("title").asString()))
+                .containsExactlyInAnyOrder("북촌 산책", "서촌 산책");
+        assertThat(settlements.path(0).path("paymentCount").asInt()).isEqualTo(1);
+
+        String upcoming = recruit(FEE);
+        String traveler = token(newUser("여행자"));
+        String orderId = pay(traveler, join(upcoming, traveler));
+        data(send("DELETE", "/api/v1/admin/contents/recruit/" + upcoming, admin, null));
+        awaitStatus(orderId, "REFUNDED");
+        assertThat(data(send("GET", "/api/v1/users/me/payments", traveler, null)).path(0).path("cancelReason")
+                .asString()).isEqualTo("관리자의 모집 글 삭제");
     }
 
     @Test

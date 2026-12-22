@@ -278,6 +278,26 @@ class GuideRecruitApiTest {
     }
 
     @Test
+    void reapplyingCountsAsANewApplication() throws Exception {
+        String guide = verifiedGuide();
+        String recruit = create(guide, body("북촌 산책", 3));
+        String traveler = token(newUser("여행자"));
+        String first = apply(recruit, traveler);
+        String other = apply(recruit, token(newUser("동행자")));
+        jdbc.sql("UPDATE guide_applications SET created_at = '2026-01-01 10:00:00' WHERE recruit_id = :id")
+                .param("id", recruit).update();
+        data(send("DELETE", RECRUITS + "/" + recruit + "/applications/me", traveler, null));
+        assertThat(apply(recruit, traveler)).isEqualTo(first);
+
+        // 신청 일시가 다시 신청한 때로 바뀌고, 신청한 순서로 보여 주는 목록에서도 뒤로 갑니다.
+        JsonNode list = data(send("GET", RECRUITS + "/" + recruit + "/applications", guide, null));
+        assertThat(list.path(0).path("applicationId").asString()).isEqualTo(other);
+        assertThat(list.path(1).path("applicationId").asString()).isEqualTo(first);
+        assertThat(LocalDateTime.parse(list.path(1).path("createdAt").asString()))
+                .isAfter(LocalDateTime.now().minusMinutes(5));
+    }
+
+    @Test
     void linkedCourseIsPublicAndCannotBeDeletedUntilCanceled() throws Exception {
         String guide = verifiedGuide();
         long courseId = insertCourse(userIds.getFirst());

@@ -24,6 +24,8 @@ import lombok.RequiredArgsConstructor;
 public class PaymentRefundService {
     static final String APPLICATION_CANCELED = "참여 신청 취소";
     static final String RECRUIT_CANCELED = "가이드의 모집 취소";
+    static final String GUIDE_WITHDRAWN = "가이드의 탈퇴";
+    static final String RECRUIT_DELETED = "관리자의 모집 글 삭제";
     static final String WITHDRAWN = "회원 탈퇴";
 
     private final PaymentDao payments;
@@ -35,10 +37,22 @@ public class PaymentRefundService {
         request(payments.findPaidIdsByApplicationForUpdate(applicationId), APPLICATION_CANCELED);
     }
 
-    /** 가이드가 모집을 취소했거나 탈퇴했습니다. */
+    /** 가이드가 모집을 취소했습니다. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void refundCanceledRecruit(long recruitId) {
+        request(payments.findPaidIdsByRecruitForUpdate(recruitId), RECRUIT_CANCELED);
+    }
+
+    /** 가이드가 탈퇴해 모집 글이 지워집니다. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void refundRecruitOfWithdrawnGuide(long recruitId) {
+        request(payments.findPaidIdsByRecruitForUpdate(recruitId), GUIDE_WITHDRAWN);
+    }
+
+    /** 관리자가 모집 글을 지웁니다(F901). 글을 지우기 전에 부릅니다. */
     @Transactional(propagation = Propagation.MANDATORY)
     public void refundRecruit(long recruitId) {
-        request(payments.findPaidIdsByRecruitForUpdate(recruitId), RECRUIT_CANCELED);
+        request(payments.findPaidIdsByRecruitForUpdate(recruitId), RECRUIT_DELETED);
     }
 
     /**

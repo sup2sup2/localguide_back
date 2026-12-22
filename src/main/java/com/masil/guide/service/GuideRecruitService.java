@@ -162,7 +162,7 @@ public class GuideRecruitService {
         LocalDateTime now = LocalDateTime.now();
         requireActive(lockOwn(userId, recruitId, now), now);
         recruits.updateStatus(recruitId, CANCELED);
-        refunds.refundRecruit(recruitId);
+        refunds.refundCanceledRecruit(recruitId);
         notifyCanceled(recruitId);
         return get(userId, recruitId);
     }
@@ -176,7 +176,7 @@ public class GuideRecruitService {
     public void notifyWithdrawal(long userId) {
         LocalDateTime now = LocalDateTime.now();
         recruits.findUpcomingIdsByUserForUpdate(userId, now).forEach(recruitId -> {
-            refunds.refundRecruit(recruitId);
+            refunds.refundRecruitOfWithdrawnGuide(recruitId);
             notifyCanceled(recruitId);
         });
         refunds.refundWithdrawal(userId, now);
