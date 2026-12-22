@@ -32,6 +32,15 @@
         <include refid="selectApplication"/> WHERE a.application_id = #{applicationId}
     </select>
 
+    <!--
+        모집 글을 잠근 뒤 다시 읽을 때 씁니다. flushCache가 없으면 같은 트랜잭션에서 앞서 읽은 값(MyBatis 1차 캐시)이 나옵니다.
+        신청을 바꾸는 요청은 모두 모집 글을 먼저 잠그므로 신청 행은 잠그지 않습니다. FOR UPDATE로 잠그면 승인은 신청 행 → 회원 행,
+        탈퇴는 회원 행 → 신청 행 순서가 되어 교착합니다.
+    -->
+    <select id="findLatestById" resultType="com.masil.guide.dto.GuideApplicationRow" flushCache="true">
+        <include refid="selectApplication"/> WHERE a.application_id = #{applicationId}
+    </select>
+
     <select id="findByUser" resultType="com.masil.guide.dto.GuideApplicationRow">
         <include refid="selectApplication"/> WHERE a.recruit_id = #{recruitId} AND a.user_id = #{userId}
     </select>

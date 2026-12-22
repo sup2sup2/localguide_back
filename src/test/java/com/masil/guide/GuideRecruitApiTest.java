@@ -254,6 +254,29 @@ class GuideRecruitApiTest {
                 + " WHERE r.recruit_id = " + recruit)).isEqualTo(2);
     }
 
+    /** 승인·거절과 취소를 동시에 보내도, 취소됐다고 답한 신청은 취소로 끝나고 그룹방에도 남지 않습니다. */
+    @Test
+    void canceledApplicationIsNeverApprovedOrRejectedAfterwards() throws Exception {
+        String guide = verifiedGuide();
+        String recruit = create(guide, body("동시 처리", 100));
+        for (int round = 0; round < 20; round++) {
+            long travelerId = newUser("동시");
+            String traveler = token(travelerId);
+            String application = apply(recruit, traveler);
+            String decision = "/api/v1/guide-applications/" + application + (round % 2 == 0 ? "/approve" : "/reject");
+            var decide = http.sendAsync(request("PATCH", decision, guide, null), HttpResponse.BodyHandlers.ofString());
+            var cancel = http.sendAsync(request("DELETE", RECRUITS + "/" + recruit + "/applications/me", traveler, null),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(decide.join().statusCode()).as(decide.join().body()).isIn(200, 409);
+            // 거절이 먼저 끝났으면 취소할 신청이 없습니다.
+            assertThat(cancel.join().statusCode()).as(cancel.join().body()).isIn(200, 404);
+            assertThat(jdbc.sql("SELECT status FROM guide_applications WHERE application_id = :id")
+                    .param("id", application).query(String.class).single())
+                    .isEqualTo(cancel.join().statusCode() == 200 ? "CANCELED" : "REJECTED");
+            assertThat(count("SELECT COUNT(*) FROM chat_participants WHERE user_id = " + travelerId)).isZero();
+        }
+    }
+
     @Test
     void linkedCourseIsPublicAndCannotBeDeletedUntilCanceled() throws Exception {
         String guide = verifiedGuide();
