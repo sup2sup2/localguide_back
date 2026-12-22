@@ -31,8 +31,8 @@ import tools.jackson.databind.ObjectMapper;
 /** 코스 API를 실제 서버·MySQL로 한 바퀴 돌려 봅니다. 테스트 DB(MASIL_DB_PORT=23306)에서만 돌립니다. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "masil.auth.jwt-secret=YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXphYmNkZWY=",
-        // PC에 키가 설정되어 있어도 테스트에서는 실제 TMAP을 부르지 않습니다.
-        "masil.tmap.app-key="})
+        // PC에 키가 설정되어 있어도 테스트에서는 실제 TMAP과 Gemini를 부르지 않습니다.
+        "masil.tmap.app-key=", "masil.gemini.api-key="})
 @ActiveProfiles("local")
 @EnabledIfEnvironmentVariable(named = "MASIL_RUN_MYSQL_TESTS", matches = "true")
 // Without an explicit port the local profile falls back to the development DB, which these tests write to.
@@ -145,6 +145,11 @@ class CourseApiTest {
         assertError(send("POST", "/api/v1/courses/route", user, route), 503, "TMAP_UNAVAILABLE");
         assertError(send("POST", "/api/v1/courses/optimize", user, route), 503, "TMAP_UNAVAILABLE");
         assertError(send("GET", "/api/v1/tmap/places", user, null), 400, "INVALID_REQUEST");
+
+        String video = "{\"videoUrl\":\"https://youtu.be/Rs6KqKhL_7k\"}";
+        assertError(send("POST", "/api/v1/courses/video-places", null, video), 401, "UNAUTHORIZED");
+        assertError(send("POST", "/api/v1/courses/video-places", user, video), 503, "VIDEO_ANALYSIS_UNAVAILABLE");
+        assertError(send("POST", "/api/v1/courses/video-places", user, "{}"), 400, "INVALID_REQUEST");
         assertError(send("POST", "/api/v1/courses/route", user, "{}"), 400, "INVALID_REQUEST");
     }
 

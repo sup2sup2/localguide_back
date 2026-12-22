@@ -27,6 +27,7 @@ public enum ErrorCode {
     ROUTE_NOT_FOUND(HttpStatus.NOT_FOUND, "ROUTE_NOT_FOUND", "자동차로 갈 수 있는 경로를 찾지 못했습니다. 장소를 바꿔 다시 시도해 주세요."),
     NOT_FOUND(HttpStatus.NOT_FOUND, "NOT_FOUND", "요청한 리소스를 찾을 수 없습니다."),
     FILE_NOT_FOUND(HttpStatus.NOT_FOUND, "FILE_NOT_FOUND", "파일을 찾을 수 없습니다."),
+    VIDEO_NOT_AVAILABLE(HttpStatus.NOT_FOUND, "VIDEO_NOT_AVAILABLE", "분석할 수 없는 영상입니다. 공개된 유튜브 영상인지 확인해 주세요."),
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "지원하지 않는 요청 방식입니다."),
     NOT_ACCEPTABLE(HttpStatus.NOT_ACCEPTABLE, "NOT_ACCEPTABLE", "요청한 응답 형식을 제공할 수 없습니다."),
     PAYLOAD_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "PAYLOAD_TOO_LARGE", "요청 본문이 허용 크기를 초과했습니다."),
@@ -48,8 +49,10 @@ public enum ErrorCode {
     CHAT_PARTNER_LEFT(HttpStatus.CONFLICT, "CHAT_PARTNER_LEFT", "상대방이 채팅방을 나가 메시지를 보낼 수 없습니다."),
     ADMIN_ACCOUNT_PROTECTED(HttpStatus.CONFLICT, "ADMIN_ACCOUNT_PROTECTED", "관리자 계정은 강제 탈퇴할 수 없습니다."),
     TOUR_SYNC_UNAVAILABLE(HttpStatus.CONFLICT, "TOUR_SYNC_UNAVAILABLE", "지금은 관광 정보 동기화를 실행할 수 없습니다. API 키 설정과 최초 적재 여부를 확인하거나, 진행 중인 동기화가 끝난 뒤 다시 시도해 주세요."),
+    VIDEO_ANALYSIS_LIMITED(HttpStatus.TOO_MANY_REQUESTS, "VIDEO_ANALYSIS_LIMITED", "지금은 영상을 더 분석할 수 없습니다. 하루에 분석할 수 있는 횟수를 넘었거나 다른 영상을 분석하고 있습니다."),
     TMAP_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "TMAP_UNAVAILABLE", "지도 서비스를 지금 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."),
     PAYMENT_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "PAYMENT_UNAVAILABLE", "결제 서비스를 지금 사용할 수 없습니다. 이미 결제했다면 잠시 후 결제 내역을 확인해 주세요."),
+    VIDEO_ANALYSIS_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "VIDEO_ANALYSIS_UNAVAILABLE", "영상 분석을 지금 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "서버 오류가 발생했습니다.");
 
     private final HttpStatus status;
