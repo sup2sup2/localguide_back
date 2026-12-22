@@ -23,8 +23,8 @@ import com.masil.course.dto.VideoPlaceCandidate;
 import com.masil.course.dto.VideoPlaceRequest;
 import com.masil.course.dto.VideoPlaceResponse;
 import com.masil.course.dto.VideoPlacesResponse;
+import com.masil.course.support.AiUsageLimit;
 import com.masil.course.support.RouteCache;
-import com.masil.course.support.VideoAnalysisLimit;
 import com.masil.course.support.YoutubeLink;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
@@ -54,7 +54,7 @@ public class VideoPlaceService {
     private final TmapClient tmap;
     /** 같은 영상을 다시 분석하지 않습니다. TMAP이 실패해 다시 요청해도 AI는 부르지 않습니다. */
     private final RouteCache cache = new RouteCache(Duration.ofHours(24), 200, System::nanoTime);
-    private final VideoAnalysisLimit limit;
+    private final AiUsageLimit limit;
 
     /** 서버 전체의 하루 횟수는 팀이 함께 쓰는 Gemini 크레딧에 맞춰 설정으로 바꿀 수 있습니다. */
     public VideoPlaceService(YoutubeClient youtube, GeminiClient gemini, TmapClient tmap,
@@ -62,7 +62,7 @@ public class VideoPlaceService {
         this.youtube = youtube;
         this.gemini = gemini;
         this.tmap = tmap;
-        limit = new VideoAnalysisLimit(DAILY_LIMIT, dailyTotal, MAX_RUNNING,
+        limit = new AiUsageLimit(DAILY_LIMIT, dailyTotal, MAX_RUNNING, 1,
                 () -> LocalDate.now(ZoneId.of("Asia/Seoul")));
     }
 
