@@ -56,6 +56,7 @@ class ChatRoomServiceTest {
     private static final long ME = 1L;
     private static final long TARGET = 2L;
     private static final long ROOM = 50L;
+    private static final long RECRUIT = 7L;
 
     private ChatRoomDao rooms;
     private ChatParticipantDao participants;
@@ -80,6 +81,7 @@ class ChatRoomServiceTest {
         service = new ChatRoomService(rooms, participants, messages, users, files, support, events);
         when(users.findById(TARGET)).thenReturn(Optional.of(user(TARGET, "가이드")));
         when(users.findById(ME)).thenReturn(Optional.of(user(ME, "여행자")));
+        when(rooms.findRecruitAuthorForShare(RECRUIT)).thenReturn(Optional.of(TARGET));
         when(rooms.findSummaries(any(), any(), any())).thenAnswer(invocation -> {
             Long viewer = invocation.getArgument(0);
             Long roomId = invocation.getArgument(1);
@@ -98,7 +100,6 @@ class ChatRoomServiceTest {
             return null;
         }).when(rooms).insert(any());
         when(rooms.findByIdForUpdate(ROOM)).thenReturn(Optional.of(directRoom(ROOM, TARGET, TARGET + 10, false, null)));
-        when(rooms.existsRecruitForShare(7L)).thenReturn(true);
 
         ChatRoomResponse room = service.openDirectRoom(TARGET + 10, direct(TARGET, 7L));
 
@@ -112,7 +113,7 @@ class ChatRoomServiceTest {
         assertThat(write.getValue().getUserHighId()).isEqualTo(TARGET + 10);
         // 모집 글을 먼저 공유 잠금으로 확인하고(F601과 같은 모집 글 → 방 순서), 참여자는 방 행을 잠근 뒤 넣습니다.
         InOrder order = inOrder(rooms, participants);
-        order.verify(rooms).existsRecruitForShare(7L);
+        order.verify(rooms).findRecruitAuthorForShare(RECRUIT);
         order.verify(rooms).insert(any());
         order.verify(rooms).findByIdForUpdate(ROOM);
         order.verify(participants).insert(ROOM, TARGET + 10, null);
@@ -125,13 +126,13 @@ class ChatRoomServiceTest {
     }
 
     @Test
-    void openDirectRoomReturnsExistingRoomRegardlessOfWhoAsks() {
-        when(rooms.findIdByKey("direct:1:2:0")).thenReturn(ROOM);
+    void openDirectRoomReturnsExistingRoomWithoutAddingMembersAgain() {
+        when(rooms.findIdByKey("direct:1:2:7")).thenReturn(ROOM);
         when(rooms.findByIdForUpdate(ROOM)).thenReturn(Optional.of(directRoom(ROOM, ME, TARGET, false, 9L)));
         when(participants.exists(ROOM, ME)).thenReturn(true);
         when(participants.exists(ROOM, TARGET)).thenReturn(true);
 
-        service.openDirectRoom(ME, direct(TARGET, null));
+        assertThat(service.openDirectRoom(ME, direct(TARGET, RECRUIT)).getRoomId()).isEqualTo(Long.toString(ROOM));
 
         verify(rooms, never()).insert(any());
         verify(participants, never()).insert(anyLong(), anyLong(), any());
@@ -140,11 +141,11 @@ class ChatRoomServiceTest {
 
     @Test
     void rejoiningDoesNotCountEarlierMessagesAsUnread() {
-        when(rooms.findIdByKey("direct:1:2:0")).thenReturn(ROOM);
+        when(rooms.findIdByKey("direct:1:2:7")).thenReturn(ROOM);
         when(rooms.findByIdForUpdate(ROOM)).thenReturn(Optional.of(directRoom(ROOM, ME, TARGET, false, 99L)));
         when(participants.exists(ROOM, TARGET)).thenReturn(true);
 
-        service.openDirectRoom(ME, direct(TARGET, null));
+        service.openDirectRoom(ME, direct(TARGET, RECRUIT));
 
         // 읽음 위치는 잠근 방 행의 마지막 메시지 ID입니다(chat_messages를 잠그지 않음).
         verify(participants).insert(ROOM, ME, 99L);
@@ -157,13 +158,13 @@ class ChatRoomServiceTest {
     @Test
     void concurrentCreationFallsBackToTheWinnersRoomAndReadsItAfterLocking() {
         doThrow(new DuplicateKeyException("dup")).when(rooms).insert(any());
-        when(rooms.findIdByKeyForShare("direct:1:2:0")).thenReturn(ROOM);
+        when(rooms.findIdByKeyForShare("direct:1:2:7")).thenReturn(ROOM);
         when(rooms.findByIdForUpdate(ROOM)).thenReturn(Optional.of(directRoom(ROOM, ME, TARGET, false, 40L)));
         when(participants.exists(ROOM, ME)).thenReturn(true);
         // 동시에 상대를 넣은 트랜잭션이 이겨도 오류 없이 넘어갑니다.
         doThrow(new DuplicateKeyException("dup")).when(participants).insert(ROOM, TARGET, 40L);
 
-        ChatRoomResponse room = service.openDirectRoom(ME, direct(TARGET, null));
+        ChatRoomResponse room = service.openDirectRoom(ME, direct(TARGET, RECRUIT));
 
         assertThat(room.getRoomId()).isEqualTo(Long.toString(ROOM));
         assertThat(events.events).isEmpty();
@@ -178,12 +179,12 @@ class ChatRoomServiceTest {
 
     @Test
     void openingRoomWhosePartnerJustWithdrewIsNotFound() {
-        when(rooms.findIdByKey("direct:1:2:0")).thenReturn(ROOM);
+        when(rooms.findIdByKey("direct:1:2:7")).thenReturn(ROOM);
         // 상대의 탈퇴 처리가 먼저 커밋되면 방은 읽기 전용이거나(남음) 없습니다(혼자 남았던 방).
         when(rooms.findByIdForUpdate(ROOM)).thenReturn(Optional.of(directRoom(ROOM, ME, TARGET, true, null)));
-        assertError(() -> service.openDirectRoom(ME, direct(TARGET, null)), ErrorCode.NOT_FOUND);
+        assertError(() -> service.openDirectRoom(ME, direct(TARGET, RECRUIT)), ErrorCode.NOT_FOUND);
         when(rooms.findByIdForUpdate(ROOM)).thenReturn(Optional.empty());
-        assertError(() -> service.openDirectRoom(ME, direct(TARGET, null)), ErrorCode.NOT_FOUND);
+        assertError(() -> service.openDirectRoom(ME, direct(TARGET, RECRUIT)), ErrorCode.NOT_FOUND);
 
         verify(participants, never()).insert(anyLong(), anyLong(), any());
         assertThat(events.events).isEmpty();
@@ -192,39 +193,44 @@ class ChatRoomServiceTest {
     @Test
     void openDirectRoomWithMissingRecruitIsNotFoundBeforeTouchingRooms() {
         // 모집 글이 없으면(지워진 글 포함) 기존 방이 있어도 열지 않습니다.
+        when(rooms.findRecruitAuthorForShare(RECRUIT)).thenReturn(Optional.empty());
         when(rooms.findIdByKey("direct:1:2:7")).thenReturn(ROOM);
 
-        assertError(() -> service.openDirectRoom(ME, direct(TARGET, 7L)), ErrorCode.NOT_FOUND);
+        assertError(() -> service.openDirectRoom(ME, direct(TARGET, RECRUIT)), ErrorCode.NOT_FOUND);
 
-        verify(rooms).existsRecruitForShare(7L);
         verify(rooms, never()).findIdByKey(any());
         verify(rooms, never()).insert(any());
         verify(rooms, never()).findByIdForUpdate(anyLong());
+        verify(users, never()).findById(anyLong());
+        assertThat(events.events).isEmpty();
+    }
+
+    /** 있는 회원이든 없는 회원이든 가이드가 아니면 같은 오류라, 회원 ID가 있는지 드러나지 않습니다. */
+    @Test
+    void openDirectRoomWithSomeoneOtherThanTheGuideIsForbiddenBeforeLookingUpTheMember() {
+        when(users.findById(3L)).thenReturn(Optional.of(user(3L, "다른회원")));
+
+        assertError(() -> service.openDirectRoom(ME, direct(3L, RECRUIT)), ErrorCode.FORBIDDEN);
+        assertError(() -> service.openDirectRoom(ME, direct(99L, RECRUIT)), ErrorCode.FORBIDDEN);
+        // 가이드가 문의한 회원에게 거꾸로 열 수도 없습니다.
+        assertError(() -> service.openDirectRoom(TARGET, direct(ME, RECRUIT)), ErrorCode.FORBIDDEN);
+
+        verify(users, never()).findById(anyLong());
+        verify(rooms, never()).findIdByKey(any());
+        verify(rooms, never()).insert(any());
         assertThat(events.events).isEmpty();
     }
 
     @Test
-    void openDirectRoomWithExistingRecruitReturnsTheRoomMadeForIt() {
-        when(rooms.existsRecruitForShare(7L)).thenReturn(true);
-        when(rooms.findIdByKey("direct:1:2:7")).thenReturn(ROOM);
-        when(rooms.findByIdForUpdate(ROOM)).thenReturn(Optional.of(directRoom(ROOM, ME, TARGET, false, 9L)));
-        when(participants.exists(ROOM, ME)).thenReturn(true);
-        when(participants.exists(ROOM, TARGET)).thenReturn(true);
-
-        assertThat(service.openDirectRoom(ME, direct(TARGET, 7L)).getRoomId()).isEqualTo(Long.toString(ROOM));
-        verify(rooms, never()).insert(any());
-    }
-
-    @Test
     void openDirectRoomValidation() {
-        assertError(() -> service.openDirectRoom(ME, direct(ME, null)), ErrorCode.INVALID_REQUEST);
+        assertError(() -> service.openDirectRoom(ME, direct(ME, RECRUIT)), ErrorCode.INVALID_REQUEST);
+        assertError(() -> service.openDirectRoom(ME, direct(TARGET, null)), ErrorCode.INVALID_REQUEST);
         assertError(() -> service.openDirectRoom(ME, request("{}", ChatDirectRoomRequest.class)),
                 ErrorCode.INVALID_REQUEST);
         assertError(() -> service.openDirectRoom(ME, null), ErrorCode.INVALID_REQUEST);
         assertError(() -> service.openDirectRoom(ME, direct(TARGET, 0L)), ErrorCode.INVALID_REQUEST);
-        assertError(() -> service.openDirectRoom(ME, direct(99L, null)), ErrorCode.NOT_FOUND);
         verify(rooms, never()).insert(any());
-        verify(rooms, never()).existsRecruitForShare(anyLong());
+        verify(rooms, never()).findRecruitAuthorForShare(anyLong());
     }
 
     // ---- 메시지 이력 ----

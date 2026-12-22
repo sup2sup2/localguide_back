@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.masil.chat.dao.ChatRoomDao;
 import com.masil.chat.domain.ChatMessageType;
 import com.masil.chat.domain.ChatRoom;
+import com.masil.chat.domain.ChatRoomType;
 import com.masil.chat.dto.ChatMessageSendRequest;
 import com.masil.chat.dto.ChatMessageWrite;
 import com.masil.file.domain.FileDomainType;
@@ -37,6 +38,7 @@ public class ChatMessageService {
      *       IMAGE·FILE에 fileId가 없거나 content가 있음, TEXT에 fileId가 있음 → 400 INVALID_REQUEST</li>
      *   <li>방이 없거나 참여자가 아님 → 404 NOT_FOUND</li>
      *   <li>읽기 전용 방 → 409 CHAT_ROOM_READ_ONLY</li>
+     *   <li>1:1 방의 상대가 방을 나감 → 409 CHAT_PARTNER_LEFT (상대가 다시 참여하면 보낼 수 있음)</li>
      *   <li>첨부: 내가 올린 CHAT 파일이 아니거나 삭제 대기·없음 → 404 FILE_NOT_FOUND,
      *       IMAGE인데 이미지 파일이 아님 → 400 UNSUPPORTED_FILE_TYPE</li>
      * </ol>
@@ -48,11 +50,14 @@ public class ChatMessageService {
         ChatMessageType type = validate(request);
         long roomId = request.getRoomId();
         // 배타 잠금: 저장하는 동안 방이 지워지거나(나가기) 읽기 전용으로 바뀌지(탈퇴) 않게 하고, 방의 마지막 메시지 ID를
-        // 갱신합니다. 같은 방의 메시지 저장·참여자 추가는 이 잠금으로 줄을 섭니다(방 → 파일 순서로 잠금).
+        // 갱신합니다. 같은 방의 메시지 저장·참여자 추가·나가기는 이 잠금으로 줄을 섭니다(방 → 참여자 → 파일 순서로 잠금).
         ChatRoom room = rooms.findByIdForUpdate(roomId).orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         support.requireParticipant(roomId, senderId);
         if (room.isReadOnly()) {
             throw new BusinessException(ErrorCode.CHAT_ROOM_READ_ONLY);
+        }
+        if (room.getRoomType() == ChatRoomType.DIRECT && !support.hasOtherDirectParticipant(room, senderId)) {
+            throw new BusinessException(ErrorCode.CHAT_PARTNER_LEFT);
         }
         Long fileId = null;
         if (type != ChatMessageType.TEXT) {

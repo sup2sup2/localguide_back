@@ -118,12 +118,13 @@ TOUR_API_KEY=발급받은-디코딩-키
 - **참가비 결제(F602)** — 토스페이먼츠 개발자센터의 "API 개별 연동 키" 중 테스트 키 두 개를 `TOSS_CLIENT_KEY`(`test_ck_...`)와 `TOSS_SECRET_KEY`(`test_sk_...`)에 설정합니다. 사업자 등록이나 계약 없이 가입만 하면 받을 수 있습니다. 없거나 실결제 키(`live_...`)면 주문과 승인이 `PAYMENT_UNAVAILABLE`(503)이고, 모집·신청은 그대로 됩니다. 결제위젯용 키(`test_gck_...`, `test_gsk_...`)는 주문번호 조회를 할 수 없어 쓰지 않습니다. 자동 테스트는 실제 토스를 부르지 않습니다.
 - **현지인 동네 인증(F301)** — `TMAP_APP_KEY`가 필요합니다. 없으면 `POST /api/v1/local-verifications`가 `TMAP_UNAVAILABLE`(503)이고, 인증 상태 조회는 그대로 됩니다. 실제 키로 서울 중구, 수원시 장안구, 광주 서구(`12240`), 세종 좌표가 맞는 시/군/구로 바뀌는 것을 확인했습니다. 현재 위치가 선택한 지역과 다르면 `REGION_MISMATCH`(400), 다른 기능이 쓸 `LocalVerificationQueryService.requireVerified`는 그 지역의 인증이 없거나 만료되면 `LOCAL_VERIFICATION_REQUIRED`(403)를 던집니다. 추천 글(F401)과 모집 글(F601) 등록에 연동했습니다.
 - **실시간 채팅(F701)** — 외부 키는 필요 없습니다. 서버 한 대의 메모리 브로커(simple broker)를 씁니다.
-  - REST: `GET /api/v1/chat/rooms`(내 방 목록, 최근 활동순), `POST /api/v1/chat/rooms/direct`(`targetUserId`, `recruitId` 선택), `GET /api/v1/chat/rooms/{roomId}/messages?cursor=&size=`(최신순, `size` 기본 30·최대 100, 다음 페이지는 `nextCursor`), `PATCH /api/v1/chat/rooms/{roomId}/read`(`lastReadMessageId`, 앞으로만 이동), `DELETE /api/v1/chat/rooms/{roomId}/leave`. 방이 없거나 참여자가 아니면 `404 NOT_FOUND`입니다. 나가면 읽기 전용이 아닌 방(1:1·그룹)에 "{닉네임}님이 나갔습니다." 안내를 남기고 방 구독자에게만 실시간으로 보냅니다. 이 안내는 `messageType`이 `SYSTEM`으로 보이며(DB에는 `LEAVE`), 미읽음 수와 목록의 마지막 메시지에는 들어가지 않습니다. 새로 참여한 회원도 참여 전 메시지를 이력으로 봅니다.
-  - 방 요약(`roomId`, `roomType`, `title`, `recruitId`, `readOnly`, `otherUser`, `lastMessage`, `lastMessageAt`, `lastReadMessageId`, `unreadCount`)은 목록·방 생성·읽음 응답과 실시간 갱신에 같은 모양입니다. 미읽음 수는 내 읽음 위치 뒤의 메시지 중 내가 보내지 않은 것(시스템 메시지 포함, 나가기 안내 제외)입니다. 탈퇴한 회원은 `senderId`·`otherUser.userId`가 `null`이고 이름은 `"탈퇴한 회원"`입니다.
+  - REST: `GET /api/v1/chat/rooms`(내 방 목록, 최근 활동순), `POST /api/v1/chat/rooms/direct`(`targetUserId`, `recruitId` 모두 필수), `GET /api/v1/chat/rooms/{roomId}/messages?cursor=&size=`(최신순, `size` 기본 30·최대 100, 다음 페이지는 `nextCursor`), `PATCH /api/v1/chat/rooms/{roomId}/read`(`lastReadMessageId`, 앞으로만 이동), `DELETE /api/v1/chat/rooms/{roomId}/leave`. 방이 없거나 참여자가 아니면 `404 NOT_FOUND`입니다. 나가면 읽기 전용이 아닌 방(1:1·그룹)에 "{닉네임}님이 나갔습니다." 안내를 남기고 방 구독자에게만 실시간으로 보냅니다. 이 안내는 `messageType`이 `SYSTEM`으로 보이며(DB에는 `LEAVE`), 미읽음 수와 목록의 마지막 메시지에는 들어가지 않습니다. 새로 참여한 회원도 참여 전 메시지를 이력으로 봅니다.
+  - 1:1 방은 모집 글의 가이드에게만 엽니다. `recruitId`가 없으면 `400 INVALID_REQUEST`, 없는 모집 글이면 `404 NOT_FOUND`(숨김·취소된 글은 열 수 있음), `targetUserId`가 그 글의 작성자가 아니면 `403 FORBIDDEN`입니다. 전에 `recruitId` 없이 만든 방은 이력 조회와 전송이 그대로 되지만 다시 열 수는 없습니다. 상대가 나간 1:1 방에는 보낼 수 없고(`CHAT_PARTNER_LEFT`), 문의한 회원이 방을 다시 열면 둘 다 다시 참여해 보낼 수 있습니다.
+  - 방 요약(`roomId`, `roomType`, `title`, `recruitId`, `readOnly`, `otherUser`, `lastMessage`, `lastMessageAt`, `lastReadMessageId`, `unreadCount`)은 목록·방 생성·읽음 응답과 실시간 갱신에 같은 모양입니다. `title`은 그룹방이면 모집 글의 현재 제목(글이 지워졌으면 방을 만들 때의 제목), 1:1 방이면 `null`입니다. 미읽음 수는 내 읽음 위치 뒤의 메시지 중 내가 보내지 않은 것(시스템 메시지 포함, 나가기 안내 제외)입니다. 탈퇴한 회원은 `senderId`·`otherUser.userId`가 `null`이고 이름은 `"탈퇴한 회원"`입니다.
   - WebSocket: `/ws-stomp`(SockJS 없음, 같은 출처만). STOMP `CONNECT`에 `Authorization: Bearer {accessToken}`을 넣습니다. 구독은 `/sub/chat/rooms/{roomId}`(참여자), `/sub/users/{userId}/chat-updates`(본인), `/user/queue/errors`(내 전송 오류)이고, 보내기는 `SEND /pub/chat/messages` 본문 `{ roomId, messageType(TEXT/IMAGE/FILE), content, fileId }`입니다. TEXT는 1~1000자, IMAGE·FILE은 먼저 `domainType=CHAT`으로 올린 내 파일의 `fileId`만 붙이고 `content`는 비웁니다.
-  - 메시지는 DB 트랜잭션이 커밋된 뒤에만 방 구독자와 참여자의 `chat-updates`로 보냅니다. 전송 오류(형식 `400 INVALID_REQUEST`, 방 없음·비참여 `NOT_FOUND`, 읽기 전용 `CHAT_ROOM_READ_ONLY`, 첨부 `FILE_NOT_FOUND`·`UNSUPPORTED_FILE_TYPE`)는 보낸 연결의 `/user/queue/errors`로 공통 응답 형식으로 오고 연결은 유지됩니다.
+  - 메시지는 DB 트랜잭션이 커밋된 뒤에만 방 구독자와 참여자의 `chat-updates`로 보냅니다. 전송 오류(형식 `400 INVALID_REQUEST`, 방 없음·비참여 `NOT_FOUND`, 읽기 전용 `CHAT_ROOM_READ_ONLY`, 1:1 상대가 나감 `CHAT_PARTNER_LEFT`, 첨부 `FILE_NOT_FOUND`·`UNSUPPORTED_FILE_TYPE`)는 보낸 연결의 `/user/queue/errors`로 공통 응답 형식으로 오고 연결은 유지됩니다.
   - 연결 인증 실패·허용하지 않은 구독·`/pub/chat/messages` 밖으로의 SEND는 STOMP `ERROR` 프레임(`message` 헤더에 `UNAUTHORIZED`·`NOT_FOUND`·`FORBIDDEN`, 본문은 공통 응답 형식) 뒤 연결이 끊깁니다. 액세스 토큰이 만료되면 서버가 연결을 끊으므로 토큰을 갱신하고 다시 연결합니다. 방을 나가면 이미 한 구독으로도 그 방 메시지를 받지 않습니다.
-  - 가이드 모집(F601)은 `ChatRoomCommandService`의 `createGroupRoom`·`addParticipant`·`sendSystemMessage`·`findRoomIdsByRecruitId`를 씁니다. 참여 신청 취소로 그룹방에서 나가게 할 때는 `leaveGroupRoom(recruitId, userId)`를 씁니다(사용자의 나가기와 같은 나가기 안내를 남김). 1:1 방을 열 때 `recruitId`를 주면 있는 모집 글이어야 하고(숨김·취소된 글 포함), 없으면 `404 NOT_FOUND`입니다. `createGroupRoom`도 모집 글이 없으면 `404 NOT_FOUND`입니다. `chat_rooms.recruit_id`는 `V13`에서 `guide_recruits` FK(`ON DELETE SET NULL`)를 걸어, 탈퇴로 모집 글이 지워지면 방은 남고 `recruitId`가 `null`이 됩니다.
+  - 가이드 모집(F601)은 `ChatRoomCommandService`의 `createGroupRoom`·`addParticipant`·`sendSystemMessage`·`findRoomIdsByRecruitId`를 씁니다. 참여 신청 취소로 그룹방에서 나가게 할 때는 `leaveGroupRoom(recruitId, userId)`를 씁니다(사용자의 나가기와 같은 나가기 안내를 남김). `createGroupRoom`은 모집 글이 없으면 `404 NOT_FOUND`입니다. `chat_rooms.recruit_id`는 `V13`에서 `guide_recruits` FK(`ON DELETE SET NULL`)를 걸어, 탈퇴로 모집 글이 지워지면 방은 남고 `recruitId`가 `null`이 됩니다.
   - 한 연결에서 아주 빠르게 연달아 보낸 메시지는 저장 순서가 바뀔 수 있습니다(수신 순서 보장 옵션을 켜지 않음).
 - **관리자 대시보드(F901)** — 외부 키는 필요 없습니다(수동 동기화만 `TOUR_API_KEY` 필요). 관리자 계정은 DB에서 `role = 'ADMIN'`으로 직접 지정하고, `/api/v1/admin/**`는 ADMIN만 호출할 수 있습니다(그 밖의 회원은 `403 FORBIDDEN`).
   - `GET /api/v1/admin/users`(`nickname`, `verificationStatus`, `page`, `size`), `DELETE /api/v1/admin/users/{userId}`, `DELETE /api/v1/admin/users/{userId}/local-verification`, `PATCH /api/v1/admin/contents/{contentType}/{id}/hide`, `DELETE /api/v1/admin/contents/{contentType}/{id}`(`contentType`은 `post`·`recruit`·`comment`), `GET /api/v1/admin/tour-sync/logs`(`page`, `size`), `POST /api/v1/admin/tour-sync/run`
@@ -178,12 +179,12 @@ $env:MASIL_RUN_MYSQL_TESTS = 'true'
 | `INVALID_REFRESH_TOKEN` | 401 | 리프레시 쿠키가 없거나 유효하지 않음 |
 | `REFRESH_TOKEN_REUSED` | 401 | 이미 사용된 리프레시 토큰 재사용, 해당 세션 폐기 |
 | `SIGNUP_SESSION_EXPIRED` | 401 | 가입 동의 임시 세션이 없거나 만료됐거나 이미 사용됨 |
-| `FORBIDDEN` | 403 | 권한 없음 |
+| `FORBIDDEN` | 403 | 권한 없음, 모집 글의 작성자가 아닌 회원에게 1:1 채팅방 열기 |
 | `INVALID_ORIGIN` | 403 | 쿠키 엔드포인트의 Origin 불일치 |
 | `LOCAL_VERIFICATION_REQUIRED` | 403 | 해당 지역의 현지인 인증이 없거나 만료됨(추천 글·모집 글 등록) |
 | `PLACE_NOT_FOUND` | 404 | 없거나 비공개인 장소, 추천 글에 보낸 TourAPI `contentId`가 저장된 관광 정보에 없음 |
 | `ROUTE_NOT_FOUND` | 404 | 바다 건너처럼 자동차로 갈 수 있는 경로가 없음 |
-| `NOT_FOUND` | 404 | 존재하지 않는 경로, 없거나 볼 수 없는(공개 연결이 없는 남의) 여행 코스, 없거나 숨김 처리된 남의 추천 글·모집 글, 취소할 내 참여 신청 없음, 없거나 참여하지 않은 채팅방, 1:1 채팅 상대 회원 없음 |
+| `NOT_FOUND` | 404 | 존재하지 않는 경로, 없거나 볼 수 없는(공개 연결이 없는 남의) 여행 코스, 없거나 숨김 처리된 남의 추천 글·모집 글, 취소할 내 참여 신청 없음, 없거나 참여하지 않은 채팅방, 1:1 채팅방을 열 모집 글이 없거나 상대가 탈퇴함 |
 | `FILE_NOT_FOUND` | 404 | 없거나 삭제 대기이거나 다운로드 권한이 없는 파일, DB 행은 있으나 디스크에 파일이 없는 파일 |
 | `METHOD_NOT_ALLOWED` | 405 | 지원하지 않는 HTTP 메서드 |
 | `NOT_ACCEPTABLE` | 406 | 요청한 Accept 형식을 제공할 수 없음 |
@@ -203,6 +204,7 @@ $env:MASIL_RUN_MYSQL_TESTS = 'true'
 | `PAYMENT_IN_PROGRESS` | 409 | 앞선 결제의 결과를 확인하는 중 |
 | `PAYMENT_REJECTED` | 409 | 토스가 승인하지 않음(한도 초과, 인증 만료 등). 돈은 나가지 않았고 새 주문으로 다시 결제 |
 | `CHAT_ROOM_READ_ONLY` | 409 | 상대가 탈퇴해 읽기 전용이 된 1:1 채팅방에 메시지 전송(STOMP `/user/queue/errors`로 받음) |
+| `CHAT_PARTNER_LEFT` | 409 | 상대가 나간 1:1 채팅방에 메시지 전송(STOMP `/user/queue/errors`로 받음) |
 | `ADMIN_ACCOUNT_PROTECTED` | 409 | 관리자가 자기 계정이나 다른 관리자 계정을 강제 탈퇴 |
 | `TOUR_SYNC_UNAVAILABLE` | 409 | TourAPI 키 없음·최초 적재 전·다른 동기화 실행 중이라 수동 동기화를 시작하지 못함 |
 | `TMAP_UNAVAILABLE` | 503 | TMAP 키 없음·한도 초과·시간 초과·알 수 없는 응답 |

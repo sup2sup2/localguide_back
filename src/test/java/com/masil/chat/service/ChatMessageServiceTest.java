@@ -60,6 +60,7 @@ class ChatMessageServiceTest {
         service = new ChatMessageService(rooms, files, new ChatRoomSupport(rooms, participants, messages, events));
         when(rooms.findByIdForUpdate(ROOM)).thenReturn(Optional.of(room(ROOM, ChatRoomType.DIRECT, false)));
         when(participants.exists(ROOM, ME)).thenReturn(true);
+        when(participants.findUserIdForShare(ROOM, OTHER)).thenReturn(OTHER);
         doAnswer(invocation -> {
             ReflectionTestUtils.setField((Object) invocation.getArgument(0), "messageId", 300L);
             return null;
@@ -161,6 +162,40 @@ class ChatMessageServiceTest {
         assertError(() -> service.send(ME, send("{\"roomId\":50,\"messageType\":\"FILE\",\"fileId\":11}")),
                 ErrorCode.CHAT_ROOM_READ_ONLY);
         verify(files, never()).requireUsable(anyLong(), anyLong(), any(FileDomainType.class));
+    }
+
+    @Test
+    void directRoomRejectsMessagesWhileThePartnerIsAway() {
+        when(participants.findUserIdForShare(ROOM, OTHER)).thenReturn(null);
+
+        assertError(() -> service.send(ME, text(ROOM)), ErrorCode.CHAT_PARTNER_LEFT);
+        // 첨부 확인보다 먼저 거부합니다.
+        assertError(() -> service.send(ME, send("{\"roomId\":50,\"messageType\":\"FILE\",\"fileId\":11}")),
+                ErrorCode.CHAT_PARTNER_LEFT);
+        verify(messages, never()).insert(any());
+        verifyNoInteractions(files);
+        assertThat(events.events).isEmpty();
+
+        // 상대가 다시 참여하면 보낼 수 있습니다.
+        when(participants.findUserIdForShare(ROOM, OTHER)).thenReturn(OTHER);
+        assertThat(service.send(ME, text(ROOM))).isEqualTo(300L);
+    }
+
+    @Test
+    void readOnlyAndParticipantChecksRunBeforeThePartnerCheck() {
+        when(participants.findUserIdForShare(ROOM, OTHER)).thenReturn(null);
+        when(rooms.findByIdForUpdate(ROOM)).thenReturn(Optional.of(room(ROOM, ChatRoomType.DIRECT, true)));
+
+        assertError(() -> service.send(ME, text(ROOM)), ErrorCode.CHAT_ROOM_READ_ONLY);
+        assertError(() -> service.send(OTHER, text(ROOM)), ErrorCode.NOT_FOUND);
+    }
+
+    @Test
+    void groupRoomAcceptsMessagesEvenWhenAlone() {
+        when(rooms.findByIdForUpdate(ROOM)).thenReturn(Optional.of(room(ROOM, ChatRoomType.GROUP, false)));
+
+        assertThat(service.send(ME, text(ROOM))).isEqualTo(300L);
+        verify(participants, never()).findUserIdForShare(anyLong(), anyLong());
     }
 
     private static ChatMessageSendRequest text(long roomId) {
