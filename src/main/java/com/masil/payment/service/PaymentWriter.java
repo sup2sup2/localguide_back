@@ -59,7 +59,7 @@ class PaymentWriter {
         requirePayable(recruit, applicationId, now);
         PaymentRow active = payments.findActiveByApplicationForUpdate(applicationId).orElse(null);
         if (active != null) {
-            if (active.getStatus() == PaymentStatus.PAID) {
+            if (active.getStatus() == PaymentStatus.PAID || active.getStatus() == PaymentStatus.SETTLED) {
                 throw new BusinessException(ErrorCode.ALREADY_PAID);
             }
             if (active.getStatus() == PaymentStatus.CONFIRMING) {
@@ -102,6 +102,10 @@ class PaymentWriter {
             throw notFound();
         }
         requirePayable(recruit, payment.getApplicationId(), now);
+        if (payment.getAmount() != recruit.getFeeAmount()) {
+            // 주문을 만든 뒤 취소했다가 다시 승인받는 사이 참가비가 바뀌었습니다. 새 주문을 만들어야 합니다.
+            throw new BusinessException(ErrorCode.PAYMENT_NOT_ALLOWED);
+        }
         payments.markConfirming(payment.getPaymentId(), paymentKey);
         return find(orderId);
     }
@@ -160,8 +164,9 @@ class PaymentWriter {
                 && isApproved(payment.getApplicationId());
     }
 
+    /** 모집 글을 잠근 뒤에 부릅니다. 잠금을 기다리는 사이 취소됐을 수 있어 최신 상태를 다시 읽습니다. */
     private boolean isApproved(long applicationId) {
-        return applications.findById(applicationId).map(GuideApplicationRow::getStatus)
+        return applications.findLatestById(applicationId).map(GuideApplicationRow::getStatus)
                 .filter(APPROVED::equals).isPresent();
     }
 

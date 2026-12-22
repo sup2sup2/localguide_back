@@ -254,6 +254,73 @@ class GuideRecruitApiTest {
                 + " WHERE r.recruit_id = " + recruit)).isEqualTo(2);
     }
 
+    /** 승인·거절과 취소를 동시에 보내도, 취소됐다고 답한 신청은 취소로 끝나고 그룹방에도 남지 않습니다. */
+    @Test
+    void canceledApplicationIsNeverApprovedOrRejectedAfterwards() throws Exception {
+        String guide = verifiedGuide();
+        String recruit = create(guide, body("동시 처리", 100));
+        for (int round = 0; round < 20; round++) {
+            long travelerId = newUser("동시");
+            String traveler = token(travelerId);
+            String application = apply(recruit, traveler);
+            String decision = "/api/v1/guide-applications/" + application + (round % 2 == 0 ? "/approve" : "/reject");
+            var decide = http.sendAsync(request("PATCH", decision, guide, null), HttpResponse.BodyHandlers.ofString());
+            var cancel = http.sendAsync(request("DELETE", RECRUITS + "/" + recruit + "/applications/me", traveler, null),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(decide.join().statusCode()).as(decide.join().body()).isIn(200, 409);
+            // 거절이 먼저 끝났으면 취소할 신청이 없습니다.
+            assertThat(cancel.join().statusCode()).as(cancel.join().body()).isIn(200, 404);
+            assertThat(jdbc.sql("SELECT status FROM guide_applications WHERE application_id = :id")
+                    .param("id", application).query(String.class).single())
+                    .isEqualTo(cancel.join().statusCode() == 200 ? "CANCELED" : "REJECTED");
+            assertThat(count("SELECT COUNT(*) FROM chat_participants WHERE user_id = " + travelerId)).isZero();
+        }
+    }
+
+    @Test
+    void ambiguousOrOutOfRangeValuesAreRejected() throws Exception {
+        String guide = verifiedGuide();
+        String valid = body("북촌 산책", 3);
+        String meeting = "\"" + MEETING + "\"";
+        for (String invalid : List.of(
+                // 시간대가 붙은 일시, 1년 넘게 남은 일시
+                valid.replace(meeting, "\"" + MEETING + "Z\""),
+                valid.replace(meeting, "\"" + MEETING + "+09:00\""),
+                valid.replace(meeting, "\"" + MEETING.plusYears(1) + "\""),
+                valid.replace(meeting, "\"9999-12-30T10:00:00\""),
+                valid.replace(meeting, "\"+10000-01-01T10:00:00\""),
+                valid.replace("5000", "\"\""),
+                valid.replace("5000", "1000.9"),
+                valid.replace("\"maxParticipants\":3", "\"maxParticipants\":3.5"))) {
+            assertThat(invalid).isNotEqualTo(valid);
+            assertError(send("POST", RECRUITS, guide, invalid), 400, "INVALID_REQUEST");
+        }
+        // 참가비를 빼면 무료입니다.
+        String free = create(guide, valid.replace(",\"feeAmount\":5000", ""));
+        assertThat(data(send("GET", RECRUITS + "/" + free, null, null)).path("feeAmount").asInt()).isZero();
+        create(guide, valid.replace(meeting, "\"" + LocalDateTime.now().plusYears(1).minusDays(1) + "\""));
+    }
+
+    @Test
+    void reapplyingCountsAsANewApplication() throws Exception {
+        String guide = verifiedGuide();
+        String recruit = create(guide, body("북촌 산책", 3));
+        String traveler = token(newUser("여행자"));
+        String first = apply(recruit, traveler);
+        String other = apply(recruit, token(newUser("동행자")));
+        jdbc.sql("UPDATE guide_applications SET created_at = '2026-01-01 10:00:00' WHERE recruit_id = :id")
+                .param("id", recruit).update();
+        data(send("DELETE", RECRUITS + "/" + recruit + "/applications/me", traveler, null));
+        assertThat(apply(recruit, traveler)).isEqualTo(first);
+
+        // 신청 일시가 다시 신청한 때로 바뀌고, 신청한 순서로 보여 주는 목록에서도 뒤로 갑니다.
+        JsonNode list = data(send("GET", RECRUITS + "/" + recruit + "/applications", guide, null));
+        assertThat(list.path(0).path("applicationId").asString()).isEqualTo(other);
+        assertThat(list.path(1).path("applicationId").asString()).isEqualTo(first);
+        assertThat(LocalDateTime.parse(list.path(1).path("createdAt").asString()))
+                .isAfter(LocalDateTime.now().minusMinutes(5));
+    }
+
     @Test
     void linkedCourseIsPublicAndCannotBeDeletedUntilCanceled() throws Exception {
         String guide = verifiedGuide();

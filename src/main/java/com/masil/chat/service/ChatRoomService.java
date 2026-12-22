@@ -54,8 +54,10 @@ public class ChatRoomService {
     }
 
     /**
-     * 나와 targetUserId의 1:1 방(recruitId별로 하나)을 만들거나 기존 방을 돌려줍니다. 둘 중 방을 나갔던 회원은 다시 참여자가 됩니다.
-     * 자기 자신은 400 INVALID_REQUEST, 없는 회원(탈퇴해 읽기 전용이 된 방 포함)과 없는 모집 글은 404 NOT_FOUND입니다.
+     * 나와 모집 글 작성자(가이드) targetUserId의 1:1 방(recruitId별로 하나)을 만들거나 기존 방을 돌려줍니다. 둘 중 방을 나갔던
+     * 회원은 다시 참여자가 됩니다. targetUserId·recruitId가 없거나 자기 자신이면 400 INVALID_REQUEST, 없는 모집 글은
+     * 404 NOT_FOUND, targetUserId가 그 글의 작성자가 아니면 403 FORBIDDEN입니다. 없는 회원도 작성자가 아니므로 403이라
+     * 회원 ID가 있는지 드러나지 않습니다. 상대가 탈퇴해 읽기 전용이 된 방은 404 NOT_FOUND입니다.
      * 숨김·취소된 모집 글도 있으면 열 수 있습니다. 모집 글이 지워지면 방은 남고 recruit_id만 NULL이 되며(FK SET NULL),
      * room_key에는 그 ID가 남습니다. 모집 글 ID는 다시 쓰이지 않으므로 같은 키의 방이 있으면 그 글로 만든 방이고 그대로
      * 돌려줍니다. 글이 지워진 뒤에는 그 recruitId로 열 수 없고(404), 남은 방은 채팅 목록에서 씁니다.
@@ -78,14 +80,16 @@ public class ChatRoomService {
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public ChatRoomResponse openDirectRoom(long userId, ChatDirectRoomRequest request) {
         if (request == null || request.getTargetUserId() == null || request.getTargetUserId() == userId
-                || (request.getRecruitId() != null && request.getRecruitId() <= 0)) {
+                || request.getRecruitId() == null || request.getRecruitId() <= 0) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }
         long targetUserId = request.getTargetUserId();
-        if (users.findById(targetUserId).isEmpty()) {
-            throw new BusinessException(ErrorCode.NOT_FOUND);
+        long guideId = rooms.findRecruitAuthorForShare(request.getRecruitId())
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        if (guideId != targetUserId) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
         }
-        if (request.getRecruitId() != null && !rooms.existsRecruitForShare(request.getRecruitId())) {
+        if (users.findById(targetUserId).isEmpty()) {
             throw new BusinessException(ErrorCode.NOT_FOUND);
         }
         String key = ChatRoomKeys.direct(userId, targetUserId, request.getRecruitId());

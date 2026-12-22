@@ -3,6 +3,9 @@ package com.masil.course.dto;
 import java.time.LocalDateTime;
 import java.util.List;
 
+import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.OptBoolean;
+
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
@@ -12,6 +15,8 @@ import lombok.NoArgsConstructor;
 public class CourseRouteRequest {
     private CoursePlaceRequest departure;
     private CoursePlaceRequest arrival;
+    /** 한국 시간입니다. 시간대(Z)가 붙은 값은 그대로 잘려 저장되지 않도록 받지 않습니다. */
+    @JsonFormat(lenient = OptBoolean.FALSE)
     private LocalDateTime departureTime;
     private List<CourseStopRequest> stops;
 }

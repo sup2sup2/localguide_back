@@ -21,6 +21,9 @@ public interface GuideApplicationDao {
 
     Optional<GuideApplicationRow> findById(@Param("applicationId") long applicationId);
 
+    /** 앞서 읽은 값 대신 DB의 최신 값을 읽습니다. 모집 글을 잠근 READ COMMITTED 트랜잭션에서 부릅니다. */
+    Optional<GuideApplicationRow> findLatestById(@Param("applicationId") long applicationId);
+
     Optional<GuideApplicationRow> findByUser(@Param("recruitId") long recruitId, @Param("userId") long userId);
 
     List<GuideApplicationRow> findByRecruit(@Param("recruitId") long recruitId);

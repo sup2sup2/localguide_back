@@ -84,7 +84,7 @@ public class CourseRouteService {
 
     /** TMAP은 분 단위 출발 시각을 받습니다. */
     private static LocalDateTime departureTime(CourseRouteRequest request) {
-        return CourseService.require(request.getDepartureTime()).truncatedTo(ChronoUnit.MINUTES);
+        return CourseService.departureTime(request.getDepartureTime()).truncatedTo(ChronoUnit.MINUTES);
     }
 
     private static RoutePoint point(CoursePlaceRequest place) {

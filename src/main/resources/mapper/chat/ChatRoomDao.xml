@@ -40,11 +40,16 @@
     </select>
 
     <!--
-        1:1 방을 열기 전에 모집 글이 있는지 봅니다(F601 테이블을 읽기만 함). 기본 키 같음 조건의 공유 잠금이라 그 행만 잠그고,
+        그룹방을 만들기 전에 모집 글이 있는지 봅니다(F601 테이블을 읽기만 함). 기본 키 같음 조건의 공유 잠금이라 그 행만 잠그고,
         방을 넣는 INSERT까지 글이 지워지지 않습니다(FK 확인과 같은 잠금).
     -->
     <select id="existsRecruitForShare" resultType="boolean">
         SELECT COUNT(*) FROM guide_recruits WHERE recruit_id = #{recruitId} FOR SHARE
+    </select>
+
+    <!-- 1:1 방을 열기 전에 상대가 모집 글의 작성자인지 봅니다. 잠금은 existsRecruitForShare와 같습니다. -->
+    <select id="findRecruitAuthorForShare" resultType="long">
+        SELECT user_id FROM guide_recruits WHERE recruit_id = #{recruitId} FOR SHARE
     </select>
 
     <!--
@@ -52,10 +57,12 @@
         - 미읽음 수: 내 읽음 위치(last_read_message_id) 뒤의 메시지 중 내가 보내지 않은 것(SYSTEM 포함, 나가기 안내 LEAVE 제외)
         - 마지막 메시지: LEAVE를 뺀 가장 최근 메시지
         - 1:1 상대: user_low_id·user_high_id 중 내가 아닌 쪽. 상대가 방을 나가도 보이고, 탈퇴했으면 users 행이 없어 NULL
+        - 제목: GROUP 방은 모집 글의 현재 제목(guide_recruits를 읽기만 함), 글이 지워졌으면 저장된 제목. DIRECT 방은 NULL
         - 정렬: 마지막 메시지(없으면 방 생성) 시각이 최근인 방부터
     -->
     <select id="findSummaries" resultType="com.masil.chat.dto.ChatRoomRow">
-        SELECT r.room_id, r.room_type, r.recruit_id, r.title, r.is_read_only AS read_only, r.created_at,
+        SELECT r.room_id, r.room_type, r.recruit_id, COALESCE(g.title, r.title) AS title,
+               r.is_read_only AS read_only, r.created_at,
                p.user_id AS viewer_id, p.last_read_message_id,
                ou.user_id AS other_user_id, ou.nickname AS other_nickname,
                lm.message_id AS last_message_id, lm.message_type AS last_message_type, lm.content AS last_content,
@@ -68,6 +75,7 @@
                   AND (um.sender_id IS NULL OR um.sender_id &lt;&gt; p.user_id)) AS unread_count
         FROM chat_participants p
         JOIN chat_rooms r ON r.room_id = p.room_id
+        LEFT JOIN guide_recruits g ON r.room_type = 'GROUP' AND g.recruit_id = r.recruit_id
         LEFT JOIN chat_messages lm
                ON lm.message_id = (SELECT MAX(x.message_id) FROM chat_messages x
                                    WHERE x.room_id = p.room_id AND x.message_type &lt;&gt; 'LEAVE')

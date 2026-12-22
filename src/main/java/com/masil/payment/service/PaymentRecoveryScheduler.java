@@ -46,12 +46,17 @@ class PaymentRecoveryScheduler {
         }
     }
 
-    /** 토스에 승인된 결제가 있으면 PAID나 환불로, 없으면 FAILED로 확정합니다. */
+    /**
+     * 토스에 승인된 결제가 있으면 PAID나 환불로, 없으면 FAILED로 확정합니다.
+     * 한 건의 오류로 뒤에 있는 다른 회원의 결제와 환불이 멈추지 않도록 예외를 밖으로 던지지 않습니다.
+     */
     private void settle(PaymentRow payment) {
         try {
             writer.complete(payment.getOrderId(), toss.findByOrderId(payment.getOrderId()).orElse(null));
         } catch (BusinessException | TossRejectedException ex) {
             log.warn("Payment {} is still unsettled: {}", payment.getPaymentId(), ex.getMessage());
+        } catch (RuntimeException ex) {
+            log.error("Settling payment {} failed", payment.getPaymentId(), ex);
         }
     }
 }

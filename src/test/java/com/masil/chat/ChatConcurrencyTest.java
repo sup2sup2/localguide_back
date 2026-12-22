@@ -2,6 +2,7 @@ package com.masil.chat;
 
 import static com.masil.chat.ChatFixtures.request;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -43,6 +44,8 @@ import com.masil.chat.service.ChatRoomService;
 import com.masil.chat.service.ChatWithdrawalService;
 import com.masil.file.domain.FileDomainType;
 import com.masil.file.service.FileService;
+import com.masil.global.exception.BusinessException;
+import com.masil.global.exception.ErrorCode;
 import com.masil.user.service.UserService;
 
 /**
@@ -121,20 +124,21 @@ class ChatConcurrencyTest {
     // ---- S1: 같은 두 회원의 1:1 방을 동시에 열기 ----
 
     /**
-     * 먼저 방을 만든 트랜잭션(winner)이 커밋하기 전에 두 회원이 동시에 같은 방을 엽니다. 두 요청은 room_key 중복 검사에서
+     * 먼저 방을 만든 트랜잭션(winner)이 커밋하기 전에 문의자가 같은 방을 두 번 동시에 엽니다(두 탭, 두 번 누르기). 두 요청은 room_key 중복 검사에서
      * winner의 커밋을 기다린 뒤 중복 키로 실패하고, winner의 방을 찾아 정상 응답해야 합니다(예전에는 스냅숏 때문에 404).
      */
     @Test
     void concurrentOpensWaitingOnTheCreatorBothReturnTheCreatorsRoom() throws Exception {
         long a = newUser("동시가");
         long b = newUser("동시나");
-        String key = ChatRoomKeys.direct(a, b, null);
+        long recruitId = newRecruit(b);
+        String key = ChatRoomKeys.direct(a, b, recruitId);
         CountDownLatch created = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         Future<Long> creator = submit(() -> transactions.execute(status -> {
-            jdbc.sql("INSERT INTO chat_rooms (room_type, room_key, user_low_id, user_high_id)"
-                    + " VALUES ('DIRECT', :key, :low, :high)").param("key", key).param("low", Math.min(a, b))
-                    .param("high", Math.max(a, b)).update();
+            jdbc.sql("INSERT INTO chat_rooms (room_type, recruit_id, room_key, user_low_id, user_high_id)"
+                    + " VALUES ('DIRECT', :recruit, :key, :low, :high)").param("recruit", recruitId).param("key", key)
+                    .param("low", Math.min(a, b)).param("high", Math.max(a, b)).update();
             long roomId = jdbc.sql("SELECT LAST_INSERT_ID()").query(Long.class).single();
             jdbc.sql("INSERT INTO chat_participants (room_id, user_id) VALUES (:room, :a), (:room, :b)")
                     .param("room", roomId).param("a", a).param("b", b).update();
@@ -144,40 +148,39 @@ class ChatConcurrencyTest {
         }));
         await(created);
 
-        Future<ChatRoomResponse> fromA = submit(() -> roomService.openDirectRoom(a, direct(b, null)));
-        Future<ChatRoomResponse> fromB = submit(() -> roomService.openDirectRoom(b, direct(a, null)));
+        Future<ChatRoomResponse> first = submit(() -> roomService.openDirectRoom(a, direct(b, recruitId)));
+        Future<ChatRoomResponse> second = submit(() -> roomService.openDirectRoom(a, direct(b, recruitId)));
         // 두 요청이 모두 room_key 중복 검사에서 creator의 잠금을 기다리는 것을 확인한 뒤 커밋합니다.
         awaitWaitingStatements("INSERT INTO chat_rooms", 2);
         release.countDown();
 
         long roomId = creator.get(WAIT_SECONDS, TimeUnit.SECONDS);
-        assertThat(fromA.get(WAIT_SECONDS, TimeUnit.SECONDS).getRoomId()).isEqualTo(Long.toString(roomId));
-        assertThat(fromB.get(WAIT_SECONDS, TimeUnit.SECONDS).getRoomId()).isEqualTo(Long.toString(roomId));
+        assertThat(first.get(WAIT_SECONDS, TimeUnit.SECONDS).getRoomId()).isEqualTo(Long.toString(roomId));
+        assertThat(second.get(WAIT_SECONDS, TimeUnit.SECONDS).getRoomId()).isEqualTo(Long.toString(roomId));
         assertThat(count("SELECT COUNT(*) FROM chat_rooms WHERE room_key = '" + key + "'")).isEqualTo(1);
         assertThat(count("SELECT COUNT(*) FROM chat_participants WHERE room_id = " + roomId)).isEqualTo(2);
     }
 
-    /** 아무도 방을 만들지 않은 상태에서 두 회원이 동시에 엽니다(여러 번). 둘 다 성공하고 같은 방, 참여자 둘입니다. */
+    /** 아무도 방을 만들지 않은 상태에서 문의자가 두 번 동시에 엽니다(여러 번). 둘 다 성공하고 같은 방, 참여자 둘입니다. */
     @Test
     void racingFirstOpensBothSucceedWithOneRoom() throws Exception {
         for (int round = 0; round < 5; round++) {
             long a = newUser("경주가");
             long b = newUser("경주나");
+            long recruitId = newRecruit(b);
             CountDownLatch start = new CountDownLatch(1);
-            Future<ChatRoomResponse> fromA = submit(() -> {
+            Callable<ChatRoomResponse> open = () -> {
                 await(start);
-                return roomService.openDirectRoom(a, direct(b, null));
-            });
-            Future<ChatRoomResponse> fromB = submit(() -> {
-                await(start);
-                return roomService.openDirectRoom(b, direct(a, null));
-            });
+                return roomService.openDirectRoom(a, direct(b, recruitId));
+            };
+            Future<ChatRoomResponse> first = submit(open);
+            Future<ChatRoomResponse> second = submit(open);
             start.countDown();
 
-            String roomId = fromA.get(WAIT_SECONDS, TimeUnit.SECONDS).getRoomId();
-            assertThat(fromB.get(WAIT_SECONDS, TimeUnit.SECONDS).getRoomId()).isEqualTo(roomId);
+            String roomId = first.get(WAIT_SECONDS, TimeUnit.SECONDS).getRoomId();
+            assertThat(second.get(WAIT_SECONDS, TimeUnit.SECONDS).getRoomId()).isEqualTo(roomId);
             assertThat(count("SELECT COUNT(*) FROM chat_rooms WHERE room_key = '"
-                    + ChatRoomKeys.direct(a, b, null) + "'")).isEqualTo(1);
+                    + ChatRoomKeys.direct(a, b, recruitId) + "'")).isEqualTo(1);
             assertThat(count("SELECT COUNT(*) FROM chat_participants WHERE room_id = " + roomId)).isEqualTo(2);
         }
     }
@@ -199,6 +202,7 @@ class ChatConcurrencyTest {
         long w = newUser("탈퇴바");
         openDirect(d, x);
         long withdrawnRoom = openDirect(x, w);
+        long unrelatedRecruit = newRecruit(d);
 
         CountDownLatch locked = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
@@ -213,7 +217,7 @@ class ChatConcurrencyTest {
         });
         try {
             await(locked);
-            Future<ChatRoomResponse> unrelated = submit(() -> roomService.openDirectRoom(c, direct(d, null)));
+            Future<ChatRoomResponse> unrelated = submit(() -> roomService.openDirectRoom(c, direct(d, unrelatedRecruit)));
             ChatRoomResponse room = unrelated.get(5, TimeUnit.SECONDS);
             assertThat(count("SELECT COUNT(*) FROM chat_participants WHERE room_id = " + room.getRoomId()))
                     .isEqualTo(2);
@@ -264,7 +268,7 @@ class ChatConcurrencyTest {
         });
         await(snapshotTaken);
         // 스냅숏 뒤에 커밋되는 변경
-        roomService.openDirectRoom(c, direct(w, recruitId));
+        roomService.openDirectRoom(w, direct(c, recruitId));
         sendFile(w, keptRoom, sharedFile);
         sendFile(w, keptRoom, lateFile);
         proceed.countDown();
@@ -376,13 +380,15 @@ class ChatConcurrencyTest {
         long b = newUser("나감나");
         long c = newUser("탈퇴다");
 
-        long direct = openDirect(a, b);
+        long directRecruit = newRecruit(b);
+        long direct = Long.parseLong(roomService.openDirectRoom(a, direct(b, directRecruit)).getRoomId());
         roomService.leave(a, direct);
         roomService.leave(b, direct);
         assertThat(count("SELECT COUNT(*) FROM chat_rooms WHERE room_id = " + direct)).isEqualTo(1);
         assertThat(count("SELECT COUNT(*) FROM chat_participants WHERE room_id = " + direct)).isZero();
         // 다시 열면 같은 방에 다시 참여합니다.
-        assertThat(openDirect(b, a)).isEqualTo(direct);
+        assertThat(roomService.openDirectRoom(a, direct(b, directRecruit)).getRoomId())
+                .isEqualTo(Long.toString(direct));
         assertThat(count("SELECT COUNT(*) FROM chat_participants WHERE room_id = " + direct)).isEqualTo(2);
 
         long recruitId = newRecruit(a);
@@ -408,6 +414,41 @@ class ChatConcurrencyTest {
         assertThat(count("SELECT COUNT(*) FROM chat_rooms WHERE room_id = " + readOnly)).isZero();
     }
 
+    // ---- 상대가 나가는 중의 전송 ----
+
+    /** 상대의 나가기가 커밋되기 전에 보낸 메시지는 방 행 잠금을 기다린 뒤, 상대가 나간 것을 보고 거부해야 합니다. */
+    @Test
+    void messageSentWhileThePartnerIsLeavingIsRejected() throws Exception {
+        long a = newUser("보냄가");
+        long b = newUser("나감나");
+        long room = openDirect(a, b);
+
+        CountDownLatch left = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Future<?> leaving = submit(() -> {
+            transactions.executeWithoutResult(status -> {
+                roomService.leave(b, room);
+                left.countDown();
+                await(release);
+            });
+            return null;
+        });
+        await(left);
+        Future<Long> sending = submit(() -> messageService.send(a, request("{\"roomId\":" + room
+                + ",\"messageType\":\"TEXT\",\"content\":\"안녕\"}", ChatMessageSendRequest.class)));
+        // 전송이 방 행 잠금에 닿을 때까지 잠깐 둔 뒤 나가기를 커밋합니다.
+        Thread.sleep(300);
+        assertThat(sending.isDone()).isFalse();
+        release.countDown();
+        leaving.get(WAIT_SECONDS, TimeUnit.SECONDS);
+
+        assertThatThrownBy(() -> sending.get(WAIT_SECONDS, TimeUnit.SECONDS)).cause()
+                .isInstanceOfSatisfying(BusinessException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.CHAT_PARTNER_LEFT));
+        assertThat(count("SELECT COUNT(*) FROM chat_messages WHERE message_type = 'TEXT' AND room_id = " + room))
+                .isZero();
+    }
+
     // ---- helpers ----
 
     private long newUser(String nickname) {
@@ -423,13 +464,15 @@ class ChatConcurrencyTest {
         return id;
     }
 
+    /** targetUserId가 쓴 새 모집 글로 1:1 방을 엽니다(부를 때마다 다른 방). */
     private long openDirect(long userId, long targetUserId) {
-        return Long.parseLong(roomService.openDirectRoom(userId, direct(targetUserId, null)).getRoomId());
+        return Long.parseLong(roomService.openDirectRoom(userId, direct(targetUserId, newRecruit(targetUserId)))
+                .getRoomId());
     }
 
-    private static ChatDirectRoomRequest direct(long targetUserId, Long recruitId) {
-        return request("{\"targetUserId\":" + targetUserId
-                + (recruitId == null ? "" : ",\"recruitId\":" + recruitId) + "}", ChatDirectRoomRequest.class);
+    private static ChatDirectRoomRequest direct(long targetUserId, long recruitId) {
+        return request("{\"targetUserId\":" + targetUserId + ",\"recruitId\":" + recruitId + "}",
+                ChatDirectRoomRequest.class);
     }
 
     private long upload(long userId, String filename) {

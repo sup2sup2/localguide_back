@@ -153,20 +153,22 @@ class ChatApiTest {
         String guide = token(guideId);
         String traveler = token(travelerId);
 
+        long recruitId = newRecruit(guideId);
+        String open = "{\"targetUserId\":" + guideId + ",\"recruitId\":" + recruitId + "}";
+
         JsonNode room = data(send("POST", "/api/v1/chat/rooms/direct", traveler,
-                "{\"targetUserId\":\"" + guideId + "\"}"));
+                "{\"targetUserId\":\"" + guideId + "\",\"recruitId\":\"" + recruitId + "\"}"));
         String roomId = room.path("roomId").asString();
         assertThat(room.path("roomType").asString()).isEqualTo("DIRECT");
+        assertThat(room.path("title").isNull()).isTrue();
         assertThat(room.path("readOnly").asBoolean()).isFalse();
         assertThat(room.path("otherUser").path("userId").asString()).isEqualTo(Long.toString(guideId));
         assertThat(room.path("unreadCount").asLong()).isZero();
         assertThat(room.path("lastMessage").isNull()).isTrue();
 
-        // 상대가 열어도, 같은 요청을 다시 보내도 같은 방입니다. recruitId가 다르면 다른 방입니다.
-        assertThat(data(send("POST", "/api/v1/chat/rooms/direct", guide, "{\"targetUserId\":" + travelerId + "}"))
-                .path("roomId").asString()).isEqualTo(roomId);
-        assertThat(data(send("POST", "/api/v1/chat/rooms/direct", traveler, "{\"targetUserId\":" + guideId + "}"))
-                .path("roomId").asString()).isEqualTo(roomId);
+        // 같은 요청을 다시 보내도 같은 방입니다. recruitId가 다르면 다른 방입니다.
+        assertThat(data(send("POST", "/api/v1/chat/rooms/direct", traveler, open)).path("roomId").asString())
+                .isEqualTo(roomId);
         String recruitRoomId = data(send("POST", "/api/v1/chat/rooms/direct", traveler,
                 "{\"targetUserId\":" + guideId + ",\"recruitId\":" + newRecruit(guideId) + "}")).path("roomId")
                 .asString();
@@ -219,10 +221,9 @@ class ChatApiTest {
         assertError(send("GET", "/api/v1/chat/rooms/abc/messages", traveler, null), 400, "INVALID_REQUEST");
         assertError(send("PATCH", "/api/v1/chat/rooms/" + recruitRoomId + "/read", traveler,
                 "{\"lastReadMessageId\":" + first + "}"), 400, "INVALID_REQUEST");
-        assertError(send("POST", "/api/v1/chat/rooms/direct", traveler, "{\"targetUserId\":" + travelerId + "}"),
+        assertError(send("POST", "/api/v1/chat/rooms/direct", guide, open), 400, "INVALID_REQUEST");
+        assertError(send("POST", "/api/v1/chat/rooms/direct", traveler, "{\"targetUserId\":" + guideId + "}"),
                 400, "INVALID_REQUEST");
-        assertError(send("POST", "/api/v1/chat/rooms/direct", traveler, "{\"targetUserId\":999999999999}"),
-                404, "NOT_FOUND");
         assertError(send("POST", "/api/v1/chat/rooms/direct", traveler, ""), 400, "INVALID_REQUEST");
         assertError(send("GET", "/api/v1/chat/rooms", null, null), 401, "UNAUTHORIZED");
 
@@ -242,11 +243,57 @@ class ChatApiTest {
         assertThat(guideHistory.path("messages").path(0).path("messageType").asString()).isEqualTo("SYSTEM");
         assertThat(guideHistory.path("messages").path(0).path("content").asString()).endsWith("님이 나갔습니다.");
         assertError(send("GET", "/api/v1/chat/rooms/" + roomId + "/messages", traveler, null), 404, "NOT_FOUND");
-        JsonNode rejoined = data(send("POST", "/api/v1/chat/rooms/direct", traveler,
-                "{\"targetUserId\":" + guideId + "}"));
+        JsonNode rejoined = data(send("POST", "/api/v1/chat/rooms/direct", traveler, open));
         assertThat(rejoined.path("roomId").asString()).isEqualTo(roomId);
         // 다시 들어오기 전 메시지는 미읽음으로 세지 않습니다.
         assertThat(rejoined.path("unreadCount").asLong()).isZero();
+    }
+
+    /** 1:1 방은 그 모집 글의 가이드에게만 엽니다. 있는 회원과 없는 회원의 오류가 같아 회원 ID를 알아낼 수 없습니다. */
+    @Test
+    void directRoomOpensOnlyToTheGuideOfTheRecruit() throws Exception {
+        long guideId = newUser("가이드");
+        long travelerId = newUser("여행자");
+        long otherId = newUser("다른회원");
+        long recruitId = newRecruit(guideId);
+        String path = "/api/v1/chat/rooms/direct";
+        String body = "{\"targetUserId\":%d,\"recruitId\":%d}";
+
+        assertError(send("POST", path, token(travelerId), body.formatted(otherId, recruitId)), 403, "FORBIDDEN");
+        assertError(send("POST", path, token(travelerId), body.formatted(999999999999L, recruitId)), 403,
+                "FORBIDDEN");
+        assertError(send("POST", path, token(guideId), body.formatted(travelerId, recruitId)), 403, "FORBIDDEN");
+        assertThat(count("SELECT COUNT(*) FROM chat_rooms WHERE recruit_id = " + recruitId)).isZero();
+
+        // 전에 모집 글 없이 만든 방은 목록과 이력에 그대로 남습니다.
+        jdbc.sql("INSERT INTO chat_rooms (room_type, room_key, user_low_id, user_high_id)"
+                + " VALUES ('DIRECT', :key, :low, :high)").param("key", "direct:" + travelerId + ":" + otherId + ":0")
+                .param("low", travelerId).param("high", otherId).update();
+        long oldRoom = count("SELECT room_id FROM chat_rooms WHERE user_low_id = " + travelerId);
+        jdbc.sql("INSERT INTO chat_participants (room_id, user_id) VALUES (:room, :a), (:room, :b)")
+                .param("room", oldRoom).param("a", travelerId).param("b", otherId).update();
+        insertText(oldRoom, otherId, "예전 대화");
+        assertThat(data(send("GET", "/api/v1/chat/rooms", token(travelerId), null)).path(0).path("roomId").asString())
+                .isEqualTo(Long.toString(oldRoom));
+        assertThat(data(send("GET", "/api/v1/chat/rooms/" + oldRoom + "/messages", token(travelerId), null))
+                .path("messages").path(0).path("content").asString()).isEqualTo("예전 대화");
+    }
+
+    @Test
+    void groupRoomTitleFollowsTheRecruitTitle() throws Exception {
+        long ownerId = newUser("모임장");
+        String owner = token(ownerId);
+        long recruitId = newRecruit(ownerId);
+        commands.createGroupRoom(recruitId, "처음 제목", ownerId);
+
+        jdbc.sql("UPDATE guide_recruits SET title = '바꾼 제목' WHERE recruit_id = :id").param("id", recruitId).update();
+        assertThat(data(send("GET", "/api/v1/chat/rooms", owner, null)).path(0).path("title").asString())
+                .isEqualTo("바꾼 제목");
+
+        // 글이 지워지면 방을 만들 때 저장한 제목입니다.
+        jdbc.sql("DELETE FROM guide_recruits WHERE recruit_id = :id").param("id", recruitId).update();
+        assertThat(data(send("GET", "/api/v1/chat/rooms", owner, null)).path(0).path("title").asString())
+                .isEqualTo("처음 제목");
     }
 
     @Test
@@ -275,7 +322,7 @@ class ChatApiTest {
         JsonNode rooms = data(send("GET", "/api/v1/chat/rooms", token(ownerId), null));
         assertThat(rooms.path(0).path("roomId").asString()).isEqualTo(Long.toString(roomId));
         assertThat(rooms.path(0).path("roomType").asString()).isEqualTo("GROUP");
-        assertThat(rooms.path(0).path("title").asString()).isEqualTo("북촌 산책");
+        assertThat(rooms.path(0).path("title").asString()).isEqualTo("채팅 연결 모집");
         assertThat(rooms.path(0).path("otherUser").isNull()).isTrue();
         assertThat(rooms.path(0).path("lastMessage").path("messageId").asString()).isEqualTo(Long.toString(notice));
         assertThat(rooms.path(0).path("lastMessage").path("preview").asString()).isEqualTo("모임 안내");
@@ -390,7 +437,8 @@ class ChatApiTest {
         String staying = token(stayingId);
         String leaving = token(leavingId);
         long roomId = Long.parseLong(data(send("POST", "/api/v1/chat/rooms/direct", staying,
-                "{\"targetUserId\":" + leavingId + "}")).path("roomId").asString());
+                "{\"targetUserId\":" + leavingId + ",\"recruitId\":" + newRecruit(leavingId) + "}")).path("roomId")
+                .asString());
 
         // 탈퇴 회원이 보낸 첨부(메시지에 붙음)와 붙이지 않은 업로드
         long sharedFile = uploadChatFile(leaving, "자료.txt");
@@ -444,8 +492,9 @@ class ChatApiTest {
         long bobId = newUser("밥");
         long carolId = newUser("캐럴");
         String alice = token(aliceId);
+        String openWithBob = "{\"targetUserId\":" + bobId + ",\"recruitId\":" + newRecruit(bobId) + "}";
         long roomId = Long.parseLong(data(send("POST", "/api/v1/chat/rooms/direct", alice,
-                "{\"targetUserId\":" + bobId + "}")).path("roomId").asString());
+                openWithBob)).path("roomId").asString());
 
         // CONNECT 인증 실패는 ERROR 프레임(message 헤더에 코드) 뒤 연결 종료
         Probe noToken = new Probe();
@@ -525,9 +574,20 @@ class ChatApiTest {
         assertThat(left.path("messageType").asString()).isEqualTo("SYSTEM");
         assertThat(left.path("content").asString()).endsWith("님이 나갔습니다.");
         assertThat(left.path("senderId").isNull()).isTrue();
-        publish(aliceSession, "{\"roomId\":" + roomId + ",\"messageType\":\"TEXT\",\"content\":\"아직 있어?\"}");
-        assertThat(await(aliceRoom).path("content").asString()).isEqualTo("아직 있어?");
+        // 상대가 나간 1:1 방에는 보낼 수 없고 저장도 되지 않습니다. 시스템 메시지는 그대로 남습니다.
+        String text = "{\"roomId\":" + roomId + ",\"messageType\":\"TEXT\",\"content\":\"아직 있어?\"}";
+        publish(aliceSession, text);
+        assertThat(await(aliceErrors).path("code").asString()).isEqualTo("CHAT_PARTNER_LEFT");
+        assertThat(count("SELECT COUNT(*) FROM chat_messages WHERE content = '아직 있어?' AND room_id = " + roomId))
+                .isZero();
+        commands.sendSystemMessage(roomId, "모집이 취소되었습니다");
+        assertThat(await(aliceRoom).path("content").asString()).isEqualTo("모집이 취소되었습니다");
         assertThat(bobRoom.poll(1, TimeUnit.SECONDS)).isNull();
+
+        // 방을 다시 열어 상대가 다시 참여하면 보낼 수 있습니다.
+        data(send("POST", "/api/v1/chat/rooms/direct", alice, openWithBob));
+        publish(aliceSession, text);
+        assertThat(await(aliceRoom).path("content").asString()).isEqualTo("아직 있어?");
     }
 
     @Test
@@ -536,7 +596,8 @@ class ChatApiTest {
         long leavingId = newUser("떠날회원");
         String staying = token(stayingId);
         long roomId = Long.parseLong(data(send("POST", "/api/v1/chat/rooms/direct", staying,
-                "{\"targetUserId\":" + leavingId + "}")).path("roomId").asString());
+                "{\"targetUserId\":" + leavingId + ",\"recruitId\":" + newRecruit(leavingId) + "}")).path("roomId")
+                .asString());
 
         Probe leavingProbe = new Probe();
         connect(token(leavingId), leavingProbe);

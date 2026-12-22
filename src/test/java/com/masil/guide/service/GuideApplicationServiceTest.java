@@ -69,7 +69,7 @@ class GuideApplicationServiceTest {
 
         var order = inOrder(recruits, applications, chatCommands);
         order.verify(recruits).findRecruitForUpdate(eq(RECRUIT), any());
-        order.verify(applications).findById(APPLICATION);
+        order.verify(applications).findLatestById(APPLICATION);
         order.verify(chatCommands).addParticipant(ROOM, USER);
         order.verify(chatCommands).sendSystemMessage(ROOM, "여행자님이 참여했습니다.");
         order.verify(applications).updateStatus(APPLICATION, "APPROVED");
@@ -142,6 +142,7 @@ class GuideApplicationServiceTest {
         ReflectionTestUtils.setField(row, "nickname", "여행자");
         ReflectionTestUtils.setField(row, "status", status);
         when(applications.findById(APPLICATION)).thenReturn(Optional.of(row));
+        when(applications.findLatestById(APPLICATION)).thenReturn(Optional.of(row));
         when(applications.findByUser(RECRUIT, USER)).thenReturn(Optional.of(row));
     }
 

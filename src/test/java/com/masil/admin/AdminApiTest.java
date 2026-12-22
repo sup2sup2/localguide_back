@@ -1,6 +1,7 @@
 package com.masil.admin;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.net.URI;
 import java.net.URLEncoder;
@@ -12,6 +13,12 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -23,10 +30,15 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import com.masil.admin.dto.AdminHideResponse;
+import com.masil.admin.service.AdminContentService;
 import com.masil.auth.service.AuthService;
 import com.masil.chat.ChatFixtures;
 import com.masil.chat.service.ChatRoomCommandService;
+import com.masil.global.exception.BusinessException;
+import com.masil.global.exception.ErrorCode;
 import com.masil.user.service.UserService;
 
 import tools.jackson.databind.JsonNode;
@@ -57,6 +69,12 @@ class AdminApiTest {
 
     @Autowired
     ChatRoomCommandService chatRooms;
+
+    @Autowired
+    AdminContentService contentService;
+
+    @Autowired
+    TransactionTemplate transactions;
 
     @Autowired
     JdbcClient jdbc;
@@ -232,6 +250,100 @@ class AdminApiTest {
     }
 
     @Test
+    void hiddenContentsAreListedNewestFirstByType() throws Exception {
+        String admin = token(newAdmin());
+        String nickname = "숨김" + suffix();
+        long author = newUser(nickname);
+        long firstPost = post(author);
+        long secondPost = post(author);
+        long visiblePost = post(author);
+        long commentId = comment(visiblePost, author);
+        long recruitId = recruit(author, LocalDateTime.now().plusDays(7));
+        String base = "/api/v1/admin/contents/";
+        long postsBefore = data(send("GET", base + "post/hidden", admin)).path("totalElements").asLong();
+        for (String target : List.of("post/" + firstPost, "post/" + secondPost, "comment/" + commentId,
+                "recruit/" + recruitId)) {
+            data(send("PATCH", base + target + "/hide", admin));
+        }
+
+        JsonNode posts = data(send("GET", base + "post/hidden?page=1&size=2", admin));
+        assertThat(ids(posts, "id")).containsExactly(Long.toString(secondPost), Long.toString(firstPost));
+        assertThat(posts.path("totalElements").asLong()).isEqualTo(postsBefore + 2);
+        assertThat(posts.path("page").asInt()).isEqualTo(1);
+        assertThat(posts.path("size").asInt()).isEqualTo(2);
+        assertThat(posts.path("totalPages").asLong()).isEqualTo((postsBefore + 3) / 2);
+        assertThat(ids(data(send("GET", base + "post/hidden?page=2&size=1", admin)), "id"))
+                .containsExactly(Long.toString(firstPost));
+        JsonNode post = posts.path("content").path(0);
+        assertThat(post.path("contentType").asString()).isEqualTo("post");
+        assertThat(post.path("id").isString()).isTrue();
+        assertThat(post.path("title").asString()).isEqualTo("[테스트] 관리자");
+        assertThat(post.path("postId").isNull()).isTrue();
+        assertThat(post.path("content").isNull()).isTrue();
+        assertThat(post.path("authorId").asString()).isEqualTo(Long.toString(author));
+        assertThat(post.path("authorNickname").asString()).isEqualTo(nickname);
+        assertThat(post.path("createdAt").isNull()).isFalse();
+
+        JsonNode comment = data(send("GET", base + "comment/hidden", admin)).path("content").path(0);
+        assertThat(comment.path("contentType").asString()).isEqualTo("comment");
+        assertThat(comment.path("id").asString()).isEqualTo(Long.toString(commentId));
+        assertThat(comment.path("postId").asString()).isEqualTo(Long.toString(visiblePost));
+        assertThat(comment.path("content").asString()).isEqualTo("댓글");
+        assertThat(comment.path("title").isNull()).isTrue();
+        JsonNode recruit = data(send("GET", base + "recruit/hidden", admin)).path("content").path(0);
+        assertThat(recruit.path("contentType").asString()).isEqualTo("recruit");
+        assertThat(recruit.path("id").asString()).isEqualTo(Long.toString(recruitId));
+        assertThat(recruit.path("title").asString()).isEqualTo("[테스트] 관리자 모집");
+        assertThat(recruit.path("postId").isNull()).isTrue();
+
+        // 다시 공개하면 빠집니다.
+        data(send("PATCH", base + "post/" + secondPost + "/hide", admin));
+        assertThat(ids(data(send("GET", base + "post/hidden", admin)), "id")).doesNotContain(Long.toString(secondPost))
+                .contains(Long.toString(firstPost));
+
+        assertError(send("GET", base + "course/hidden", admin), 400, "INVALID_REQUEST");
+        assertError(send("GET", base + "post/hidden?size=51", admin), 400, "INVALID_PAGE_REQUEST");
+        assertError(send("GET", base + "post/hidden?page=0", admin), 400, "INVALID_PAGE_REQUEST");
+        assertError(send("GET", base + "post/hidden", token(author)), 403, "FORBIDDEN");
+        assertError(send("GET", base + "post/hidden", null), 401, "UNAUTHORIZED");
+    }
+
+    /**
+     * 다른 트랜잭션이 소속 글을 잠근 채 댓글을 바꾸는 동안 관리자 요청이 글 잠금을 기다리게 해 순서를 고정합니다.
+     * 기다린 뒤에는 처음 읽은 값(1차 캐시·스냅숏)이 아니라 커밋된 최신 값을 봐야 합니다.
+     */
+    @Test
+    void commentActionsSeeChangesCommittedWhileWaitingForThePostLock() throws Exception {
+        long adminId = newAdmin();
+        long author = newUser("동시" + suffix());
+        long postId = post(author);
+        long toggled = comment(postId, author);
+        long removed = comment(postId, author);
+
+        // 기다리는 사이 다른 관리자가 숨겼으면, 이번 토글은 다시 공개로 바꿉니다.
+        AdminHideResponse result = whilePostLocked(postId,
+                () -> jdbc.sql("UPDATE comments SET is_hidden = 1 WHERE comment_id = :id").param("id", toggled).update(),
+                () -> contentService.toggleHidden(adminId, "comment", toggled));
+        assertThat(result.isHidden()).isFalse();
+        assertThat(count("SELECT is_hidden FROM comments WHERE comment_id = " + toggled)).isZero();
+
+        // 기다리는 사이 지워졌으면 숨김도 삭제도 404입니다.
+        assertThatThrownBy(() -> whilePostLocked(postId,
+                () -> jdbc.sql("DELETE FROM comments WHERE comment_id = :id").param("id", removed).update(),
+                () -> contentService.toggleHidden(adminId, "comment", removed))).cause()
+                .isInstanceOfSatisfying(BusinessException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.NOT_FOUND));
+        assertThatThrownBy(() -> whilePostLocked(postId,
+                () -> jdbc.sql("DELETE FROM comments WHERE comment_id = :id").param("id", toggled).update(),
+                () -> {
+                    contentService.delete(adminId, "comment", toggled);
+                    return null;
+                })).cause()
+                .isInstanceOfSatisfying(BusinessException.class,
+                        ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.NOT_FOUND));
+    }
+
+    @Test
     void tourSyncLogsAndRunWithoutKey() throws Exception {
         String admin = token(newAdmin());
         LocalDateTime future = LocalDateTime.of(2099, 1, 1, 3, 0);
@@ -258,6 +370,31 @@ class AdminApiTest {
     }
 
     // ---- 도우미 ----
+
+    /** 글 행을 잠근 트랜잭션 안에서 change를 하고, action이 그 잠금을 기다리는 것을 확인한 뒤 커밋합니다. */
+    private <T> T whilePostLocked(long postId, Runnable change, Callable<T> action) throws Exception {
+        try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
+            Future<T> waiting = transactions.execute(status -> {
+                jdbc.sql("SELECT post_id FROM local_posts WHERE post_id = :id FOR UPDATE").param("id", postId)
+                        .query(Long.class).single();
+                change.run();
+                Future<T> submitted = pool.submit(action);
+                awaitPostLockWait();
+                return submitted;
+            });
+            return waiting.get(15, TimeUnit.SECONDS);
+        }
+    }
+
+    private void awaitPostLockWait() {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        while (jdbc.sql("SHOW FULL PROCESSLIST").query((rs, rowNum) -> rs.getString("Info")).list().stream()
+                .noneMatch(info -> info != null && info.contains("FROM local_posts")
+                        && info.stripTrailing().endsWith("FOR UPDATE"))) {
+            assertThat(System.nanoTime()).as("admin request waiting for the post lock").isLessThan(deadline);
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(20));
+        }
+    }
 
     private long newUser(String nickname) {
         LocalDateTime now = LocalDateTime.now();

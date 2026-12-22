@@ -27,7 +27,7 @@
 
     <select id="findActiveByApplicationForUpdate" resultType="com.masil.payment.dto.PaymentRow">
         <include refid="select"/>
-        WHERE application_id = #{applicationId} AND status IN ('READY', 'CONFIRMING', 'PAID')
+        WHERE application_id = #{applicationId} AND status IN ('READY', 'CONFIRMING', 'PAID', 'SETTLED')
         ORDER BY payment_id DESC
         LIMIT 1
         FOR UPDATE
@@ -116,14 +116,17 @@
         WHERE payment_id = #{paymentId} AND status = 'PAID'
     </update>
 
-    <!-- 늦게 확정된 결제는 따로 정산될 수 있어 상태별로 나눕니다. 모집 제목은 결제할 때의 것입니다. -->
+    <!--
+        늦게 확정된 결제는 따로 정산될 수 있어 상태별로 나눕니다. 모집 제목은 결제할 때의 것입니다.
+        지운 글은 recruit_id가 모두 NULL이라 제목으로 나눕니다. 남아 있는 글은 제목을 고쳐도 한 줄로 묶습니다.
+    -->
     <select id="findSettlements" resultType="com.masil.payment.dto.SettlementResponse">
         SELECT recruit_id, MAX(order_name) AS title, COUNT(*) AS payment_count, SUM(amount) AS total_amount,
                SUM(platform_fee) AS platform_fee, SUM(amount - platform_fee) AS settlement_amount,
                IF(status = 'SETTLED', 'COMPLETED', 'SCHEDULED') AS status, settle_due_at, MAX(settled_at) AS settled_at
         FROM payments
         WHERE guide_id = #{guideId} AND status IN ('PAID', 'SETTLED')
-        GROUP BY recruit_id, settle_due_at, payments.status
-        ORDER BY settle_due_at DESC, recruit_id DESC, payments.status
+        GROUP BY recruit_id, IF(recruit_id IS NULL, order_name, NULL), settle_due_at, payments.status
+        ORDER BY settle_due_at DESC, recruit_id DESC, title, payments.status
     </select>
 </mapper>

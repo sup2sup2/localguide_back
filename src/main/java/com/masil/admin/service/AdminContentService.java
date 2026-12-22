@@ -7,7 +7,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.masil.admin.dao.AdminDao;
 import com.masil.admin.domain.AdminContentType;
+import com.masil.admin.dto.AdminHiddenContentResponse;
 import com.masil.admin.dto.AdminHideResponse;
+import com.masil.admin.dto.AdminPageRequest;
+import com.masil.admin.dto.AdminPageResponse;
 import com.masil.chat.service.ChatRoomCommandService;
 import com.masil.file.service.FileService;
 import com.masil.global.exception.BusinessException;
@@ -24,7 +27,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * 관리자 콘텐츠 관리(F901): 추천 글(post)·모집 글(recruit)·댓글(comment)의 숨김 토글과 영구 삭제입니다.
+ * 관리자 콘텐츠 관리(F901): 추천 글(post)·모집 글(recruit)·댓글(comment)의 숨김 토글·영구 삭제와 숨긴 목록입니다.
  * 숨김 여부와 상관없이 다룰 수 있고, 없는 콘텐츠는 404 NOT_FOUND, 모르는 contentType은 400 INVALID_REQUEST입니다.
  * <p>
  * 잠금 순서는 각 기능의 작성자 수정·삭제와 같습니다. 추천 글·모집 글은 그 행을 먼저 잠그고, 댓글은 소속 글을 먼저 잠급니다
@@ -54,6 +57,13 @@ public class AdminContentService {
     private final FileService files;
     private final PaymentRefundService refunds;
     private final ChatRoomCommandService chatRooms;
+
+    /** 숨긴 콘텐츠 목록입니다. ID 내림차순(최근 작성순)입니다. */
+    @Transactional(readOnly = true)
+    public AdminPageResponse<AdminHiddenContentResponse> getHidden(String contentType, AdminPageRequest page) {
+        AdminContentType type = AdminContentType.from(contentType);
+        return AdminPageResponse.of(admin.findHiddenContents(type, page), page, admin.countHiddenContents(type));
+    }
 
     /** 지금 숨김이면 공개로, 공개면 숨김으로 바꿉니다. 추천 글의 수정 시각은 바꾸지 않습니다. */
     @Transactional
@@ -125,11 +135,11 @@ public class AdminContentService {
         return recruits.findRecruitForUpdate(recruitId, now).orElseThrow(AdminContentService::notFound);
     }
 
-    /** 댓글의 소속 글을 잠근 뒤 댓글을 다시 읽습니다. 잠그는 사이에 지워졌으면 404입니다. */
+    /** 댓글의 소속 글을 잠근 뒤 댓글을 잠금 읽기로 다시 읽어 최신 값을 봅니다. 그사이 지워졌으면 404입니다. */
     private CommentRow lockComment(long commentId) {
         CommentRow comment = comments.findComment(commentId).orElseThrow(AdminContentService::notFound);
         posts.findPostForUpdate(comment.getPostId());
-        return comments.findComment(commentId).orElseThrow(AdminContentService::notFound);
+        return admin.findCommentForUpdate(commentId).orElseThrow(AdminContentService::notFound);
     }
 
     private static BusinessException notFound() {

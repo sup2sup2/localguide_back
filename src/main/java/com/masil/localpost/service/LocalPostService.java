@@ -4,9 +4,11 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.masil.content.dao.RegionDao;
@@ -49,6 +51,7 @@ public class LocalPostService {
     private static final Set<Integer> PLACE_CONTENT_TYPES = Set.of(12, 14, 15, 28, 32, 38, 39);
     private static final BigDecimal MAX_LAT = BigDecimal.valueOf(90);
     private static final BigDecimal MAX_LNG = BigDecimal.valueOf(180);
+    private static final int MAX_COORDINATE_SCALE = 30;
 
     private final LocalPostDao posts;
     private final LikeDao likes;
@@ -58,8 +61,12 @@ public class LocalPostService {
     private final RegionDao regions;
     private final LocalVerificationQueryService verifications;
 
-    /** 인증한 시/군/구에만 쓸 수 있습니다. 인증이 없거나 만료됐거나 다른 지역이면 403 LOCAL_VERIFICATION_REQUIRED입니다. */
-    @Transactional
+    /**
+     * 인증한 시/군/구에만 쓸 수 있습니다. 인증이 없거나 만료됐거나 다른 지역이면 403 LOCAL_VERIFICATION_REQUIRED입니다.
+     * READ COMMITTED로 실행합니다. REPEATABLE READ에서는 사진 행이 없는 글의 사진을 지울 때 이웃 글이 들어갈 자리까지 잠겨
+     * 동시에 올리는 글끼리 교착하고, 파일 잠금을 기다리는 사이 다른 글에 붙은 사진도 보이지 않습니다.
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public LocalPostIdResponse create(long userId, LocalPostRequest request) {
         if (request == null || request.getRegionCode() == null
                 || !(PLACE.equals(request.getPostType()) || COURSE.equals(request.getPostType()))) {
@@ -68,7 +75,10 @@ public class LocalPostService {
         String regionCode = request.getRegionCode();
         verifications.requireVerified(userId, regionCode);
         boolean place = PLACE.equals(request.getPostType());
-        LocalPostUpdate post = place ? toPlaceUpdate(regionCode, request) : toCourseUpdate(userId, request);
+        LocalPostUpdate post = place ? toPlaceUpdate(request) : toCourseUpdate(userId, request);
+        if (place) {
+            requireSameRegion(regionCode, placeRegion(post));
+        }
         posts.insertPost(userId, regionCode, request.getPostType(), post);
         if (place) {
             replaceImages(userId, post.getPostId(), request.getFileIds());
@@ -87,8 +97,11 @@ public class LocalPostService {
         return toResponse(post, viewerId, owner);
     }
 
-    /** 제목·본문·장소(또는 코스)·사진을 통째로 바꿉니다. 지역과 postType은 바꿀 수 없습니다. 인증이 만료되어도 수정할 수 있습니다. */
-    @Transactional
+    /**
+     * 제목·본문·장소(또는 코스)·사진을 통째로 바꿉니다. 지역과 postType은 바꿀 수 없습니다. 인증이 만료되어도 수정할 수 있습니다.
+     * 등록과 같은 이유로 READ COMMITTED로 실행합니다.
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public LocalPostResponse update(long userId, long postId, LocalPostRequest request) {
         LocalPostRow post = lockOwnPost(userId, postId);
         if (request == null || (request.getPostType() != null && !request.getPostType().equals(post.getPostType()))
@@ -98,7 +111,11 @@ public class LocalPostService {
         if (COURSE.equals(post.getPostType())) {
             posts.updatePost(postId, toCourseUpdate(userId, request));
         } else {
-            LocalPostUpdate update = toPlaceUpdate(post.getRegionCode(), request);
+            LocalPostUpdate update = toPlaceUpdate(request);
+            // 관광 정보의 지역이 나중에 바뀌거나 사라져도, 장소를 바꾸지 않으면 본문과 사진은 고칠 수 있습니다.
+            if (!isSamePlace(post, update)) {
+                requireSameRegion(post.getRegionCode(), placeRegion(update));
+            }
             replaceImages(userId, postId, request.getFileIds());
             posts.updatePost(postId, update);
         }
@@ -180,7 +197,7 @@ public class LocalPostService {
                 .build();
     }
 
-    private LocalPostUpdate toPlaceUpdate(String postRegionCode, LocalPostRequest request) {
+    private LocalPostUpdate toPlaceUpdate(LocalPostRequest request) {
         LocalPostPlaceRequest place = request.getPlace();
         // fileIds를 빠뜨린 요청이 사진을 모두 지우지 않도록, 사진이 없을 때도 빈 배열을 받습니다.
         if (place == null || request.getCourseId() != null || request.getContentTypeId() == null
@@ -188,7 +205,7 @@ public class LocalPostService {
                 || request.getFileIds() == null || request.getFileIds().size() > MAX_IMAGES) {
             throw invalid();
         }
-        LocalPostUpdate update = LocalPostUpdate.builder()
+        return LocalPostUpdate.builder()
                 .contentTypeId(request.getContentTypeId())
                 .placeSource(place.getSourceType())
                 .externalPlaceId(text(place.getExternalPlaceId(), 50))
@@ -200,8 +217,12 @@ public class LocalPostService {
                 .title(text(request.getTitle(), 150))
                 .content(text(request.getContent(), MAX_CONTENT_LENGTH))
                 .build();
-        requireSameRegion(postRegionCode, placeRegion(update));
-        return update;
+    }
+
+    private static boolean isSamePlace(LocalPostRow post, LocalPostUpdate update) {
+        return Objects.equals(post.getPlaceSource(), update.getPlaceSource())
+                && Objects.equals(post.getExternalPlaceId(), update.getExternalPlaceId())
+                && Objects.equals(post.getAddress(), update.getAddress());
     }
 
     /** 관광 정보는 저장된 지역을, TMAP 장소는 주소로 찾은 지역을 씁니다. 지역을 알 수 없으면 null입니다. */
@@ -231,9 +252,9 @@ public class LocalPostService {
         return stripped;
     }
 
-    /** DECIMAL(10,7)·(11,7)에 맞게 소수 7자리로 반올림합니다. */
+    /** DECIMAL(10,7)·(11,7)에 맞게 소수 7자리로 반올림합니다. 1e-9000000처럼 자릿수가 긴 값은 반올림이 오래 걸려 받지 않습니다. */
     private static BigDecimal coordinate(BigDecimal value, BigDecimal limit) {
-        if (value == null || value.abs().compareTo(limit) > 0) {
+        if (value == null || value.scale() > MAX_COORDINATE_SCALE || value.abs().compareTo(limit) > 0) {
             throw invalid();
         }
         return value.setScale(7, RoundingMode.HALF_UP);

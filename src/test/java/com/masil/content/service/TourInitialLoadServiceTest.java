@@ -11,6 +11,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.ArgumentMatchers.startsWith;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -24,6 +25,7 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import com.masil.content.client.TourApiClient;
@@ -119,6 +121,32 @@ class TourInitialLoadServiceTest {
 
         verify(syncLogDao).finish(eq(5L), eq("FAILED"), anyInt(), anyInt(), eq(0), startsWith("중단: TourAPI 목록 요청 실패"));
         verify(syncLogDao, never()).finish(anyLong(), eq("SUCCESS"), anyInt(), anyInt(), anyInt(), any());
+    }
+
+    /** DB 예외 메시지에는 SQL이 통째로 들어가 이력에 저장하지 못할 만큼 길 수 있습니다. */
+    @Test
+    void databaseErrorIsRecordedByItsKindOnly() {
+        when(tourApi.areaBasedList(12, 1, TourInitialLoadService.PAGE_SIZE)).thenReturn(new TourApiPage(1,
+                List.of(item("100", "11", "620", ""))));
+        doThrow(new DataIntegrityViolationException("x".repeat(70_000))).when(tourSpotDao).upsertSpots(anyList());
+
+        assertThatThrownBy(() -> service.load()).isInstanceOf(DataIntegrityViolationException.class);
+
+        verify(syncLogDao).finish(5L, "FAILED", 0, 0, 0, "중단: DataIntegrityViolationException");
+    }
+
+    /** 덜 받은 것을 성공으로 적으면 다시 적재하지 않아 빠진 관광 정보가 채워지지 않습니다. */
+    @Test
+    void emptyPageBeforeTheEndIsAFailure() {
+        when(tourApi.areaBasedList(12, 1, TourInitialLoadService.PAGE_SIZE)).thenReturn(new TourApiPage(3,
+                List.of(item("100", "11", "620", ""), item("101", "11", "620", ""))));
+
+        assertThatThrownBy(() -> service.load()).isInstanceOf(IllegalStateException.class);
+        verify(syncLogDao).finish(eq(5L), eq("FAILED"), eq(2), eq(0), eq(0), startsWith("중단: "));
+
+        // 받는 사이 원본이 줄어 정말 끝난 것이면 성공입니다.
+        when(tourApi.areaBasedList(12, 2, TourInitialLoadService.PAGE_SIZE)).thenReturn(new TourApiPage(2, List.of()));
+        assertThat(service.load().getInserted()).isEqualTo(2);
     }
 
     @Test

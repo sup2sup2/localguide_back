@@ -100,6 +100,9 @@ class CourseServiceTest {
                 body -> body.remove("departureTime"),
                 body -> body.put("arrival", Map.of("name", "바다", "lat", 91, "lng", 129)),
                 body -> body.put("arrival", Map.of("name", "바다", "lat", 35, "lng", -181)),
+                // 자릿수가 지나치게 길면 반올림하는 데 CPU를 오래 씁니다.
+                body -> body.put("arrival", Map.of("name", "바다", "lat", new BigDecimal("1e-9000000"), "lng", 129)),
+                body -> body.put("arrival", Map.of("name", "바다", "lat", new BigDecimal("0e-9000000"), "lng", 129)),
                 body -> body.put("totalDurationSec", -1),
                 body -> body.put("routePolyline", List.of(List.of(129.0))),
                 body -> body.put("stops", elevenStops()),

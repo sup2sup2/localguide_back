@@ -141,7 +141,7 @@ public class GuideApplicationService {
 
     /** 모집 글을 잠근 뒤 다시 읽어, 그사이 취소되거나 처리된 신청을 걸러 냅니다. */
     private GuideApplicationRow requirePending(long applicationId) {
-        GuideApplicationRow application = applications.findById(applicationId)
+        GuideApplicationRow application = applications.findLatestById(applicationId)
                 .orElseThrow(GuideApplicationService::notFound);
         if (!PENDING.equals(application.getStatus())) {
             throw new BusinessException(ErrorCode.APPLICATION_NOT_PENDING);

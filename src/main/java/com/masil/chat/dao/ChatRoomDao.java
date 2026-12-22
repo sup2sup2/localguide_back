@@ -12,8 +12,8 @@ import com.masil.chat.dto.ChatRoomRow;
 import com.masil.chat.dto.ChatRoomWrite;
 
 /**
- * chat_rooms를 읽고 씁니다. 요약 조회는 닉네임을 위해 users를, 1:1 방의 모집 글 확인과 탈퇴 안내 방 찾기는
- * guide_recruits를 읽기만 합니다.
+ * chat_rooms를 읽고 씁니다. 요약 조회는 닉네임을 위해 users를 읽기만 하고, 요약의 그룹방 제목·모집 글 확인·탈퇴 안내 방
+ * 찾기는 guide_recruits를 읽기만 합니다.
  */
 @Mapper
 public interface ChatRoomDao {
@@ -43,6 +43,12 @@ public interface ChatRoomDao {
      * 행이 있으면 커밋까지 공유 잠금이 남아, 그사이 그 글이 지워지지 않습니다.
      */
     boolean existsRecruitForShare(@Param("recruitId") long recruitId);
+
+    /**
+     * 모집 글(guide_recruits)의 작성자 회원 ID를 {@link #existsRecruitForShare}와 같은 공유 잠금 읽기로 돌려줍니다.
+     * 숨김·취소된 글도 돌려주고, 글이 없으면 비어 있습니다.
+     */
+    Optional<Long> findRecruitAuthorForShare(@Param("recruitId") long recruitId);
 
     /**
      * 참여자 기준 방 요약입니다. userId만 주면 그 회원의 모든 방(최근 활동순), roomId만 주면 그 방의 모든 참여자 기준,

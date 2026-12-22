@@ -45,6 +45,7 @@ public enum ErrorCode {
     PAYMENT_IN_PROGRESS(HttpStatus.CONFLICT, "PAYMENT_IN_PROGRESS", "결제 결과를 확인하고 있습니다. 잠시 후 결제 내역을 확인해 주세요."),
     PAYMENT_REJECTED(HttpStatus.CONFLICT, "PAYMENT_REJECTED", "결제가 승인되지 않았습니다. 카드 상태를 확인하거나 다른 결제 수단으로 다시 시도해 주세요."),
     CHAT_ROOM_READ_ONLY(HttpStatus.CONFLICT, "CHAT_ROOM_READ_ONLY", "읽기 전용 채팅방에는 메시지를 보낼 수 없습니다."),
+    CHAT_PARTNER_LEFT(HttpStatus.CONFLICT, "CHAT_PARTNER_LEFT", "상대방이 채팅방을 나가 메시지를 보낼 수 없습니다."),
     ADMIN_ACCOUNT_PROTECTED(HttpStatus.CONFLICT, "ADMIN_ACCOUNT_PROTECTED", "관리자 계정은 강제 탈퇴할 수 없습니다."),
     TOUR_SYNC_UNAVAILABLE(HttpStatus.CONFLICT, "TOUR_SYNC_UNAVAILABLE", "지금은 관광 정보 동기화를 실행할 수 없습니다. API 키 설정과 최초 적재 여부를 확인하거나, 진행 중인 동기화가 끝난 뒤 다시 시도해 주세요."),
     TMAP_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "TMAP_UNAVAILABLE", "지도 서비스를 지금 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."),

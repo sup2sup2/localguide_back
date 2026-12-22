@@ -44,6 +44,7 @@ public class GuideRecruitService {
     static final int MAX_DESCRIPTION_LENGTH = 10_000;
     static final int MAX_PARTICIPANTS = 100;
     static final int MAX_FEE = 10_000_000;
+    static final int MAX_MEETING_YEARS = 1;
 
     private final GuideRecruitDao recruits;
     private final GuideApplicationDao applications;
@@ -110,16 +111,15 @@ public class GuideRecruitService {
         }
         verifications.requireVerified(userId, request.getRegionCode());
         GuideRecruitWrite recruit = toWrite(request);
-        if (!recruit.getMeetingAt().isAfter(LocalDateTime.now())) {
-            throw invalid();
-        }
+        requireUpcoming(recruit.getMeetingAt(), LocalDateTime.now());
         requireOwnCourse(userId, recruit);
         recruits.insertRecruit(userId, request.getRegionCode(), recruit);
         return new GuideRecruitIdResponse(Long.toString(recruit.getRecruitId()));
     }
 
     /**
-     * 지역을 뺀 내용을 통째로 바꿉니다. 인증이 만료되어도 수정할 수 있고, 취소한 글은 수정할 수 없습니다.
+     * 지역을 뺀 내용을 통째로 바꿉니다. 인증이 만료되어도 수정할 수 있고, 취소했거나 모임이 시작한 글은 수정할 수 없습니다.
+     * 시작한 모임을 다시 미래로 옮기면 받은 참가비가 옛 일정으로 정산되어 환불되지 않고, 같은 신청으로 두 번 결제될 수 있습니다.
      * 승인된 참여자가 있으면 모임 일시·장소·참가비를 바꾸거나 정원을 승인 인원보다 줄일 수 없습니다(409 RECRUIT_EDIT_RESTRICTED).
      */
     @Transactional
@@ -130,13 +130,11 @@ public class GuideRecruitService {
                 || (request.getRegionCode() != null && !request.getRegionCode().equals(current.getRegionCode()))) {
             throw invalid();
         }
-        if (CANCELED.equals(current.getStatus())) {
-            throw notOpen();
-        }
+        requireActive(current, now);
         GuideRecruitWrite recruit = toWrite(request);
         boolean sameTime = recruit.getMeetingAt().equals(current.getMeetingAt());
-        if (!sameTime && !recruit.getMeetingAt().isAfter(now)) {
-            throw invalid();
+        if (!sameTime) {
+            requireUpcoming(recruit.getMeetingAt(), now);
         }
         int approved = applications.countApproved(recruitId);
         if (approved > 0 && (!sameTime || !recruit.getMeetingPlace().equals(current.getMeetingPlace())
@@ -164,7 +162,7 @@ public class GuideRecruitService {
         LocalDateTime now = LocalDateTime.now();
         requireActive(lockOwn(userId, recruitId, now), now);
         recruits.updateStatus(recruitId, CANCELED);
-        refunds.refundRecruit(recruitId);
+        refunds.refundCanceledRecruit(recruitId);
         notifyCanceled(recruitId);
         return get(userId, recruitId);
     }
@@ -178,7 +176,7 @@ public class GuideRecruitService {
     public void notifyWithdrawal(long userId) {
         LocalDateTime now = LocalDateTime.now();
         recruits.findUpcomingIdsByUserForUpdate(userId, now).forEach(recruitId -> {
-            refunds.refundRecruit(recruitId);
+            refunds.refundRecruitOfWithdrawnGuide(recruitId);
             notifyCanceled(recruitId);
         });
         refunds.refundWithdrawal(userId, now);
@@ -203,6 +201,13 @@ public class GuideRecruitService {
     static void requireActive(GuideRecruitRow recruit, LocalDateTime now) {
         if (CANCELED.equals(recruit.getStatus()) || !recruit.getMeetingAt().isAfter(now)) {
             throw notOpen();
+        }
+    }
+
+    /** 현재보다 뒤이고 1년 안이어야 합니다. 연도를 잘못 넣은 글이 저장되면 정산 예정일을 계산할 수 없습니다. */
+    private static void requireUpcoming(LocalDateTime meetingAt, LocalDateTime now) {
+        if (!meetingAt.isAfter(now) || meetingAt.isAfter(now.plusYears(MAX_MEETING_YEARS))) {
+            throw invalid();
         }
     }
 
