@@ -5,6 +5,8 @@ import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
+import com.masil.admin.domain.AdminContentType;
+import com.masil.admin.dto.AdminHiddenContentResponse;
 import com.masil.admin.dto.AdminPageRequest;
 import com.masil.admin.dto.AdminUserRow;
 import com.masil.admin.dto.AdminUserSearchCondition;
@@ -20,6 +22,12 @@ public interface AdminDao {
     List<AdminUserRow> findUsers(@Param("condition") AdminUserSearchCondition condition);
 
     long countUsers(@Param("condition") AdminUserSearchCondition condition);
+
+    /** 숨긴 콘텐츠를 ID 내림차순으로 읽습니다. */
+    List<AdminHiddenContentResponse> findHiddenContents(@Param("type") AdminContentType type,
+                                                        @Param("page") AdminPageRequest page);
+
+    long countHiddenContents(@Param("type") AdminContentType type);
 
     /** 수정 시각(updated_at)은 그대로 둡니다. */
     int updatePostHidden(@Param("postId") long postId, @Param("hidden") boolean hidden);

@@ -26,6 +26,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import com.masil.admin.dao.AdminDao;
 import com.masil.admin.dto.AdminHideResponse;
+import com.masil.admin.dto.AdminPageRequest;
 import com.masil.chat.service.ChatRoomCommandService;
 import com.masil.file.service.FileService;
 import com.masil.global.exception.BusinessException;
@@ -96,6 +97,7 @@ class AdminContentServiceTest {
     void unknownTypeIsInvalidAndMissingContentIsNotFound() {
         assertError(() -> service.toggleHidden(ADMIN, "POST", 1L), ErrorCode.INVALID_REQUEST);
         assertError(() -> service.delete(ADMIN, "course", 1L), ErrorCode.INVALID_REQUEST);
+        assertError(() -> service.getHidden("course", AdminPageRequest.of(1, 12)), ErrorCode.INVALID_REQUEST);
         verifyNoInteractions(admin, posts, comments, recruits, files, refunds, chatRooms);
 
         when(posts.findPostForUpdate(anyLong())).thenReturn(Optional.empty());

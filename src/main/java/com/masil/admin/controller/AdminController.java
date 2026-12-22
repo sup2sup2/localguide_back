@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.masil.admin.dto.AdminHiddenContentResponse;
 import com.masil.admin.dto.AdminHideResponse;
 import com.masil.admin.dto.AdminPageRequest;
 import com.masil.admin.dto.AdminPageResponse;
@@ -57,6 +58,14 @@ public class AdminController {
     public ApiResponse<Void> revokeVerification(@AuthenticationPrincipal Jwt jwt, @PathVariable long userId) {
         userService.revokeVerification(adminId(jwt), userId);
         return ApiResponse.ok();
+    }
+
+    /** 숨긴 콘텐츠 목록입니다. contentType은 post, recruit, comment입니다. */
+    @GetMapping("/contents/{contentType}/hidden")
+    public ApiResponse<AdminPageResponse<AdminHiddenContentResponse>> getHidden(
+            @PathVariable String contentType,
+            @RequestParam(defaultValue = "1") int page, @RequestParam(defaultValue = "12") int size) {
+        return ApiResponse.ok(contentService.getHidden(contentType, AdminPageRequest.of(page, size)));
     }
 
     /** contentType은 post, recruit, comment입니다. */

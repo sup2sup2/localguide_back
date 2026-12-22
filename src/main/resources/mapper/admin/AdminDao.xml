@@ -40,6 +40,50 @@
         <include refid="userConditions"/>
     </select>
 
+    <!-- 숨긴 추천 글·모집 글·댓글 목록입니다. 칸은 종류와 상관없이 같고, 해당하지 않는 칸은 NULL입니다. 읽기만 합니다. -->
+    <select id="findHiddenContents" resultType="com.masil.admin.dto.AdminHiddenContentResponse">
+        <choose>
+            <when test="type.name() == 'POST'">
+                SELECT 'post' AS content_type, CAST(p.post_id AS CHAR) AS id, NULL AS post_id, p.title,
+                       NULL AS content, CAST(p.user_id AS CHAR) AS author_id, u.nickname AS author_nickname,
+                       p.created_at
+                FROM local_posts p
+                JOIN users u ON u.user_id = p.user_id
+                WHERE p.is_hidden = 1
+                ORDER BY p.post_id DESC
+            </when>
+            <when test="type.name() == 'RECRUIT'">
+                SELECT 'recruit' AS content_type, CAST(g.recruit_id AS CHAR) AS id, NULL AS post_id, g.title,
+                       NULL AS content, CAST(g.user_id AS CHAR) AS author_id, u.nickname AS author_nickname,
+                       g.created_at
+                FROM guide_recruits g
+                JOIN users u ON u.user_id = g.user_id
+                WHERE g.is_hidden = 1
+                ORDER BY g.recruit_id DESC
+            </when>
+            <otherwise>
+                SELECT 'comment' AS content_type, CAST(c.comment_id AS CHAR) AS id,
+                       CAST(c.post_id AS CHAR) AS post_id, NULL AS title, c.content,
+                       CAST(c.user_id AS CHAR) AS author_id, u.nickname AS author_nickname, c.created_at
+                FROM comments c
+                JOIN users u ON u.user_id = c.user_id
+                WHERE c.is_hidden = 1
+                ORDER BY c.comment_id DESC
+            </otherwise>
+        </choose>
+        LIMIT #{page.size} OFFSET #{page.offset}
+    </select>
+
+    <select id="countHiddenContents" resultType="long">
+        SELECT COUNT(*)
+        <choose>
+            <when test="type.name() == 'POST'">FROM local_posts</when>
+            <when test="type.name() == 'RECRUIT'">FROM guide_recruits</when>
+            <otherwise>FROM comments</otherwise>
+        </choose>
+        WHERE is_hidden = 1
+    </select>
+
     <!-- updated_at은 ON UPDATE CURRENT_TIMESTAMP이므로, 관리자 숨김이 글의 수정 시각을 바꾸지 않게 그대로 다시 넣습니다. -->
     <update id="updatePostHidden">
         UPDATE local_posts SET is_hidden = #{hidden}, updated_at = updated_at WHERE post_id = #{postId}

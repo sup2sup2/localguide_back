@@ -232,6 +232,65 @@ class AdminApiTest {
     }
 
     @Test
+    void hiddenContentsAreListedNewestFirstByType() throws Exception {
+        String admin = token(newAdmin());
+        String nickname = "숨김" + suffix();
+        long author = newUser(nickname);
+        long firstPost = post(author);
+        long secondPost = post(author);
+        long visiblePost = post(author);
+        long commentId = comment(visiblePost, author);
+        long recruitId = recruit(author, LocalDateTime.now().plusDays(7));
+        String base = "/api/v1/admin/contents/";
+        long postsBefore = data(send("GET", base + "post/hidden", admin)).path("totalElements").asLong();
+        for (String target : List.of("post/" + firstPost, "post/" + secondPost, "comment/" + commentId,
+                "recruit/" + recruitId)) {
+            data(send("PATCH", base + target + "/hide", admin));
+        }
+
+        JsonNode posts = data(send("GET", base + "post/hidden?page=1&size=2", admin));
+        assertThat(ids(posts, "id")).containsExactly(Long.toString(secondPost), Long.toString(firstPost));
+        assertThat(posts.path("totalElements").asLong()).isEqualTo(postsBefore + 2);
+        assertThat(posts.path("page").asInt()).isEqualTo(1);
+        assertThat(posts.path("size").asInt()).isEqualTo(2);
+        assertThat(posts.path("totalPages").asLong()).isEqualTo((postsBefore + 3) / 2);
+        assertThat(ids(data(send("GET", base + "post/hidden?page=2&size=1", admin)), "id"))
+                .containsExactly(Long.toString(firstPost));
+        JsonNode post = posts.path("content").path(0);
+        assertThat(post.path("contentType").asString()).isEqualTo("post");
+        assertThat(post.path("id").isString()).isTrue();
+        assertThat(post.path("title").asString()).isEqualTo("[테스트] 관리자");
+        assertThat(post.path("postId").isNull()).isTrue();
+        assertThat(post.path("content").isNull()).isTrue();
+        assertThat(post.path("authorId").asString()).isEqualTo(Long.toString(author));
+        assertThat(post.path("authorNickname").asString()).isEqualTo(nickname);
+        assertThat(post.path("createdAt").isNull()).isFalse();
+
+        JsonNode comment = data(send("GET", base + "comment/hidden", admin)).path("content").path(0);
+        assertThat(comment.path("contentType").asString()).isEqualTo("comment");
+        assertThat(comment.path("id").asString()).isEqualTo(Long.toString(commentId));
+        assertThat(comment.path("postId").asString()).isEqualTo(Long.toString(visiblePost));
+        assertThat(comment.path("content").asString()).isEqualTo("댓글");
+        assertThat(comment.path("title").isNull()).isTrue();
+        JsonNode recruit = data(send("GET", base + "recruit/hidden", admin)).path("content").path(0);
+        assertThat(recruit.path("contentType").asString()).isEqualTo("recruit");
+        assertThat(recruit.path("id").asString()).isEqualTo(Long.toString(recruitId));
+        assertThat(recruit.path("title").asString()).isEqualTo("[테스트] 관리자 모집");
+        assertThat(recruit.path("postId").isNull()).isTrue();
+
+        // 다시 공개하면 빠집니다.
+        data(send("PATCH", base + "post/" + secondPost + "/hide", admin));
+        assertThat(ids(data(send("GET", base + "post/hidden", admin)), "id")).doesNotContain(Long.toString(secondPost))
+                .contains(Long.toString(firstPost));
+
+        assertError(send("GET", base + "course/hidden", admin), 400, "INVALID_REQUEST");
+        assertError(send("GET", base + "post/hidden?size=51", admin), 400, "INVALID_PAGE_REQUEST");
+        assertError(send("GET", base + "post/hidden?page=0", admin), 400, "INVALID_PAGE_REQUEST");
+        assertError(send("GET", base + "post/hidden", token(author)), 403, "FORBIDDEN");
+        assertError(send("GET", base + "post/hidden", null), 401, "UNAUTHORIZED");
+    }
+
+    @Test
     void tourSyncLogsAndRunWithoutKey() throws Exception {
         String admin = token(newAdmin());
         LocalDateTime future = LocalDateTime.of(2099, 1, 1, 3, 0);
