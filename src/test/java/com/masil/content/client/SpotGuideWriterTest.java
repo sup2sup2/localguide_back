@@ -15,8 +15,8 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 
-import com.masil.content.dto.TourSpotGuideResponse;
-import com.masil.content.dto.TourSpotGuideResponse.Highlight;
+import com.masil.content.dto.SpotGuide;
+import com.masil.content.dto.SpotGuide.Highlight;
 import com.masil.content.dto.TourSpotUsage;
 import com.sun.net.httpserver.HttpServer;
 
@@ -82,7 +82,7 @@ class SpotGuideWriterTest {
                 {"headline":" 섬을\\n내려다봐요. ","highlights":[{"title":"스카이워크","description":"유리 바닥을 걸어요"},
                   {"title":"","description":"제목이 없어요"},{"title":"너무 긴 설명","description":"%s"}],
                  "recommendedFor":["사진을 찍고 싶은 분",""," 1 ","2","3","4"]}""".formatted("가".repeat(201)));
-        TourSpotGuideResponse guide = writer.write("일출공원", "소개", null).orElseThrow();
+        SpotGuide guide = writer.write("일출공원", "소개", null).orElseThrow();
         assertThat(guide.getHeadline()).isEqualTo("섬을 내려다봐요");
         assertThat(guide.getHighlights()).extracting(Highlight::getTitle).containsExactly("스카이워크");
         assertThat(guide.getRecommendedFor()).containsExactly("사진을 찍고 싶은 분", "1", "2", "3");

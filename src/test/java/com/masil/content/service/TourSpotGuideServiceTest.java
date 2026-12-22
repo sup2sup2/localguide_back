@@ -26,9 +26,10 @@ import org.springframework.test.util.ReflectionTestUtils;
 import com.masil.content.client.SpotGuideWriter;
 import com.masil.content.client.TourApiClient;
 import com.masil.content.dao.TourSpotDao;
+import com.masil.content.dto.SpotGuide;
+import com.masil.content.dto.SpotTaste;
 import com.masil.content.dto.TourApiDetail;
 import com.masil.content.dto.TourSpotDetail;
-import com.masil.content.dto.TourSpotGuideResponse;
 import com.masil.content.dto.TourSpotUsage;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
@@ -40,9 +41,11 @@ class TourSpotGuideServiceTest {
     private final TourSpotDao dao = mock(TourSpotDao.class);
     private final TourApiClient tourApi = mock(TourApiClient.class);
     private final SpotGuideWriter writer = mock(SpotGuideWriter.class);
+    private final SpotTasteService tastes = mock(SpotTasteService.class);
+    private final SpotTaste taste = SpotTaste.builder().placeCount(4).build();
     private final TourSpotDetail spot = new TourSpotDetail();
-    private final TourSpotGuideResponse guide = new TourSpotGuideResponse("유리 바닥 아래로 바다가 보여요",
-            List.of(new TourSpotGuideResponse.Highlight("스카이워크", "바다 위를 걸어요")),
+    private final SpotGuide guide = new SpotGuide("유리 바닥 아래로 바다가 보여요",
+            List.of(new SpotGuide.Highlight("스카이워크", "바다 위를 걸어요")),
             List.of("사진을 찍고 싶은 분"));
     private TourSpotGuideService service;
 
@@ -59,17 +62,18 @@ class TourSpotGuideServiceTest {
         when(dao.findVisibleDetail(SPOT)).thenReturn(Optional.of(spot));
         when(writer.isConfigured()).thenReturn(true);
         when(writer.write(anyString(), anyString(), any())).thenReturn(Optional.of(guide));
+        when(tastes.find(anyLong(), any(), any())).thenReturn(taste);
         service = service(300);
     }
 
     @Test
     void writesOnceThenReadsTheSavedOne() {
-        assertThat(service.getGuide(USER, SPOT)).isSameAs(guide);
+        assertGuide();
         ArgumentCaptor<String> saved = ArgumentCaptor.forClass(String.class);
         verify(dao).updateAiGuide(eq(SPOT), eq(OVERVIEW), saved.capture());
 
         set("aiGuide", saved.getValue());
-        assertThat(service.getGuide(USER, SPOT)).usingRecursiveComparison().isEqualTo(guide);
+        assertGuide();
         ArgumentCaptor<TourSpotUsage> usage = ArgumentCaptor.forClass(TourSpotUsage.class);
         verify(writer, times(1)).write(eq("일출공원"), eq(OVERVIEW), usage.capture());
         assertThat(usage.getValue().getItems()).extracting("label").containsExactly("주차");
@@ -81,7 +85,7 @@ class TourSpotGuideServiceTest {
         set("overview", null);
         set("homepage", null);
         when(tourApi.detail("126508")).thenReturn(Optional.of(new TourApiDetail(OVERVIEW, "")));
-        assertThat(service.getGuide(USER, SPOT)).isSameAs(guide);
+        assertGuide();
         verify(writer).write(eq("일출공원"), eq(OVERVIEW), any());
     }
 
@@ -116,11 +120,40 @@ class TourSpotGuideServiceTest {
         set("aiGuide", "[1]");
         doThrow(new DataAccessResourceFailureException("down")).when(dao)
                 .updateAiGuide(anyLong(), anyString(), anyString());
-        assertThat(service.getGuide(USER, SPOT)).isSameAs(guide);
+        assertGuide();
+    }
+
+    @Test
+    void theTasteIsPerMemberAndNeverSaved() {
+        service.getGuide(USER, SPOT);
+        ArgumentCaptor<String> saved = ArgumentCaptor.forClass(String.class);
+        verify(dao).updateAiGuide(eq(SPOT), eq(OVERVIEW), saved.capture());
+        assertThat(saved.getValue()).doesNotContain("taste");
+        verify(tastes).find(USER, spot, OVERVIEW);
+
+        set("aiGuide", saved.getValue());
+        service.getGuide(2L, SPOT);
+        verify(tastes).find(2L, spot, OVERVIEW);
+    }
+
+    @Test
+    void theGuideIsShownEvenIfTheTasteCannotBeRead() {
+        when(tastes.find(anyLong(), any(), any())).thenThrow(new DataAccessResourceFailureException("down"));
+        var answer = service.getGuide(USER, SPOT);
+        assertThat(answer.getHeadline()).isEqualTo(guide.getHeadline());
+        assertThat(answer.getTaste()).isNull();
+    }
+
+    private void assertGuide() {
+        var answer = service.getGuide(USER, SPOT);
+        assertThat(answer.getHeadline()).isEqualTo(guide.getHeadline());
+        assertThat(answer.getHighlights()).usingRecursiveComparison().isEqualTo(guide.getHighlights());
+        assertThat(answer.getRecommendedFor()).isEqualTo(guide.getRecommendedFor());
+        assertThat(answer.getTaste()).isSameAs(taste);
     }
 
     private TourSpotGuideService service(int dailyTotal) {
-        return new TourSpotGuideService(new TourSpotService(dao, tourApi), dao, writer, dailyTotal);
+        return new TourSpotGuideService(new TourSpotService(dao, tourApi), dao, writer, tastes, dailyTotal);
     }
 
     private void set(String field, Object value) {

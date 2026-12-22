@@ -9,6 +9,8 @@ import org.springframework.stereotype.Service;
 
 import com.masil.content.client.SpotGuideWriter;
 import com.masil.content.dao.TourSpotDao;
+import com.masil.content.dto.SpotGuide;
+import com.masil.content.dto.SpotTaste;
 import com.masil.content.dto.TourSpotDetail;
 import com.masil.content.dto.TourSpotDetailResponse;
 import com.masil.content.dto.TourSpotGuideResponse;
@@ -34,34 +36,52 @@ public class TourSpotGuideService {
     private final TourSpotService tourSpotService;
     private final TourSpotDao tourSpotDao;
     private final SpotGuideWriter writer;
+    private final SpotTasteService tasteService;
     private final AiUsageLimit limit;
     private final JsonMapper json = JsonMapper.builder().build();
 
     public TourSpotGuideService(TourSpotService tourSpotService, TourSpotDao tourSpotDao, SpotGuideWriter writer,
+                                SpotTasteService tasteService,
                                 @Value("${masil.claude.guide-daily-limit:300}") int dailyTotal) {
         this.tourSpotService = tourSpotService;
         this.tourSpotDao = tourSpotDao;
         this.writer = writer;
+        this.tasteService = tasteService;
         limit = new AiUsageLimit(DAILY_LIMIT, dailyTotal, MAX_RUNNING, MAX_RUNNING_PER_USER,
                 () -> LocalDate.now(ZoneId.of("Asia/Seoul")));
     }
 
+    /** AI 소개는 모든 회원에게 같고, 취향에 맞는지는 회원마다 다르므로 저장하지 않고 붙입니다. */
     public TourSpotGuideResponse getGuide(long userId, long spotId) {
         TourSpotDetail spot = tourSpotDao.findVisibleDetail(spotId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.PLACE_NOT_FOUND));
-        TourSpotGuideResponse saved = read(spot);
-        return saved != null ? saved : write(userId, spotId);
+        SpotGuide guide = read(spot);
+        String overview = spot.getOverview();
+        if (guide == null) {
+            TourSpotDetailResponse detail = tourSpotService.getSpot(spotId);
+            overview = detail.getOverview();
+            guide = write(userId, spotId, detail);
+        }
+        return TourSpotGuideResponse.of(guide, taste(userId, spot, overview));
     }
 
-    private TourSpotGuideResponse write(long userId, long spotId) {
-        TourSpotDetailResponse spot = tourSpotService.getSpot(spotId);
+    private SpotTaste taste(long userId, TourSpotDetail spot, String overview) {
+        try {
+            return tasteService.find(userId, spot, overview);
+        } catch (DataAccessException ex) {
+            log.warn("Taste of spot {} cannot be read ({})", spot.getSpotId(), ex.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    private SpotGuide write(long userId, long spotId, TourSpotDetailResponse spot) {
         String overview = spot.getOverview();
         if (!writer.isConfigured() || overview == null || overview.length() < MIN_OVERVIEW_LENGTH
                 || !limit.tryStart(userId)) {
             throw new BusinessException(ErrorCode.PLACE_GUIDE_UNAVAILABLE);
         }
         try {
-            TourSpotGuideResponse guide = writer.write(spot.getTitle(), overview, spot.getUsage())
+            SpotGuide guide = writer.write(spot.getTitle(), overview, spot.getUsage())
                     .orElseThrow(() -> new BusinessException(ErrorCode.PLACE_GUIDE_UNAVAILABLE));
             save(spotId, overview, guide);
             return guide;
@@ -70,19 +90,19 @@ public class TourSpotGuideService {
         }
     }
 
-    private TourSpotGuideResponse read(TourSpotDetail spot) {
+    private SpotGuide read(TourSpotDetail spot) {
         if (spot.getAiGuide() == null) {
             return null;
         }
         try {
-            return json.readValue(spot.getAiGuide(), TourSpotGuideResponse.class);
+            return json.readValue(spot.getAiGuide(), SpotGuide.class);
         } catch (JacksonException ex) {
             log.warn("Saved guide of spot {} cannot be read ({})", spot.getSpotId(), ex.getClass().getSimpleName());
             return null;
         }
     }
 
-    private void save(long spotId, String overview, TourSpotGuideResponse guide) {
+    private void save(long spotId, String overview, SpotGuide guide) {
         try {
             tourSpotDao.updateAiGuide(spotId, overview, json.writeValueAsString(guide));
         } catch (DataAccessException ex) {

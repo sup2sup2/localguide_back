@@ -16,8 +16,8 @@ import com.anthropic.models.messages.OutputConfig;
 import com.anthropic.models.messages.StopReason;
 import com.anthropic.models.messages.StructuredMessage;
 import com.anthropic.models.messages.StructuredOutputConfig;
-import com.masil.content.dto.TourSpotGuideResponse;
-import com.masil.content.dto.TourSpotGuideResponse.Highlight;
+import com.masil.content.dto.SpotGuide;
+import com.masil.content.dto.SpotGuide.Highlight;
 import com.masil.content.dto.TourSpotUsage;
 import com.masil.course.client.ApiKey;
 
@@ -71,12 +71,12 @@ public class SpotGuideWriter {
     }
 
     /** 답을 받지 못했거나 한 줄 소개, 즐길 거리, 추천 대상 중 하나라도 없으면 빈 값입니다. */
-    public Optional<TourSpotGuideResponse> write(String title, String overview, TourSpotUsage usage) {
+    public Optional<SpotGuide> write(String title, String overview, TourSpotUsage usage) {
         try {
-            StructuredMessage<TourSpotGuideResponse> answer = client.messages().create(MessageCreateParams.builder()
+            StructuredMessage<SpotGuide> answer = client.messages().create(MessageCreateParams.builder()
                     .model(model).maxTokens(8_000).system(INSTRUCTIONS).addUserMessage(material(title, overview, usage))
-                    .outputConfig(StructuredOutputConfig.<TourSpotGuideResponse>builder()
-                            .format(TourSpotGuideResponse.class).effort(OutputConfig.Effort.LOW).build())
+                    .outputConfig(StructuredOutputConfig.<SpotGuide>builder()
+                            .format(SpotGuide.class).effort(OutputConfig.Effort.LOW).build())
                     .build());
             // 비용을 확인하려고 남깁니다. 답을 쓸 수 없어도 토큰은 씁니다.
             log.info("Place guide used {} input and {} output tokens", answer.usage().inputTokens(),
@@ -108,8 +108,8 @@ public class SpotGuideWriter {
         return text.toString();
     }
 
-    private static TourSpotGuideResponse cleaned(TourSpotGuideResponse guide) {
-        return new TourSpotGuideResponse(clean(guide.getHeadline()),
+    private static SpotGuide cleaned(SpotGuide guide) {
+        return new SpotGuide(clean(guide.getHeadline()),
                 guide.getHighlights().stream()
                         .map(item -> new Highlight(clean(item.getTitle()), clean(item.getDescription())))
                         .filter(item -> !item.getTitle().isEmpty() && !item.getDescription().isEmpty())
