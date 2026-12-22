@@ -96,6 +96,21 @@ class VideoPlaceServiceTest {
         }
     }
 
+    /** 인천은 2026년 7월에 구 이름이 바뀌었습니다. 다른 도시의 중구·동구·서구는 그대로입니다. */
+    @Test
+    void oldIncheonDistrictNamesMatchTheNewOnes() {
+        for (String[] pair : new String[][] {{"인천 중구", "인천 제물포구 차이나타운로 1"}, {"인천광역시 중구", "인천 영종구 1"},
+                {"인천 동구", "인천 제물포구 1"}, {"인천시 서구", "인천 서해구 1"}, {"인천 서구", "인천 검단구 1"},
+                {"인천 중구", "인천 중구 1"}, {"인천 제물포구", "인천 제물포구 1"}}) {
+            assertThat(matches(pair[0], pair[1])).as(pair[0] + " / " + pair[1]).isTrue();
+        }
+        for (String[] pair : new String[][] {{"인천 중구", "인천 연수구 1"}, {"인천 동구", "인천 영종구 1"},
+                {"인천 서구", "인천 제물포구 1"}, {"인천 중구", "부산 중구 1"}, {"부산 중구", "인천 제물포구 1"},
+                {"인천 중구", null}}) {
+            assertThat(matches(pair[0], pair[1])).as(pair[0] + " / " + pair[1]).isFalse();
+        }
+    }
+
     private boolean matches(String region, String address) {
         VideoPlaceService fresh = new VideoPlaceService(youtube, gemini, tmap, 50);
         found(place("중앙시장", region));

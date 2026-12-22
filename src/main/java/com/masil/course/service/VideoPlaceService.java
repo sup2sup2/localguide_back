@@ -6,6 +6,7 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -43,6 +44,11 @@ public class VideoPlaceService {
     /** 이름만으로 시/도를 알 수 있는 도시입니다. "서울", "서울시", "서울특별시"를 같은 곳으로 봅니다. */
     private static final Pattern METRO =
             Pattern.compile("(서울|부산|대구|인천|광주|대전|울산|세종)(시|특별시|광역시|특별자치시)?");
+    /** 2026년 7월에 바뀐 인천의 구입니다. AI는 옛 이름으로, TMAP은 새 이름으로 답할 수 있습니다. */
+    private static final Map<String, List<String>> INCHEON_RENAMED = Map.of(
+            "중구", List.of("중구", "제물포구", "영종구"),
+            "동구", List.of("동구", "제물포구"),
+            "서구", List.of("서구", "서해구", "검단구"));
     private final YoutubeClient youtube;
     private final GeminiClient gemini;
     private final TmapClient tmap;
@@ -156,7 +162,15 @@ public class VideoPlaceService {
                 || !(address.split(" ")[0].contains(metro.group(1)) || address.contains(parts[0])))) {
             return false;
         }
-        return district == null || (address != null && address.contains(district));
+        if (district == null) {
+            return true;
+        }
+        if (address == null) {
+            return false;
+        }
+        List<String> names = inMetro && "인천".equals(metro.group(1))
+                ? INCHEON_RENAMED.getOrDefault(district, List.of(district)) : List.of(district);
+        return names.stream().anyMatch(address::contains);
     }
 
     @AllArgsConstructor
