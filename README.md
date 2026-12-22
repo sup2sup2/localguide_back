@@ -17,7 +17,7 @@ Masil의 관광 정보·현지인 추천 조회와 회원 API를 제공하는 Sp
 | F501 댓글·좋아요 | 추천 글의 댓글·1단계 대댓글 작성·목록·삭제, 좋아요 토글과 좋아요 수 동기화 |
 | F601 가이드 모집 | 인증한 지역의 모집 글 등록·목록·상세·수정·마감·취소, 참여 신청·취소, 신청 승인(정원 확인)·거절. 승인하면 그룹 채팅방에 초대하고, 취소·탈퇴하면 연결된 채팅방에 알림 |
 | F602 참가비 결제 | 승인된 신청의 참가비를 토스페이먼츠 테스트 결제로 결제, 신청·모집 취소와 탈퇴 시 전액 환불, 응답을 받지 못한 결제·환불의 자동 마무리, 모임 3일 뒤 수수료 10%를 뺀 모의 정산(송금 없음). 가짜 토스 서버로 검증했으며 실제 토스 테스트 키로는 검증하지 않음 |
-| F701 실시간 채팅 | 1:1 문의방 생성·재사용(두 회원·모집 글당 하나), 그룹방·시스템 메시지(가이드 모집 연동용 `ChatRoomCommandService`), 메시지 이력(최신순 커서), 미읽음 수·읽음 위치, 나가기, STOMP(`/ws-stomp`) 실시간 전송·이미지/파일 첨부, 탈퇴 시 1:1 방 읽기 전용(`ChatWithdrawalService`) |
+| F701 실시간 채팅 | 1:1 문의방 생성·재사용(두 회원·모집 글당 하나), 그룹방·시스템 메시지(가이드 모집 연동용 `ChatRoomCommandService`), 메시지 이력(최신순 커서), 미읽음 수·읽음 위치, 나가기, STOMP(`/ws-stomp`) 실시간 전송·이미지/파일 첨부, 탈퇴 시 1:1 방 읽기 전용(`ChatWithdrawalService`), 최근 대화 AI 요약 |
 | F801 파일 저장 | 이미지·파일 업로드(`domainType`별 확장자, 파일당 10MB), 업로더 본인·채팅방 참여자(`CHAT`)·공개 추천 글의 사진(`LOCAL_POST`, 비회원 포함) 다운로드, 삭제 대기 표시 후 디스크·행 정리 |
 | F901 관리자 대시보드 | 관리자(`role = 'ADMIN'`) 전용 회원 목록·닉네임·인증 상태 검색, 강제 탈퇴(일반 탈퇴와 같은 정리, 관리자 계정 제외), 현지인 인증 해제, 추천 글·모집 글·댓글 숨김 토글·영구 삭제(모임 전 모집 글은 환불·취소 알림), TourAPI 동기화 이력 조회·수동 실행. API와 응답 형식은 `docs/features/admin.md` |
 | F1001-A TourAPI 최초 적재 | 전국 8개 콘텐츠 유형 목록을 `tour_spots`에 한 번 적재(실행 방법은 아래 TourAPI 항목), 실행 이력은 `tour_sync_logs`. 테스트 DB에서 약 5만 건 적재를 확인함 |
@@ -124,8 +124,9 @@ GEMINI_API_KEY=발급받은-GMS-키
   - Google AI Studio 키를 쓰려면 `GEMINI_BASE_URL=https://generativelanguage.googleapis.com`을, 모델을 바꾸려면 `GEMINI_MODEL`을 함께 설정합니다. 자동 테스트는 실제 Gemini를 부르지 않습니다.
 - **참가비 결제(F602)** — 토스페이먼츠 개발자센터의 "API 개별 연동 키" 중 테스트 키 두 개를 `TOSS_CLIENT_KEY`(`test_ck_...`)와 `TOSS_SECRET_KEY`(`test_sk_...`)에 설정합니다. 사업자 등록이나 계약 없이 가입만 하면 받을 수 있습니다. 없거나 실결제 키(`live_...`)면 주문과 승인이 `PAYMENT_UNAVAILABLE`(503)이고, 모집·신청은 그대로 됩니다. 결제위젯용 키(`test_gck_...`, `test_gsk_...`)는 주문번호 조회를 할 수 없어 쓰지 않습니다. 자동 테스트는 실제 토스를 부르지 않습니다.
 - **현지인 동네 인증(F301)** — `TMAP_APP_KEY`가 필요합니다. 없으면 `POST /api/v1/local-verifications`가 `TMAP_UNAVAILABLE`(503)이고, 인증 상태 조회는 그대로 됩니다. 실제 키로 서울 중구, 수원시 장안구, 광주 서구(`12240`), 세종 좌표가 맞는 시/군/구로 바뀌는 것을 확인했습니다. 현재 위치가 선택한 지역과 다르면 `REGION_MISMATCH`(400), 다른 기능이 쓸 `LocalVerificationQueryService.requireVerified`는 그 지역의 인증이 없거나 만료되면 `LOCAL_VERIFICATION_REQUIRED`(403)를 던집니다. 추천 글(F401)과 모집 글(F601) 등록에 연동했습니다.
-- **실시간 채팅(F701)** — 외부 키는 필요 없습니다. 서버 한 대의 메모리 브로커(simple broker)를 씁니다.
+- **실시간 채팅(F701)** — 외부 키는 필요 없습니다(대화 요약만 `GEMINI_API_KEY` 필요). 서버 한 대의 메모리 브로커(simple broker)를 씁니다.
   - REST: `GET /api/v1/chat/rooms`(내 방 목록, 최근 활동순), `POST /api/v1/chat/rooms/direct`(`targetUserId`, `recruitId` 모두 필수), `GET /api/v1/chat/rooms/{roomId}/messages?cursor=&size=`(최신순, `size` 기본 30·최대 100, 다음 페이지는 `nextCursor`), `PATCH /api/v1/chat/rooms/{roomId}/read`(`lastReadMessageId`, 앞으로만 이동), `DELETE /api/v1/chat/rooms/{roomId}/leave`. 방이 없거나 참여자가 아니면 `404 NOT_FOUND`입니다. 나가면 읽기 전용이 아닌 방(1:1·그룹)에 "{닉네임}님이 나갔습니다." 안내를 남기고 방 구독자에게만 실시간으로 보냅니다. 이 안내는 `messageType`이 `SYSTEM`으로 보이며(DB에는 `LEAVE`), 미읽음 수와 목록의 마지막 메시지에는 들어가지 않습니다. 새로 참여한 회원도 참여 전 메시지를 이력으로 봅니다.
+  - 대화 요약: `POST /api/v1/chat/rooms/{roomId}/summary`(참여자, 본문 없음). 최근 메시지 300개를 Gemini에 보내 `summary`, `decisions`, `openQuestions`를 받습니다. 유튜브 영상으로 코스 만들기와 같은 `GEMINI_API_KEY`(`GEMINI_BASE_URL`, `GEMINI_MODEL` 포함)를 쓰므로 키를 따로 받지 않아도 되고, 키가 없으면 이 API만 `CHAT_SUMMARY_UNAVAILABLE`(503)입니다. 닉네임과 파일 이름은 보내지 않지만 메시지 내용은 외부로 나갑니다. 회원마다 하루 10번, 서버 전체 하루 100번이며 영상 분석 횟수와 따로 셉니다. 자동 테스트는 실제 Gemini를 부르지 않습니다.
   - 1:1 방은 모집 글의 가이드에게만 엽니다. `recruitId`가 없으면 `400 INVALID_REQUEST`, 없는 모집 글이면 `404 NOT_FOUND`(숨김·취소된 글은 열 수 있음), `targetUserId`가 그 글의 작성자가 아니면 `403 FORBIDDEN`입니다. 전에 `recruitId` 없이 만든 방은 이력 조회와 전송이 그대로 되지만 다시 열 수는 없습니다. 상대가 나간 1:1 방에는 보낼 수 없고(`CHAT_PARTNER_LEFT`), 문의한 회원이 방을 다시 열면 둘 다 다시 참여해 보낼 수 있습니다.
   - 방 요약(`roomId`, `roomType`, `title`, `recruitId`, `readOnly`, `otherUser`, `lastMessage`, `lastMessageAt`, `lastReadMessageId`, `unreadCount`)은 목록·방 생성·읽음 응답과 실시간 갱신에 같은 모양입니다. `title`은 그룹방이면 모집 글의 현재 제목(글이 지워졌으면 방을 만들 때의 제목), 1:1 방이면 `null`입니다. 미읽음 수는 내 읽음 위치 뒤의 메시지 중 내가 보내지 않은 것(시스템 메시지 포함, 나가기 안내 제외)입니다. 탈퇴한 회원은 `senderId`·`otherUser.userId`가 `null`이고 이름은 `"탈퇴한 회원"`입니다.
   - WebSocket: `/ws-stomp`(SockJS 없음, 같은 출처만). STOMP `CONNECT`에 `Authorization: Bearer {accessToken}`을 넣습니다. 구독은 `/sub/chat/rooms/{roomId}`(참여자), `/sub/users/{userId}/chat-updates`(본인), `/user/queue/errors`(내 전송 오류)이고, 보내기는 `SEND /pub/chat/messages` 본문 `{ roomId, messageType(TEXT/IMAGE/FILE), content, fileId }`입니다. TEXT는 1~1000자, IMAGE·FILE은 먼저 `domainType=CHAT`으로 올린 내 파일의 `fileId`만 붙이고 `content`는 비웁니다.
@@ -218,9 +219,11 @@ $env:MASIL_RUN_MYSQL_TESTS = 'true'
 | `ADMIN_ACCOUNT_PROTECTED` | 409 | 관리자가 자기 계정이나 다른 관리자 계정을 강제 탈퇴 |
 | `TOUR_SYNC_UNAVAILABLE` | 409 | TourAPI 키 없음·최초 적재 전·다른 동기화 실행 중이라 수동 동기화를 시작하지 못함 |
 | `VIDEO_ANALYSIS_LIMITED` | 429 | 영상 분석 하루 횟수(회원마다 10번, 서버 전체 50번)를 넘었거나, 내 다른 분석이 진행 중이거나, 서버에서 3개를 분석하는 중 |
+| `CHAT_SUMMARY_LIMITED` | 429 | 대화 요약 하루 횟수(회원마다 10번, 서버 전체 100번)를 넘었거나, 내 다른 요약이 진행 중이거나, 서버에서 3개를 요약하는 중 |
 | `TMAP_UNAVAILABLE` | 503 | TMAP 키 없음·한도 초과·시간 초과·알 수 없는 응답 |
 | `PAYMENT_UNAVAILABLE` | 503 | 토스 테스트 키 없음·시간 초과·알 수 없는 응답. 승인 요청이었다면 결과는 서버가 나중에 확정 |
 | `VIDEO_ANALYSIS_UNAVAILABLE` | 503 | Gemini 키 없음·한도 초과·시간 초과·알 수 없는 응답, 유튜브 응답 없음 |
+| `CHAT_SUMMARY_UNAVAILABLE` | 503 | Gemini 키 없음·한도 초과·시간 초과·알 수 없는 응답·답변 거절로 대화를 요약하지 못함 |
 | `INTERNAL_ERROR` | 500 | 처리되지 않은 서버 오류 |
 
 ## 커밋 메시지

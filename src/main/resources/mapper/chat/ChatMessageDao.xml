@@ -28,6 +28,17 @@
         LIMIT #{limit}
     </select>
 
+    <!-- 첨부 파일 이름은 요약에 쓰지 않으므로 files를 읽지 않습니다. -->
+    <select id="findLatestForSummary" resultType="com.masil.chat.dto.ChatMessageRow">
+        SELECT m.message_id, m.room_id, m.sender_id, u.nickname AS sender_nickname, m.message_type, m.content,
+               m.created_at
+        FROM chat_messages m
+        LEFT JOIN users u ON u.user_id = m.sender_id
+        WHERE m.room_id = #{roomId} AND m.message_type IN ('TEXT', 'IMAGE', 'FILE')
+        ORDER BY m.message_id DESC
+        LIMIT #{limit}
+    </select>
+
     <select id="existsInRoom" resultType="boolean">
         SELECT EXISTS (SELECT 1 FROM chat_messages WHERE message_id = #{messageId} AND room_id = #{roomId})
     </select>

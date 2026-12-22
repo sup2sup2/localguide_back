@@ -18,7 +18,9 @@ import com.masil.chat.dto.ChatDirectRoomRequest;
 import com.masil.chat.dto.ChatMessagePageResponse;
 import com.masil.chat.dto.ChatReadRequest;
 import com.masil.chat.dto.ChatRoomResponse;
+import com.masil.chat.dto.ChatSummaryResponse;
 import com.masil.chat.service.ChatRoomService;
+import com.masil.chat.service.ChatSummaryService;
 import com.masil.global.web.ApiResponse;
 
 import lombok.RequiredArgsConstructor;
@@ -29,6 +31,7 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class ChatRoomController {
     private final ChatRoomService chatRoomService;
+    private final ChatSummaryService chatSummaryService;
 
     @GetMapping
     public ApiResponse<List<ChatRoomResponse>> myRooms(@AuthenticationPrincipal Jwt jwt) {
@@ -46,6 +49,11 @@ public class ChatRoomController {
                                                          @RequestParam(required = false) Long cursor,
                                                          @RequestParam(required = false) Integer size) {
         return ApiResponse.ok(chatRoomService.getMessages(userId(jwt), roomId, cursor, size));
+    }
+
+    @PostMapping("/{roomId}/summary")
+    public ApiResponse<ChatSummaryResponse> summarize(@AuthenticationPrincipal Jwt jwt, @PathVariable long roomId) {
+        return ApiResponse.ok(chatSummaryService.summarize(userId(jwt), roomId));
     }
 
     @PatchMapping("/{roomId}/read")

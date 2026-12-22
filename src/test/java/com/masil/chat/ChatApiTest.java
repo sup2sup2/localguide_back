@@ -6,6 +6,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.lang.reflect.Type;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -19,6 +21,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
@@ -59,13 +62,15 @@ import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
 import com.masil.global.security.JwtTokens;
 import com.masil.user.service.UserService;
+import com.sun.net.httpserver.HttpServer;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * 채팅 REST·STOMP와 채팅 첨부 다운로드 권한을 실제 서버·MySQL로 돌려 봅니다.
- * 테스트 DB(MASIL_DB_PORT=23306)에서만 돌립니다.
+ * 테스트 DB(MASIL_DB_PORT=23306)에서만 돌립니다. 대화 요약은 실제 AI 대신 이 클래스가 띄운 가짜 서버에 보냅니다.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties =
         "masil.auth.jwt-secret=YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXphYmNkZWY=")
@@ -76,6 +81,10 @@ import tools.jackson.databind.ObjectMapper;
 class ChatApiTest {
     private static final Path UPLOAD_DIR = createUploadDir();
     private static final long WAIT_SECONDS = 10;
+    private static final BlockingQueue<String> AI_REQUESTS = new LinkedBlockingQueue<>();
+    private static final HttpServer AI = startAi();
+    private static volatile String aiAnswer = "";
+    private static volatile Runnable whileAiAnswers = () -> { };
 
     @LocalServerPort
     int port;
@@ -114,12 +123,16 @@ class ChatApiTest {
     private final List<StompSession> stompSessions = new ArrayList<>();
 
     @DynamicPropertySource
-    static void uploadDir(DynamicPropertyRegistry registry) {
+    static void properties(DynamicPropertyRegistry registry) {
         registry.add("masil.file.upload-dir", UPLOAD_DIR::toString);
+        // .env의 실제 키와 주소보다 우선합니다.
+        registry.add("masil.gemini.api-key", () -> "test-key");
+        registry.add("masil.gemini.base-url", () -> "http://127.0.0.1:" + AI.getAddress().getPort());
     }
 
     @AfterEach
     void cleanUp() {
+        whileAiAnswers = () -> { };
         stompSessions.stream().filter(StompSession::isConnected).forEach(StompSession::disconnect);
         // 방은 회원을 지워도·모두 나가도 남으므로 먼저 지웁니다(참여자·메시지는 CASCADE).
         List<Long> ids = userIds.isEmpty() ? List.of(-1L) : userIds;
@@ -136,7 +149,8 @@ class ChatApiTest {
     }
 
     @AfterAll
-    static void removeUploadDir() throws IOException {
+    static void stopAiAndRemoveUploadDir() throws IOException {
+        AI.stop(0);
         try (var paths = Files.walk(UPLOAD_DIR)) {
             for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
                 Files.deleteIfExists(path);
@@ -247,6 +261,59 @@ class ChatApiTest {
         assertThat(rejoined.path("roomId").asString()).isEqualTo(roomId);
         // 다시 들어오기 전 메시지는 미읽음으로 세지 않습니다.
         assertThat(rejoined.path("unreadCount").asLong()).isZero();
+    }
+
+    @Test
+    void summarizesTheRoomForParticipantsWithoutSendingNicknames() throws Exception {
+        long ownerId = newUser("요약모임장");
+        long memberId = newUser("요약모임원");
+        String owner = token(ownerId);
+        long roomId = commands.createGroupRoom(newRecruit(ownerId), "요약 모임", ownerId);
+        commands.addParticipant(roomId, memberId);
+        String path = "/api/v1/chat/rooms/" + roomId + "/summary";
+        AI_REQUESTS.clear();
+
+        // 시스템 메시지와 사진만 있으면 AI를 부르지 않습니다.
+        commands.sendSystemMessage(roomId, "모임 안내");
+        insertMessage(roomId, memberId, "IMAGE", null, uploadChatFile(token(memberId), "secret-name.png"));
+        JsonNode empty = data(send("POST", path, owner, null));
+        assertThat(empty.path("summary").isNull()).isTrue();
+        assertThat(empty.path("decisions").size()).isZero();
+        assertThat(empty.path("messageCount").asInt()).isZero();
+        assertThat(AI_REQUESTS).isEmpty();
+
+        insertText(roomId, ownerId, "내일 10시 광화문이에요");
+        aiAnswer = """
+                {"summary":"참여자2님이 약속을 알렸어요.","decisions":["10시 광화문"],"openQuestions":["참여자1님은 오나요?"]}""";
+        String ownerName = nickname(ownerId);
+        JsonNode summary = data(send("POST", path, owner, null));
+        assertThat(summary.path("summary").asString()).isEqualTo(ownerName + "님이 약속을 알렸어요.");
+        assertThat(summary.path("decisions").path(0).asString()).isEqualTo("10시 광화문");
+        assertThat(summary.path("openQuestions").path(0).asString()).isEqualTo(nickname(memberId) + "님은 오나요?");
+        assertThat(summary.path("messageCount").asInt()).isEqualTo(2);
+        assertThat(summary.path("hasOlder").isBoolean()).isTrue();
+        assertThat(summary.path("hasOlder").asBoolean()).isFalse();
+        assertThat(summary.path("createdAt").asString()).matches("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}");
+        assertThat(AI_REQUESTS.poll()).contains("참여자1: [사진]", "참여자2: 내일 10시 광화문이에요")
+                .doesNotContain(ownerName, nickname(memberId), "secret-name", "모임 안내");
+
+        // 다른 참여자가 요청해도 대화가 그대로면 AI를 다시 부르지 않습니다.
+        assertThat(data(send("POST", path, token(memberId), null))).isEqualTo(summary);
+        assertThat(AI_REQUESTS).isEmpty();
+
+        assertError(send("POST", path, token(newUser("구경꾼")), null), 404, "NOT_FOUND");
+        assertError(send("POST", "/api/v1/chat/rooms/999999999999/summary", owner, null), 404, "NOT_FOUND");
+        assertError(send("POST", path, null, null), 401, "UNAUTHORIZED");
+        assertThat(AI_REQUESTS).isEmpty();
+
+        insertText(roomId, ownerId, "준비물은 없어요");
+        aiAnswer = "요약할 수 없어요";
+        assertError(send("POST", path, owner, null), 503, "CHAT_SUMMARY_UNAVAILABLE");
+
+        // 답을 기다리는 동안 방을 나가면 볼 수 없습니다.
+        aiAnswer = "{\"summary\":\"요약\",\"decisions\":[],\"openQuestions\":[]}";
+        whileAiAnswers = () -> commands.leaveGroupRoom(recruitIds.getLast(), memberId);
+        assertError(send("POST", path, token(memberId), null), 404, "NOT_FOUND");
     }
 
     /** 1:1 방은 그 모집 글의 가이드에게만 엽니다. 있는 회원과 없는 회원의 오류가 같아 회원 ID를 알아낼 수 없습니다. */
@@ -640,6 +707,11 @@ class ChatApiTest {
         return id;
     }
 
+    private String nickname(long userId) {
+        return jdbc.sql("SELECT nickname FROM users WHERE user_id = :id").param("id", userId).query(String.class)
+                .single();
+    }
+
     private String token(long userId) {
         return sessions.open(userId).getAccessToken();
     }
@@ -792,6 +864,27 @@ class ChatApiTest {
         JsonNode value = queue.poll(WAIT_SECONDS, TimeUnit.SECONDS);
         assertThat(value).as("STOMP message").isNotNull();
         return value;
+    }
+
+    /** 받은 요청 본문을 AI_REQUESTS에 모으고 aiAnswer를 Gemini 응답 모양으로 돌려줍니다. */
+    private static HttpServer startAi() {
+        try {
+            HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+            server.createContext("/", exchange -> {
+                AI_REQUESTS.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+                whileAiAnswers.run();
+                byte[] body = JsonMapper.builder().build().writeValueAsBytes(Map.of("candidates", List.of(Map.of(
+                        "finishReason", "STOP", "content", Map.of("parts", List.of(Map.of("text", aiAnswer)))))));
+                exchange.getResponseHeaders().set("Content-Type", "application/json;charset=utf-8");
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+                exchange.close();
+            });
+            server.start();
+            return server;
+        } catch (IOException ex) {
+            throw new IllegalStateException(ex);
+        }
     }
 
     private static Path createUploadDir() {
