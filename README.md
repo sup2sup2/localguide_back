@@ -112,10 +112,11 @@ GEMINI_API_KEY=발급받은-GMS-키
 - **소셜 로그인** — 카카오는 `KAKAO_CLIENT_ID`와 `KAKAO_CLIENT_SECRET`, 구글은 `GOOGLE_CLIENT_ID`와 `GOOGLE_CLIENT_SECRET`을 설정합니다. 제공자를 켜려면 무작위 32바이트 이상을 Base64로 인코딩한 `MASIL_JWT_SECRET`이 필요합니다. 기존 Vue 프록시를 쓰는 경우 제공자 콘솔에 `http://localhost:5173/login/oauth2/code/kakao` 또는 `http://localhost:5173/login/oauth2/code/google`을 등록합니다. 카카오는 콘솔에서 닉네임 동의항목을 켜야 닉네임을 받을 수 있고, 켜지 않으면 닉네임이 기본값 `마실회원`(중복이면 `마실회원#1`처럼 접미사)으로 만들어집니다. 회원·토큰 스키마, 콜백 주소, 쿠키 규칙은 로그인 담당 브랜치와 맞춰야 합니다.
 - **여행 코스(F201)** — `TMAP_APP_KEY`에 SK open API(openapi.sk.com) 앱키를 설정합니다. 없으면 장소 검색·순서 추천·경로 조회만 `TMAP_UNAVAILABLE`(503)이고, 코스 저장·조회는 그대로 됩니다.
   - `GET /api/v1/tmap/places?keyword=&page=`: 한 페이지 20건(`page` 1~200). 결과의 필드 이름은 코스 저장 요청의 `stops`와 같고, 좌표는 자동차로 들어가는 입구 기준입니다.
-  - `POST /api/v1/courses/optimize`(경유지 2~10개), `POST /api/v1/courses/route`(0~10개): `departure`, `arrival`, `departureTime`, `stops`를 코스 저장 요청과 같은 모양으로 보냅니다. 장소는 `lat`, `lng`만 씁니다.
+  - `POST /api/v1/courses/optimize`(경유지 2~10개), `POST /api/v1/courses/route`(0~10개): `departure`, `arrival`, `departureTime`, `travelMode`, `stops`를 코스 저장 요청과 같은 모양으로 보냅니다. 장소는 `lat`, `lng`만 씁니다.
+  - 이동 수단 `travelMode`는 코스마다 하나이고 `CAR`(자동차)나 `WALK`(도보)입니다. 보내지 않으면 `CAR`입니다. 도보는 TMAP 보행자 경로를 쓰고 출발 시각을 보지 않습니다. 보행자 경로는 한 번에 경유지를 5곳까지 받으므로 6곳 이상이면 두 번 나눠 부릅니다. TMAP에 도보용 순서 추천이 없어서, 도보 순서는 직선거리 합이 가장 짧은 순서로 서버가 계산합니다.
   - 순서 추천 응답은 `stopOrder`(보낸 `stops`의 0부터 시작하는 위치를 추천 순서로 나열)와 그 순서의 `route`입니다. 경로를 따로 조회하지 않아도 됩니다.
   - 경로의 `legs`는 방문 순서대로 경유지 수 + 1개이고 마지막이 도착지까지의 구간입니다. `routePolyline`은 `[경도, 위도]` 쌍이며 최대 5,000개로 솎아 줍니다. 긴 코스는 응답에 20초 가까이 걸릴 수 있습니다.
-  - 무료 한도는 하루에 순서 추천 50건, 경로 100건(경유지가 없는 경로와 장소 검색은 별도)이고 넘으면 차단됩니다. 그래서 같은 요청의 결과를 서버 메모리에 10분 보관합니다. 자동 테스트는 실제 TMAP을 부르지 않습니다.
+  - 무료 한도는 하루에 순서 추천 50건, 경로 100건(경유지가 없는 경로와 장소 검색은 별도)이고 넘으면 차단됩니다. 이 숫자는 자동차 기준입니다. 보행자 경로의 한도는 확인하지 못했으므로 SK open API 콘솔에서 확인합니다. 그래서 같은 요청의 결과를 서버 메모리에 10분 보관합니다. 자동 테스트는 실제 TMAP을 부르지 않습니다.
 - **유튜브 영상으로 코스 만들기(F201)** — `GEMINI_API_KEY`에 SSAFY GMS 키를 설정합니다. 장소를 지도에서 찾으므로 `TMAP_APP_KEY`도 필요합니다. Gemini 키가 없으면 이 API만 `VIDEO_ANALYSIS_UNAVAILABLE`(503)이고, TMAP 키가 없으면 Gemini를 부르지 않고 `TMAP_UNAVAILABLE`(503)입니다. 키에 한글이나 보이지 않는 글자가 섞여 있으면 없는 것으로 보고, 시작할 때 키 이름만 로그에 남깁니다.
   - `POST /api/v1/courses/video-places`(회원, 본문 `{"videoUrl": "https://youtu.be/..."}`): 유튜브 oEmbed로 공개 영상인지 확인한 뒤 Gemini에 영상 주소를 보내 장소 이름을 받고, TMAP에서 이름과 지역이 맞는 장소를 찾습니다. 영상을 내려받지 않고, 결과를 DB에 저장하지 않습니다.
   - 응답은 `videoId`, `title`, `places`(영상에 나온 순서, 최대 15곳)입니다. `place`는 TMAP 장소 검색 결과와 같은 모양이고, 지도에서 찾지 못했으면 `null`입니다. AI가 틀릴 수 있으므로 화면에서 사용자가 확인한 뒤 코스로 저장합니다.
@@ -191,6 +192,7 @@ $env:MASIL_RUN_MYSQL_TESTS = 'true'
 | `LOCAL_VERIFICATION_REQUIRED` | 403 | 해당 지역의 현지인 인증이 없거나 만료됨(추천 글·모집 글 등록) |
 | `PLACE_NOT_FOUND` | 404 | 없거나 비공개인 장소, 추천 글에 보낸 TourAPI `contentId`가 저장된 관광 정보에 없음 |
 | `ROUTE_NOT_FOUND` | 404 | 바다 건너처럼 자동차로 갈 수 있는 경로가 없음 |
+| `WALK_ROUTE_NOT_FOUND` | 404 | 섬이나 바다 건너처럼 걸어서 갈 수 있는 경로가 없음 |
 | `NOT_FOUND` | 404 | 존재하지 않는 경로, 없거나 볼 수 없는(공개 연결이 없는 남의) 여행 코스, 없거나 숨김 처리된 남의 추천 글·모집 글, 취소할 내 참여 신청 없음, 없거나 참여하지 않은 채팅방, 1:1 채팅방을 열 모집 글이 없거나 상대가 탈퇴함 |
 | `FILE_NOT_FOUND` | 404 | 없거나 삭제 대기이거나 다운로드 권한이 없는 파일, DB 행은 있으나 디스크에 파일이 없는 파일 |
 | `VIDEO_NOT_AVAILABLE` | 404 | 없거나 비공개이거나 AI가 분석을 거절한 유튜브 영상 |

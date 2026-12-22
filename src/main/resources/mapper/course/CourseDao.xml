@@ -3,17 +3,17 @@
 <mapper namespace="com.masil.course.dao.CourseDao">
     <sql id="selectCourse">
         SELECT course_id, user_id, title, departure_name, departure_lat, departure_lng,
-               arrival_name, arrival_lat, arrival_lng, departure_time, total_distance_m, total_duration_sec,
-               route_polyline, created_at, updated_at
+               arrival_name, arrival_lat, arrival_lng, departure_time, travel_mode, total_distance_m,
+               total_duration_sec, route_polyline, created_at, updated_at
         FROM travel_courses
     </sql>
 
     <insert id="insertCourse" useGeneratedKeys="true" keyProperty="courseId" keyColumn="course_id">
         INSERT INTO travel_courses (user_id, title, departure_name, departure_lat, departure_lng,
-                                    arrival_name, arrival_lat, arrival_lng, departure_time,
+                                    arrival_name, arrival_lat, arrival_lng, departure_time, travel_mode,
                                     total_distance_m, total_duration_sec, route_polyline)
         VALUES (#{userId}, #{title}, #{departureName}, #{departureLat}, #{departureLng},
-                #{arrivalName}, #{arrivalLat}, #{arrivalLng}, #{departureTime},
+                #{arrivalName}, #{arrivalLat}, #{arrivalLng}, #{departureTime}, #{travelMode},
                 #{totalDistanceM}, #{totalDurationSec}, #{routePolyline})
     </insert>
 
@@ -65,6 +65,7 @@
             departure_lat = #{course.departureLat}, departure_lng = #{course.departureLng},
             arrival_name = #{course.arrivalName}, arrival_lat = #{course.arrivalLat},
             arrival_lng = #{course.arrivalLng}, departure_time = #{course.departureTime},
+            travel_mode = #{course.travelMode},
             total_distance_m = #{course.totalDistanceM}, total_duration_sec = #{course.totalDurationSec},
             route_polyline = #{course.routePolyline}, updated_at = CURRENT_TIMESTAMP
         WHERE course_id = #{courseId}
@@ -82,7 +83,7 @@
     <select id="findMine" resultType="com.masil.course.dto.MyCourseResponse">
         SELECT CAST(c.course_id AS CHAR) AS course_id, c.title, c.departure_name, c.arrival_name,
                (SELECT COUNT(*) FROM course_stops s WHERE s.course_id = c.course_id) AS stop_count,
-               c.total_duration_sec, c.created_at
+               c.travel_mode, c.total_duration_sec, c.created_at
         FROM travel_courses c
         WHERE c.user_id = #{userId}
         ORDER BY c.created_at DESC, c.course_id DESC

@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -27,6 +28,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import com.masil.course.dao.CourseDao;
+import com.masil.course.domain.TravelMode;
 import com.masil.course.dto.CourseRequest;
 import com.masil.course.dto.CourseRow;
 import com.masil.course.dto.CourseStopWrite;
@@ -77,6 +79,17 @@ class CourseServiceTest {
     }
 
     @Test
+    void travelModeIsStoredAndDefaultsToCar() {
+        service.create(OWNER, request(body -> body.put("travelMode", "WALK")));
+        service.create(OWNER, request(body -> { }));
+
+        ArgumentCaptor<CourseWrite> course = ArgumentCaptor.forClass(CourseWrite.class);
+        verify(courses, times(2)).insertCourse(course.capture());
+        assertThat(course.getAllValues()).extracting(CourseWrite::getTravelMode)
+                .containsExactly(TravelMode.WALK, TravelMode.CAR);
+    }
+
+    @Test
     void createWithoutStopsOrRouteSkipsStopInsert() {
         service.create(OWNER, request(body -> {
             body.remove("stops");
@@ -104,6 +117,7 @@ class CourseServiceTest {
                 body -> body.put("arrival", Map.of("name", "바다", "lat", new BigDecimal("1e-9000000"), "lng", 129)),
                 body -> body.put("arrival", Map.of("name", "바다", "lat", new BigDecimal("0e-9000000"), "lng", 129)),
                 body -> body.put("totalDurationSec", -1),
+                body -> body.put("travelMode", "BICYCLE"),
                 body -> body.put("routePolyline", List.of(List.of(129.0))),
                 body -> body.put("stops", elevenStops()),
                 body -> body.put("stops", List.of(stop("KAKAO", "1", "다른 출처"))),

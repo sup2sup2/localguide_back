@@ -3,6 +3,8 @@ package com.masil.course.dto;
 import java.time.LocalDateTime;
 import java.util.List;
 
+import com.masil.course.domain.TravelMode;
+
 import lombok.Builder;
 import lombok.Getter;
 import tools.jackson.databind.JsonNode;
@@ -20,6 +22,7 @@ public class CourseResponse {
     private final CoursePointResponse departure;
     private final CoursePointResponse arrival;
     private final LocalDateTime departureTime;
+    private final TravelMode travelMode;
     private final int totalDistanceM;
     private final int totalDurationSec;
     private final JsonNode routePolyline;

@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.UnaryOperator;
 
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
@@ -46,6 +47,8 @@ class TmapClientTest {
     private String requestedUri;
     private String requestedKey;
     private String requestBody;
+    private final List<String> requestBodies = new ArrayList<>();
+    private UnaryOperator<String> responder = body -> response;
 
     @BeforeEach
     void startServer() throws IOException {
@@ -54,7 +57,8 @@ class TmapClientTest {
             requestedUri = exchange.getRequestURI().toString();
             requestedKey = exchange.getRequestHeaders().getFirst("appKey");
             requestBody = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-            byte[] body = response.getBytes(StandardCharsets.UTF_8);
+            requestBodies.add(requestBody);
+            byte[] body = responder.apply(requestBody).getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json;charset=utf-8");
             exchange.sendResponseHeaders(status, body.length == 0 ? -1 : body.length);
             if (body.length > 0) {
@@ -167,6 +171,94 @@ class TmapClientTest {
         assertThat(route.getRoutePolyline().length).isEqualTo(2);
     }
 
+    // ---- 도보 경로 ----
+
+    @Test
+    void walkSplitsTheRouteAtEachStop() {
+        responder = TmapClientTest::walkResponse;
+        CourseRouteResponse route = client.walk(START, END, List.of(VIA_0, VIA_1));
+
+        assertThat(requestedUri).isEqualTo("/tmap/routes/pedestrian?version=1");
+        JsonNode sent = JsonMapper.builder().build().readTree(requestBody);
+        assertThat(sent.path("startX").asString()).isEqualTo("129.0415");
+        assertThat(sent.path("endY").asString()).isEqualTo("35.1587");
+        assertThat(sent.path("passList").asString()).isEqualTo("129.1187,35.1532_129.0847,35.0517");
+
+        // 구간마다 100m·90초와 20m·15초짜리 길이 하나씩입니다.
+        assertThat(route.getLegs()).extracting("distanceM").containsExactly(120, 120, 120);
+        assertThat(route.getLegs()).extracting("durationSec").containsExactly(105, 105, 105);
+        assertThat(route.getTotalDistanceM()).isEqualTo(360);
+        assertThat(route.getTotalDurationSec()).isEqualTo(315);
+        assertThat(route.getRoutePolyline()[0]).containsExactly(129.0415, 35.1151);
+        assertThat(route.getRoutePolyline()[route.getRoutePolyline().length - 1]).containsExactly(129.1604, 35.1587);
+    }
+
+    @Test
+    void walkWithoutStopsSendsNoPassList() {
+        responder = TmapClientTest::walkResponse;
+        assertThat(client.walk(START, END, List.of()).getLegs()).hasSize(1);
+        assertThat(requestBody).doesNotContain("passList");
+    }
+
+    @Test
+    void walkWithMoreThanFiveStopsIsSplitAndJoined() {
+        responder = TmapClientTest::walkResponse;
+        List<RoutePoint> stops = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            stops.add(point("35.1" + i, "129.1" + i));
+        }
+        assertThat(client.walk(START, END, stops.subList(0, 5)).getLegs()).hasSize(6);
+        assertThat(requestBodies).hasSize(1);
+        requestBodies.clear();
+
+        CourseRouteResponse route = client.walk(START, END, stops);
+        assertThat(requestBodies).hasSize(2);
+        JsonNode first = JsonMapper.builder().build().readTree(requestBodies.get(0));
+        JsonNode second = JsonMapper.builder().build().readTree(requestBodies.get(1));
+        assertThat(first.path("passList").asString().split("_")).hasSize(5);
+        // 여섯 번째 경유지에서 끊고, 거기서 다시 출발합니다.
+        assertThat(first.path("endY").asString()).isEqualTo("35.15");
+        assertThat(second.path("startY").asString()).isEqualTo("35.15");
+        assertThat(second.path("passList").asString()).startsWith("129.16,35.16_").endsWith("_129.19,35.19");
+        assertThat(route.getLegs()).hasSize(11);
+        assertThat(route.getTotalDistanceM()).isEqualTo(11 * 120);
+    }
+
+    @Test
+    void walkDoesNotSendTheSamePlaceTwiceInARow() {
+        responder = TmapClientTest::walkResponse;
+        RoutePoint almostStart = point("35.1151003", "129.0415");
+        CourseRouteResponse route = client.walk(START, END, List.of(almostStart, VIA_0, VIA_0));
+        assertThat(JsonMapper.builder().build().readTree(requestBody).path("passList").asString())
+                .isEqualTo("129.1187,35.1532");
+        assertThat(route.getLegs()).extracting("distanceM").containsExactly(0, 120, 0, 120);
+
+        requestBodies.clear();
+        CourseRouteResponse still = client.walk(START, START, List.of());
+        assertThat(requestBodies).isEmpty();
+        assertThat(still.getLegs()).hasSize(1);
+        assertThat(still.getTotalDistanceM()).isZero();
+        assertThat(still.getRoutePolyline()).isEmpty();
+    }
+
+    @Test
+    void walkFailuresAreReported() {
+        status = 400;
+        response = """
+                { "error":{ "id":"400", "category":"tmap", "code":"3102",
+                  "message":"해당 서비스가 지원되지 않는 구간입니다.([ZeroResults]source and target ...)" }}
+                """;
+        assertCode(() -> client.walk(START, END, List.of()), ErrorCode.WALK_ROUTE_NOT_FOUND);
+        response = response.replace("3102", "1007");
+        assertCode(() -> client.walk(START, END, List.of()), ErrorCode.TMAP_UNAVAILABLE);
+        status = 200;
+        for (String broken : List.of("{}", "not json", walkResponse("{}"),
+                walkResponse("{\"passList\":\"1,1\"}").replace("\"time\":90", "\"time\":\"?\""))) {
+            response = broken;
+            assertCode(() -> client.walk(START, END, List.of(VIA_0)), ErrorCode.TMAP_UNAVAILABLE);
+        }
+    }
+
     // ---- 실패 ----
 
     @Test
@@ -230,6 +322,26 @@ class TmapClientTest {
 
     private static RoutePoint point(String lat, String lng) {
         return new RoutePoint(new BigDecimal(lat), new BigDecimal(lng));
+    }
+
+    /** 요청에 든 경유지 수만큼 구간을 나눈 도보 응답입니다. 실제처럼 안내 지점(GP)도 섞여 옵니다. */
+    private static String walkResponse(String requestBody) {
+        JsonNode sent = JsonMapper.builder().build().readTree(requestBody);
+        String passList = sent.path("passList").asString("");
+        int stops = passList.isEmpty() ? 0 : passList.split("_").length;
+        String start = "[%s,%s]".formatted(sent.path("startX").asString("0"), sent.path("startY").asString("0"));
+        String end = "[%s,%s]".formatted(sent.path("endX").asString("0"), sent.path("endY").asString("0"));
+        StringBuilder features = new StringBuilder("""
+                {"geometry":{"type":"Point","coordinates":%s},"properties":{"totalDistance":1,"pointType":"SP"}}""".formatted(start));
+        for (int leg = 0; leg <= stops; leg++) {
+            features.append("""
+                    ,{"geometry":{"type":"LineString","coordinates":[%s,[129.05,35.1]]},"properties":{"distance":100,"time":90}}
+                    ,{"geometry":{"type":"Point","coordinates":[129.05,35.1]},"properties":{"pointType":"GP"}}
+                    ,{"geometry":{"type":"LineString","coordinates":[[129.05,35.1],%s]},"properties":{"distance":20,"time":15}}
+                    ,{"geometry":{"type":"Point","coordinates":%s},"properties":{"pointType":"%s"}}
+                    """.formatted(start, end, end, leg == stops ? "EP" : "PP" + (leg + 1)));
+        }
+        return "{\"type\":\"FeatureCollection\",\"features\":[" + features + "]}";
     }
 
     /** 출발 → 첫 경유지 → (같은 자리) 둘째 경유지 → 도착. 실제 응답처럼 같은 자리 구간에는 선이 없습니다. */

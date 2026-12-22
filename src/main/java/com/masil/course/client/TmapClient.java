@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
@@ -28,6 +29,7 @@ import com.masil.course.dto.CourseRouteResponse;
 import com.masil.course.dto.RoutePoint;
 import com.masil.course.dto.TmapPlacePageResponse;
 import com.masil.course.dto.TmapPlaceResponse;
+import com.masil.course.support.StopOrder;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
 
@@ -38,7 +40,8 @@ import tools.jackson.databind.JsonNode;
 
 /**
  * TMAP 장소 검색·경로 API를 호출하고 응답을 우리 형식으로 바꿉니다.
- * 키 없음·한도 초과·시간 초과·알 수 없는 응답은 TMAP_UNAVAILABLE, 길이 없으면 ROUTE_NOT_FOUND를 던집니다.
+ * 키 없음·한도 초과·시간 초과·알 수 없는 응답은 TMAP_UNAVAILABLE, 길이 없으면 ROUTE_NOT_FOUND(도보는
+ * WALK_ROUTE_NOT_FOUND)를 던집니다.
  * 로그에는 키, 검색어, 좌표를 남기지 않습니다.
  */
 @Slf4j
@@ -46,6 +49,12 @@ import tools.jackson.databind.JsonNode;
 public class TmapClient {
     public static final int PLACE_PAGE_SIZE = 20;
     static final int MAX_LINE_POINTS = 5_000;
+    /** 도보 경로 API가 한 번에 받는 경유지 수입니다. */
+    static final int MAX_WALK_STOPS = 5;
+    /** 도보 경로 API는 이어지는 두 지점이 약 0.5m보다 가까우면 거절합니다. 넉넉히 이 거리(m) 안이면 같은 자리로 봅니다. */
+    private static final double SAME_PLACE_M = 1;
+    /** 섬처럼 걸어서 이어지지 않는 구간일 때 TMAP이 400과 함께 보내는 코드입니다. */
+    private static final String NO_WALK_ROUTE = "\"3102\"";
     private static final DateTimeFormatter ROUTE_TIME = DateTimeFormatter.ofPattern("yyyyMMddHHmm");
     private static final DateTimeFormatter POINT_TIME = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
     private static final DateTimeFormatter PREDICTION_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'+0900'");
@@ -100,6 +109,47 @@ public class TmapClient {
         }
         return call("routeSequential30", () -> parseStops(post("/routes/routeSequential30",
                 stopsBody(departureTime, departure, arrival, stops)), stops.size()).getRoute());
+    }
+
+    /** 주어진 순서대로 걸어가는 경로입니다. 경유지가 5곳을 넘으면 나눠 부르고 이어 붙입니다. */
+    public CourseRouteResponse walk(RoutePoint departure, RoutePoint arrival, List<RoutePoint> stops) {
+        List<RoutePoint> all = new ArrayList<>(stops);
+        all.addFirst(departure);
+        all.addLast(arrival);
+        // 앞 지점과 같은 자리인 곳은 보내지 않고, 그 구간을 0으로 채웁니다.
+        List<RoutePoint> points = new ArrayList<>();
+        List<Integer> samePlaces = new ArrayList<>();
+        for (int i = 0; i < all.size(); i++) {
+            if (i > 0 && StopOrder.distance(points.getLast(), all.get(i)) < SAME_PLACE_M) {
+                samePlaces.add(i - 1);
+            } else {
+                points.add(all.get(i));
+            }
+        }
+        return call("pedestrian", () -> {
+            List<CourseLegResponse> legs = new ArrayList<>();
+            List<double[]> line = new ArrayList<>();
+            for (int from = 0; from < points.size() - 1; from += MAX_WALK_STOPS + 1) {
+                List<RoutePoint> part = points.subList(from, Math.min(from + MAX_WALK_STOPS + 2, points.size()));
+                JsonNode result = postWalk(walkBody(part));
+                legs.addAll(walkLegs(result, part.size() - 1));
+                addLine(line, result);
+            }
+            samePlaces.forEach(index -> legs.add(index, new CourseLegResponse(0, 0)));
+            return new CourseRouteResponse(legs.stream().mapToInt(CourseLegResponse::getDistanceM).sum(),
+                    legs.stream().mapToInt(CourseLegResponse::getDurationSec).sum(), List.copyOf(legs), thin(line));
+        });
+    }
+
+    private JsonNode postWalk(Map<String, Object> body) {
+        try {
+            return post("/routes/pedestrian", body);
+        } catch (RestClientResponseException ex) {
+            if (ex.getResponseBodyAsString().contains(NO_WALK_ROUTE)) {
+                throw new BusinessException(ErrorCode.WALK_ROUTE_NOT_FOUND);
+            }
+            throw ex;
+        }
     }
 
     private JsonNode post(String path, Map<String, Object> body) {
@@ -166,6 +216,25 @@ public class TmapClient {
                         "lat", arrival.getLat().toPlainString()),
                 "predictionType", "arrival",
                 "predictionTime", departureTime.format(PREDICTION_TIME)));
+    }
+
+    /** 첫 점이 출발, 끝 점이 도착, 사이가 경유지입니다. 걷는 속도는 보내지 않고 TMAP의 기본값을 씁니다. */
+    private static Map<String, Object> walkBody(List<RoutePoint> points) {
+        RoutePoint start = points.getFirst();
+        RoutePoint end = points.getLast();
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("startName", "start");
+        body.put("startX", start.getLng().toPlainString());
+        body.put("startY", start.getLat().toPlainString());
+        body.put("endName", "end");
+        body.put("endX", end.getLng().toPlainString());
+        body.put("endY", end.getLat().toPlainString());
+        if (points.size() > 2) {
+            body.put("passList", points.subList(1, points.size() - 1).stream()
+                    .map(stop -> stop.getLng().toPlainString() + "," + stop.getLat().toPlainString())
+                    .collect(Collectors.joining("_")));
+        }
+        return body;
     }
 
     // ---- 응답 해석 (모르는 모양이면 IllegalStateException) ----
@@ -268,6 +337,28 @@ public class TmapClient {
         return new CourseRouteResponse(leg.getDistanceM(), leg.getDurationSec(), List.of(leg), line(result));
     }
 
+    /** 도보 응답은 길 하나하나가 선(LineString)으로 오고, 경유지에 닿으면 PP로 시작하는 지점이 나옵니다. */
+    static List<CourseLegResponse> walkLegs(JsonNode result, int legCount) {
+        List<CourseLegResponse> legs = new ArrayList<>();
+        int distance = 0;
+        int seconds = 0;
+        for (JsonNode feature : result.path("features")) {
+            JsonNode properties = feature.path("properties");
+            if (feature.path("geometry").path("type").asString("").equals("LineString")) {
+                distance += number(properties, "distance");
+                seconds += number(properties, "time");
+            } else if (properties.path("pointType").asString("").matches("PP.*|EP")) {
+                legs.add(new CourseLegResponse(distance, seconds));
+                distance = 0;
+                seconds = 0;
+            }
+        }
+        if (legs.size() != legCount) {
+            throw new IllegalStateException("unexpected walk response");
+        }
+        return legs;
+    }
+
     private static LocalDateTime time(JsonNode point, String field) {
         try {
             return LocalDateTime.parse(point.path(field).asString(""), POINT_TIME);
@@ -287,6 +378,11 @@ public class TmapClient {
     /** 구간별 선을 하나로 잇습니다. 소수 6자리(약 10cm)로 줄이고, 너무 길면 고르게 솎습니다. */
     private static double[][] line(JsonNode result) {
         List<double[]> points = new ArrayList<>();
+        addLine(points, result);
+        return thin(points);
+    }
+
+    private static void addLine(List<double[]> points, JsonNode result) {
         for (JsonNode feature : result.path("features")) {
             JsonNode geometry = feature.path("geometry");
             if (!geometry.path("type").asString("").equals("LineString")) {
@@ -299,7 +395,6 @@ public class TmapClient {
                 }
             }
         }
-        return thin(points);
     }
 
     /** 첫 점과 끝 점은 남기고 MAX_LINE_POINTS개 이하로 고르게 고릅니다. */

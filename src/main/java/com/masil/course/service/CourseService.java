@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.masil.course.dao.CourseDao;
+import com.masil.course.domain.TravelMode;
 import com.masil.course.dto.CourseIdResponse;
 import com.masil.course.dto.CoursePlaceRequest;
 import com.masil.course.dto.CoursePointResponse;
@@ -132,6 +133,7 @@ public class CourseService {
                 .arrival(new CoursePointResponse(course.getArrivalName(), course.getArrivalLat(),
                         course.getArrivalLng()))
                 .departureTime(owner ? course.getDepartureTime() : null)
+                .travelMode(course.getTravelMode())
                 .totalDistanceM(course.getTotalDistanceM())
                 .totalDurationSec(course.getTotalDurationSec())
                 .routePolyline(course.getRoutePolyline() == null ? null : json.readTree(course.getRoutePolyline()))
@@ -160,6 +162,7 @@ public class CourseService {
                 .arrivalLat(latitude(arrival.getLat()))
                 .arrivalLng(longitude(arrival.getLng()))
                 .departureTime(departureTime)
+                .travelMode(TravelMode.from(request.getTravelMode()))
                 .totalDistanceM(nonNegative(request.getTotalDistanceM(), 0))
                 .totalDurationSec(nonNegative(request.getTotalDurationSec(), 0))
                 .routePolyline(polyline(request.getRoutePolyline()))
