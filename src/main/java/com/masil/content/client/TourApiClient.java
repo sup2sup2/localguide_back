@@ -6,6 +6,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
@@ -13,16 +15,22 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 
+import com.masil.content.dto.TourApiDetail;
 import com.masil.content.dto.TourApiItem;
 import com.masil.content.dto.TourApiPage;
+import com.masil.content.dto.TourSpotUsage;
 
 import lombok.extern.slf4j.Slf4j;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.MissingNode;
 
 @Slf4j
 @Component
 public class TourApiClient {
     private static final int LIST_ATTEMPTS = 3;
+    private static final int MAX_URL_LENGTH = 500;
+    private static final int MAX_PHOTOS = 20;
+    private static final Pattern URL = Pattern.compile("(?i)(?:https?://|\\bwww\\.)[^\\s\"'<>]+");
     private final RestClient client;
     private final String key;
 
@@ -126,28 +134,62 @@ public class TourApiClient {
         return node.path(field).asString("").strip();
     }
 
+    /** 받지 못했거나 그 관광지가 TourAPI에 없으면 빈 값입니다. */
+    public Optional<TourApiDetail> detail(String contentId) {
+        return items("/detailCommon2", contentId, Map.of()).filter(items -> !items.isEmpty()).map(items -> {
+            String overview = items.getFirst().path("overview").asString("");
+            return new TourApiDetail(overview.isBlank() ? null : overview,
+                    firstUrl(items.getFirst().path("homepage").asString("")));
+        });
+    }
+
+    /** 이용시간, 쉬는 날처럼 콘텐츠 유형마다 다른 이용 정보입니다. 받지 못했으면 빈 값입니다. */
+    public Optional<TourSpotUsage> usage(String contentId, int contentTypeId) {
+        return items("/detailIntro2", contentId, Map.of("contentTypeId", contentTypeId))
+                .map(items -> TourUsageReader.read(items.isEmpty() ? MissingNode.getInstance() : items.getFirst()));
+    }
+
+    /** 대표 사진 말고 더 있는 사진의 주소입니다. 받지 못했으면 빈 값, 사진이 없으면 빈 목록입니다. */
+    public Optional<List<String>> photos(String contentId) {
+        return items("/detailImage2", contentId, Map.of("imageYN", "Y", "numOfRows", MAX_PHOTOS))
+                .map(items -> items.stream().map(item -> text(item, "originimgurl"))
+                        .filter(url -> url.matches("(?i)https?://\\S+") && url.length() <= MAX_URL_LENGTH).toList());
+    }
+
     /** contentId는 TourAPI contentId입니다. 숫자가 아니면(개발용 샘플 등) 호출하지 않습니다. */
-    public Optional<String> overview(String contentId) {
+    private Optional<List<JsonNode>> items(String path, String contentId, Map<String, Object> params) {
         if (key.isBlank() || contentId == null || !contentId.matches("[1-9]\\d{0,19}")) {
             return Optional.empty();
         }
         try {
-            JsonNode result = client.get().uri(uri -> uri.path("/detailCommon2")
-                            .queryParam("serviceKey", "{key}").queryParam("contentId", contentId)
-                            .queryParam("MobileOS", "ETC").queryParam("MobileApp", "Masil")
-                            .queryParam("_type", "json").build(Map.of("key", key)))
-                    .retrieve().body(JsonNode.class);
-            if (result == null) {
+            JsonNode result = client.get().uri(uri -> {
+                uri.path(path).queryParam("serviceKey", "{key}").queryParam("contentId", contentId)
+                        .queryParam("MobileOS", "ETC").queryParam("MobileApp", "Masil").queryParam("_type", "json");
+                params.forEach(uri::queryParam);
+                return uri.build(Map.of("key", key));
+            }).retrieve().body(JsonNode.class);
+            JsonNode response = result == null ? MissingNode.getInstance() : result.path("response");
+            String resultCode = response.path("header").path("resultCode").asString("");
+            if (!"0000".equals(resultCode)) {
+                log.warn("TourAPI {} request failed for {}: result code {}", path, contentId, resultCode);
                 return Optional.empty();
             }
-            JsonNode items = result.path("response").path("body").path("items").path("item");
-            JsonNode item = items.isArray() ? items.path(0) : items;
-            String overview = item.path("overview").asString("");
-            return overview.isBlank() ? Optional.empty() : Optional.of(overview);
+            JsonNode item = response.path("body").path("items").path("item");
+            return Optional.of(item.isArray() ? List.copyOf(item.values()) : item.isObject() ? List.of(item) : List.of());
         } catch (RestClientException ex) {
             // The exception message can contain the request URL with the service key, so log only the type.
-            log.warn("TourAPI overview request failed for {} ({})", contentId, ex.getClass().getSimpleName());
+            log.warn("TourAPI {} request failed for {} ({})", path, contentId, ex.getClass().getSimpleName());
             return Optional.empty();
         }
+    }
+
+    /** 홈페이지는 {@code <a href="...">} 모양의 HTML로 옵니다. 첫 주소만 꺼내고, 없거나 너무 길면 빈 문자열입니다. */
+    static String firstUrl(String html) {
+        Matcher matcher = URL.matcher(html.replace("&amp;", "&"));
+        if (!matcher.find()) {
+            return "";
+        }
+        String url = matcher.group().toLowerCase().startsWith("www.") ? "http://" + matcher.group() : matcher.group();
+        return url.length() <= MAX_URL_LENGTH ? url : "";
     }
 }

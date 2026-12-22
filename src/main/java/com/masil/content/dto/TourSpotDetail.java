@@ -20,7 +20,14 @@ public class TourSpotDetail {
     private BigDecimal mapx;
     private BigDecimal mapy;
     private String firstImage;
+    /** 추가 사진 주소 배열(JSON)입니다. TourAPI에서 아직 받지 않았으면 null입니다. */
+    private String photos;
     private String overview;
+    /** AI가 정리한 소개(JSON)입니다. 아직 만들지 않았으면 null입니다. */
+    private String aiGuide;
+    /** 이용 정보(JSON)입니다. TourAPI에서 아직 받지 않았으면 null입니다. */
+    private String usageInfo;
     private String tel;
+    /** TourAPI에서 아직 받지 않았으면 null, 받았는데 없으면 빈 문자열입니다. */
     private String homepage;
 }

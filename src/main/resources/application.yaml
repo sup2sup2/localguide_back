@@ -47,6 +47,11 @@ masil:
     api-key: ${GEMINI_API_KEY:}
     base-url: ${GEMINI_BASE_URL:https://gms.ssafy.io/gmsapi/generativelanguage.googleapis.com}
     model: ${GEMINI_MODEL:gemini-3.6-flash}
+  claude:
+    # Writes the place intros (F1001-A). Video analysis and chat summaries use Gemini above.
+    api-key: ${CLAUDE_API_KEY:}
+    base-url: ${CLAUDE_BASE_URL:https://api.anthropic.com}
+    model: ${CLAUDE_MODEL:claude-sonnet-5-5}
   toss:
     # Test keys only (test_...). Live keys are refused by TossPaymentsClient.
     client-key: ${TOSS_CLIENT_KEY:}

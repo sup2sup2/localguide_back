@@ -18,6 +18,7 @@ import org.springframework.test.context.ActiveProfiles;
 import com.masil.content.dao.RegionDao;
 import com.masil.content.dao.TourSpotDao;
 import com.masil.content.dao.TourSyncLogDao;
+import com.masil.content.dto.TourSpotCache;
 import com.masil.content.dto.TourSpotUpsert;
 import com.masil.content.dto.TourSyncLogStart;
 
@@ -63,7 +64,8 @@ class TourInitialLoadMapperTest {
         String b = PREFIX + "b";
         tourSpots.upsertSpots(List.of(spot(a, "첫 제목", "20261201000000"), spot(b, "B", "20261201000000")));
         assertThat(tourSpots.findExistingContentIds(List.of(a, b, PREFIX + "none"))).containsExactlyInAnyOrder(a, b);
-        jdbc.sql("UPDATE tour_spots SET overview = '캐시', show_flag = 0 WHERE content_id IN (:ids)")
+        jdbc.sql("UPDATE tour_spots SET overview = '캐시', homepage = '', ai_guide = '{}', "
+                + "usage_info = '{}', photos = '[]', show_flag = 0 WHERE content_id IN (:ids)")
                 .param("ids", List.of(a, b)).update();
 
         // a는 원본이 바뀌었고 b는 그대로입니다.
@@ -73,12 +75,69 @@ class TourInitialLoadMapperTest {
         var rowB = row(b);
         assertThat(rowA.get("title")).isEqualTo("바뀐 제목");
         assertThat(rowA.get("overview")).isNull();
+        assertThat(rowA.get("homepage")).isNull();
+        assertThat(rowA.get("ai_guide")).isNull();
+        assertThat(rowA.get("usage_info")).isNull();
+        assertThat(rowA.get("photos")).isNull();
         assertThat(rowA.get("modified_at")).isEqualTo(LocalDateTime.of(2026, 12, 14, 17, 46, 53));
         assertThat(((Number) rowA.get("show_flag")).intValue()).isEqualTo(1);
         assertThat(rowB.get("overview")).isEqualTo("캐시");
+        assertThat(rowB.get("homepage")).isEqualTo("");
+        assertThat(rowB.get("ai_guide")).hasToString("{}");
+        assertThat(rowB.get("usage_info")).hasToString("{}");
+        assertThat(rowB.get("photos")).hasToString("[]");
         assertThat(((Number) rowB.get("show_flag")).intValue()).isEqualTo(1);
         assertThat(jdbc.sql("SELECT COUNT(*) FROM tour_spots WHERE content_id LIKE :prefix")
                 .param("prefix", PREFIX + "%").query(Long.class).single()).isEqualTo(2L);
+    }
+
+    @Test
+    void fillsOnlyEmptyDetailsAndSavesTheGuideOfTheSameOverview() {
+        String a = PREFIX + "a";
+        tourSpots.upsertSpots(List.of(spot(a, "A", "20261201000000")));
+        long spotId = ((Number) row(a).get("spot_id")).longValue();
+
+        tourSpots.updateDetailIfEmpty(spotId, new TourSpotCache("설명", "", null, "[\"https://a.kr/1.jpg\"]"));
+        tourSpots.updateDetailIfEmpty(spotId, new TourSpotCache("다른 설명", "https://example.com",
+                "{\"items\":[]}", "[]"));
+        var detail = tourSpots.findVisibleDetail(spotId).orElseThrow();
+        assertThat(detail.getOverview()).isEqualTo("설명");
+        assertThat(detail.getHomepage()).isEmpty();
+        assertThat(detail.getUsageInfo()).isEqualTo("{\"items\": []}");
+        assertThat(detail.getPhotos()).isEqualTo("[\"https://a.kr/1.jpg\"]");
+        assertThat(detail.getAiGuide()).isNull();
+
+        // 만드는 동안 원본 설명이 바뀌었으면 저장하지 않습니다.
+        tourSpots.updateAiGuide(spotId, "옛 설명", "{\"headline\":\"옛 소개\"}");
+        assertThat(tourSpots.findVisibleDetail(spotId).orElseThrow().getAiGuide()).isNull();
+        tourSpots.updateAiGuide(spotId, "설명", "{\"headline\":\"소개\"}");
+        assertThat(tourSpots.findVisibleDetail(spotId).orElseThrow().getAiGuide()).contains("소개");
+    }
+
+    @Test
+    void findsNearbyPlacesOfTheTypeFromTheClosest() {
+        // 다른 관광지가 없는 바다 위에서 확인합니다.
+        BigDecimal mapx = new BigDecimal("131.5000000");
+        BigDecimal mapy = new BigDecimal("36.0000000");
+        tourSpots.upsertSpots(List.of(nearby("here", 12, "36.0000000", "a.jpg"), nearby("far", 12, "36.0800000", "a.jpg"),
+                nearby("close", 14, "36.0100000", "a.jpg"), nearby("food", 39, "36.0010000", "a.jpg"),
+                nearby("no-photo", 12, "36.0020000", null), nearby("hidden", 12, "36.0030000", "a.jpg"),
+                nearby("too-far", 12, "36.1000000", "a.jpg"),
+                nearby("동네도서관", 14, "36.0040000", "a.jpg")));
+        tourSpots.hideSpots(List.of(PREFIX + "hidden"));
+        long here = ((Number) row(PREFIX + "here").get("spot_id")).longValue();
+
+        var found = tourSpots.findNearby(here, mapx, mapy, List.of(12, 14), 5);
+        assertThat(found).extracting("title").containsExactly("close", "far");
+        assertThat(found.getFirst().getDistance()).isBetween(1_100, 1_125);
+        assertThat(tourSpots.findNearby(here, mapx, mapy, List.of(12, 14), 1)).hasSize(1);
+        assertThat(tourSpots.findNearby(here, mapx, mapy, List.of(39), 5)).extracting("title").containsExactly("food");
+    }
+
+    private static TourSpotUpsert nearby(String name, int type, String mapy, String image) {
+        return TourSpotUpsert.builder().contentId(PREFIX + name).contentTypeId(type).regionCode("11620").title(name)
+                .mapx(new BigDecimal("131.5000000")).mapy(new BigDecimal(mapy)).firstImage(image)
+                .modifiedTime("20261201000000").modifiedAt(LocalDateTime.of(2026, 12, 1, 0, 0)).build();
     }
 
     @Test
@@ -139,7 +198,8 @@ class TourInitialLoadMapperTest {
     }
 
     private java.util.Map<String, Object> row(String contentId) {
-        return jdbc.sql("SELECT title, overview, modified_at, show_flag FROM tour_spots WHERE content_id = :id")
+        return jdbc.sql("SELECT spot_id, title, overview, homepage, ai_guide, usage_info, photos, modified_at, "
+                        + "show_flag FROM tour_spots WHERE content_id = :id")
                 .param("id", contentId).query().singleRow();
     }
 

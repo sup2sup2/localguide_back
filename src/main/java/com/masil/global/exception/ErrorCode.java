@@ -56,6 +56,7 @@ public enum ErrorCode {
     PAYMENT_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "PAYMENT_UNAVAILABLE", "결제 서비스를 지금 사용할 수 없습니다. 이미 결제했다면 잠시 후 결제 내역을 확인해 주세요."),
     VIDEO_ANALYSIS_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "VIDEO_ANALYSIS_UNAVAILABLE", "영상 분석을 지금 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."),
     CHAT_SUMMARY_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "CHAT_SUMMARY_UNAVAILABLE", "대화 요약을 지금 사용할 수 없습니다. 잠시 후 다시 시도해 주세요."),
+    PLACE_GUIDE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "PLACE_GUIDE_UNAVAILABLE", "AI 소개를 지금 만들 수 없습니다. 잠시 후 다시 시도해 주세요."),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "서버 오류가 발생했습니다.");
 
     private final HttpStatus status;

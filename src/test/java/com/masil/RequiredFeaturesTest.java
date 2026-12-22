@@ -123,6 +123,8 @@ class RequiredFeaturesTest {
             assertError(get("/api/v1/regions/sigungu?sidoCode=98"), 400, "INVALID_REQUEST");
 
             assertError(get("/api/v1/tour-spots/-1003"), 404, "PLACE_NOT_FOUND");
+            // AI 소개는 회원만 봅니다.
+            assertError(get("/api/v1/tour-spots/-1/guide"), 401, "UNAUTHORIZED");
             assertError(get("/api/v1/contents/unknown-route"), 401, "UNAUTHORIZED");
             assertError(send("POST", "/api/v1/contents", null, null, null, null), 401, "UNAUTHORIZED");
             var sample = data(get("/api/v1/tour-spots/-1"));

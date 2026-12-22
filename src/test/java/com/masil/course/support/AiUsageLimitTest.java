@@ -6,9 +6,9 @@ import java.time.LocalDate;
 
 import org.junit.jupiter.api.Test;
 
-class VideoAnalysisLimitTest {
+class AiUsageLimitTest {
     private LocalDate today = LocalDate.of(2026, 12, 22);
-    private final VideoAnalysisLimit limit = new VideoAnalysisLimit(2, 4, 2, () -> today);
+    private final AiUsageLimit limit = new AiUsageLimit(2, 4, 2, 1, () -> today);
 
     @Test
     void countsRequestsSentToTheAiPerUserAndDay() {
@@ -20,6 +20,20 @@ class VideoAnalysisLimitTest {
 
         today = today.plusDays(1);
         analyze(1, true);
+    }
+
+    @Test
+    void oneUserCanRunSeveralAtOnceWhenAllowed() {
+        AiUsageLimit several = new AiUsageLimit(3, 10, 4, 2, () -> today);
+        assertThat(several.tryStart(1)).isTrue();
+        assertThat(several.tryStart(1)).isTrue();
+        assertThat(several.tryStart(1)).isFalse();
+        several.finish(1, true);
+        // 끝난 1번과 진행 중인 1번을 합쳐 셉니다.
+        assertThat(several.tryStart(1)).isTrue();
+        several.finish(1, true);
+        assertThat(several.tryStart(1)).isFalse();
+        assertThat(several.tryStart(2)).isTrue();
     }
 
     @Test

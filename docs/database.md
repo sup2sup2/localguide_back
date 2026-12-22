@@ -104,8 +104,11 @@ ERD는 테이블과 외래 키 관계를 요약합니다. 가입 동의 시각, 
 | `addr1` / `addr2` | `VARCHAR(255)` | `NULL` | 기본 주소 / 상세 주소 |
 | `mapx` / `mapy` | `DECIMAL(11,7)` / `DECIMAL(10,7)` | `NULL` | WGS84 경도 / 위도 |
 | `first_image` | `VARCHAR(500)` | `NULL` | 대표 이미지 URL |
+| `photos` | `JSON` | `NULL` | 추가 사진 URL 배열, 최대 20장. 상세 화면 진입 시 조회 후 캐시하고 없는 곳은 빈 배열. V18에서 추가 |
 | `overview` | `TEXT` | `NULL` | 상세 설명 (상세 화면 진입 시 조회 후 DB 캐시) |
-| `tel` / `homepage` | `VARCHAR(100)` / `VARCHAR(500)` | `NULL` | 전화번호 / 홈페이지 |
+| `ai_guide` | `JSON` | `NULL` | 상세 설명과 이용 정보를 AI가 정리한 소개 (`headline`, `highlights`, `recommendedFor`). 회원이 처음 요약할 때 만들고, 원본 수정시각이 바뀌면 비움. V17에서 추가 |
+| `usage_info` | `JSON` | `NULL` | 유형마다 다른 이용 정보 (`startDate`, `endDate`, `items[{label, value}]`). 상세 화면 진입 시 조회 후 캐시하고, 원본 수정시각이 바뀌면 `photos`와 함께 비움. V18에서 추가 |
+| `tel` / `homepage` | `VARCHAR(100)` / `VARCHAR(500)` | `NULL` | 전화번호 / 홈페이지 주소 (상세 설명과 함께 조회 후 캐시. 없는 곳은 빈 문자열) |
 | `show_flag` | `TINYINT` | `NOT NULL, DEFAULT 1` | TourAPI 표출 여부 (`1`=표출, `0`=비노출) |
 | `modified_time` | `VARCHAR(14)` | `NULL` | TourAPI 원본 수정시각 |
 | `modified_at` | `DATETIME` | `NULL` | 원본을 날짜·시간으로 변환한 최신순 정렬 기준 |

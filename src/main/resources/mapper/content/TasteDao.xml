@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.masil.content.dao.TasteDao">
+    <select id="findLikedPlaces" resultType="com.masil.content.dto.SavedPlace">
+        SELECT p.place_source AS source_type, p.external_place_id, COALESCE(p.place_name, p.title) AS name,
+               p.address, p.lat, p.lng, p.content_type_id, p.region_code, CONCAT_WS(' ', p.title, p.content) AS text
+        FROM likes l
+        JOIN local_posts p ON p.post_id = l.post_id
+        WHERE l.user_id = #{userId} AND p.is_hidden = 0
+        ORDER BY l.created_at DESC, p.post_id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="findCoursePlaces" resultType="com.masil.content.dto.SavedPlace">
+        SELECT s.source_type, s.external_place_id, s.place_name AS name, s.address, s.lat, s.lng
+        FROM travel_courses c
+        JOIN course_stops s ON s.course_id = c.course_id
+        WHERE c.user_id = #{userId}
+        ORDER BY c.updated_at DESC, s.stop_id
+        LIMIT #{limit}
+    </select>
+
+    <select id="findByContentIds" resultType="com.masil.content.dto.TasteSpot">
+        SELECT content_id, content_type_id, region_code, title, mapx, mapy, overview
+        FROM tour_spots
+        WHERE content_id IN
+        <foreach collection="contentIds" item="contentId" open="(" separator="," close=")">#{contentId}</foreach>
+    </select>
+
+    <!-- 큰 장소는 좌표가 서로 1km쯤 떨어져 있기도 합니다. 위도 0.0135도와 경도 0.017도는 우리나라에서 약 1.5km입니다. -->
+    <select id="findByNameAndPlace" resultType="com.masil.content.dto.TasteSpot">
+        SELECT content_id, content_type_id, region_code, title, mapx, mapy, overview
+        FROM tour_spots
+        WHERE show_flag = 1 AND region_code IN
+        <foreach collection="regionCodes" item="regionCode" open="(" separator="," close=")">#{regionCode}</foreach>
+          AND
+        <foreach collection="places" item="p" open="(" separator=" OR " close=")">
+            (mapy BETWEEN #{p.lat} - 0.0135 AND #{p.lat} + 0.0135
+             AND mapx BETWEEN #{p.lng} - 0.017 AND #{p.lng} + 0.017
+             AND INSTR(REPLACE(title, ' ', ''), REPLACE(#{p.name}, ' ', '')) > 0)
+        </foreach>
+    </select>
+</mapper>
