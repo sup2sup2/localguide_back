@@ -1,5 +1,6 @@
 package com.masil.content.dto;
 
+import java.text.Normalizer;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -37,6 +38,10 @@ public class ContentSearchCondition {
         sidoCode = clean(sidoCode);
         sigunguCode = clean(sigunguCode);
         keyword = clean(keyword);
+        if (keyword != null) {
+            // 맥에서 복사한 글자(NFD)는 DB에 완성된 글자로 들어 있는 이름과 맞지 않습니다.
+            keyword = Normalizer.normalize(keyword, Normalizer.Form.NFC);
+        }
         if (!SOURCES.contains(source) || !SORTS.contains(sort) || page < 1 || page > MAX_PAGE
                 || (size != null && size != PAGE_SIZE)
                 || (contentTypeId != null && !CONTENT_TYPES.contains(contentTypeId))

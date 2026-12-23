@@ -17,6 +17,15 @@
         VALUES (#{syncType}, #{targetDate}, 'RUNNING', CURRENT_TIMESTAMP)
     </insert>
 
+    <select id="findLastId" resultType="long">
+        SELECT COALESCE(MAX(sync_id), 0) FROM tour_sync_logs
+    </select>
+
+    <update id="failUnfinished">
+        UPDATE tour_sync_logs SET status = 'FAILED', error_message = #{errorMessage}
+        WHERE status = 'RUNNING' AND sync_id &lt;= #{lastId}
+    </update>
+
     <update id="finish">
         UPDATE tour_sync_logs
         SET status = #{status}, inserted_count = #{insertedCount}, updated_count = #{updatedCount},

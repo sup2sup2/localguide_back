@@ -135,6 +135,44 @@ class TourSyncServiceTest {
         assertThat(service.sync(TourSyncService.SCHEDULED, TODAY)).isPresent();
     }
 
+    /** 두 번째 페이지가 비어 오면 일부만 받은 것입니다. 빈 페이지의 전체 건수는 0으로 올 수도 있습니다. */
+    @Test
+    void anEmptyPageBeforeTheEndIsAFailure() {
+        when(tourApi.syncList("20261221", true, 1, SIZE)).thenReturn(new TourApiPage(3, List.of(
+                item("a", "12", "11", "1"), item("b", "12", "11", "1"))));
+        for (int total : new int[] {0, 3}) {
+            when(tourApi.syncList("20261221", true, 2, SIZE)).thenReturn(new TourApiPage(total, List.of()));
+            assertThatThrownBy(() -> service.sync(TourSyncService.SCHEDULED, TODAY))
+                    .isInstanceOf(IllegalStateException.class).hasMessageContaining("3건 중 2건만");
+        }
+        when(tourApi.syncList("20261221", true, 1, SIZE)).thenReturn(new TourApiPage(3, List.of()));
+        assertThatThrownBy(() -> service.sync(TourSyncService.SCHEDULED, TODAY))
+                .hasMessageContaining("3건 중 0건만");
+        verify(syncLogDao, times(3)).finish(eq(7L), eq("FAILED"), anyInt(), anyInt(), anyInt(), any());
+        verify(syncLogDao, never()).finish(anyLong(), eq("SUCCESS"), anyInt(), anyInt(), anyInt(), any());
+    }
+
+    /** 받는 사이 원본이 다시 수정돼 그날 목록이 줄거나 늘어난 것은 실패가 아닙니다. */
+    @Test
+    void aListThatChangesWhileItIsReadIsNotAFailure() {
+        when(tourApi.syncList("20261221", true, 1, SIZE))
+                .thenReturn(new TourApiPage(3, List.of(item("a", "12", "11", "1"), item("b", "12", "11", "1"))))
+                .thenReturn(new TourApiPage(2, List.of(item("a", "12", "11", "1"), item("b", "12", "11", "1"))));
+        assertThat(service.sync(TourSyncService.SCHEDULED, TODAY)).isPresent();
+
+        when(tourApi.syncList("20261221", false, 1, SIZE)).thenReturn(
+                new TourApiPage(3, List.of(item("c", "12", "11", "0"), item("d", "12", "11", "0"))));
+        when(tourApi.syncList("20261221", false, 2, SIZE)).thenReturn(new TourApiPage(2, List.of()));
+        assertThat(service.sync(TourSyncService.SCHEDULED, TODAY)).isPresent();
+
+        when(tourApi.syncList("20261221", false, 2, SIZE)).thenReturn(
+                new TourApiPage(4, List.of(item("e", "12", "11", "0"))));
+        when(tourApi.syncList("20261221", false, 3, SIZE)).thenReturn(
+                new TourApiPage(4, List.of(item("f", "12", "11", "0"))));
+        assertThat(service.sync(TourSyncService.SCHEDULED, TODAY)).isPresent();
+        verify(syncLogDao, times(3)).finish(eq(7L), eq("SUCCESS"), anyInt(), anyInt(), anyInt(), any());
+    }
+
     @Test
     void refusesToRunTwiceAtTheSameTime() {
         when(tourApi.syncList("20261221", true, 1, SIZE)).thenAnswer(invocation -> {

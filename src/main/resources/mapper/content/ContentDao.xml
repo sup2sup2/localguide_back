@@ -1,44 +1,85 @@
 <?xml version="1.0" encoding="UTF-8" ?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.masil.content.dao.ContentDao">
-    <!-- 공개된 관광 정보(show_flag = 1)와 추천 글(is_hidden = 0)을 같은 열로 맞춥니다. -->
-    <sql id="publicContents">
-        SELECT 'TOUR' AS source, s.spot_id AS id, s.title, s.region_code, r.sido_code,
-               CONCAT_WS(' ', r.sido_name, r.sigungu_name) AS region_name, s.content_type_id,
-               s.addr1 AS address, s.first_image AS thumbnail_url, s.modified_at AS sort_at,
-               NULL AS like_count
+    <!--
+        통합 목록은 관광 정보(tour_spots s, show_flag = 1)와 추천 글(local_posts p, is_hidden = 0) 두 표를 이어 만듭니다.
+        두 표를 모두 이은 뒤 정렬하면 느리므로, 표마다 조건을 걸어 정렬하고 이 쪽까지 필요한 만큼만 자른 다음 이어서 다시
+        정렬합니다. 그래서 표 안의 정렬(tourOrder, localOrder)은 전체 정렬(contentOrder)과 순서가 같아야 합니다.
+        source를 고르면 다른 표는 읽지 않습니다.
+    -->
+
+    <!-- ${table}은 표의 별칭, ${address}는 주소 칸입니다. 고정된 이름만 넣습니다. -->
+    <sql id="filters">
+        <choose>
+            <when test="sigunguCode != null">AND ${table}.region_code = #{sigunguCode}</when>
+            <when test="sidoCode != null">
+                AND ${table}.region_code IN (SELECT region_code FROM regions WHERE sido_code = #{sidoCode})
+            </when>
+        </choose>
+        <if test="contentTypeId != null">AND ${table}.content_type_id = #{contentTypeId}</if>
+        <if test="keywordPattern != null">
+            AND (${table}.title LIKE #{keywordPattern} ESCAPE '!' OR ${table}.${address} LIKE #{keywordPattern} ESCAPE '!')
+        </if>
+    </sql>
+
+    <sql id="tourFilters">
         FROM tour_spots s
-        JOIN regions r ON r.region_code = s.region_code
         WHERE s.show_flag = 1
-        UNION ALL
-        SELECT 'LOCAL', p.post_id, p.title, p.region_code, r.sido_code,
-               CONCAT_WS(' ', r.sido_name, r.sigungu_name), p.content_type_id,
-               p.address, NULL, p.created_at,
-               p.like_count
+        <include refid="filters"><property name="table" value="s"/><property name="address" value="addr1"/></include>
+    </sql>
+
+    <sql id="localFilters">
         FROM local_posts p
-        JOIN regions r ON r.region_code = p.region_code
         WHERE p.is_hidden = 0
+        <include refid="filters"><property name="table" value="p"/><property name="address" value="address"/></include>
     </sql>
 
-    <sql id="filteredContents">
-        FROM (<include refid="publicContents"/>) AS c
-        <where>
-            <if test="source != 'ALL'">c.source = #{source}</if>
-            <choose>
-                <when test="sigunguCode != null">AND c.region_code = #{sigunguCode}</when>
-                <when test="sidoCode != null">AND c.sido_code = #{sidoCode}</when>
-            </choose>
-            <if test="contentTypeId != null">AND c.content_type_id = #{contentTypeId}</if>
-            <if test="keywordPattern != null">
-                AND (c.title LIKE #{keywordPattern} ESCAPE '!' OR c.address LIKE #{keywordPattern} ESCAPE '!')
-            </if>
-        </where>
+    <!-- 'LOCAL' < 'TOUR'이므로 현지인 추천이 먼저 옵니다. 관광 정보의 좋아요 수는 0으로 비교합니다. -->
+    <sql id="contentOrder">
+        <choose>
+            <when test="sort == 'title'">
+                ORDER BY c.title COLLATE utf8mb4_0900_ai_ci ASC, c.source ASC, c.id ASC
+            </when>
+            <when test="sort == 'likes'">
+                ORDER BY c.source ASC, COALESCE(c.like_count, 0) DESC, c.sort_at IS NULL, c.sort_at DESC, c.id DESC
+            </when>
+            <otherwise>
+                ORDER BY c.sort_at IS NULL, c.sort_at DESC, c.source ASC, c.id DESC
+            </otherwise>
+        </choose>
     </sql>
 
-    <!-- 추천 글의 대표 사진(첫 사진)과 댓글 수는 목록 결과에만 붙입니다. 댓글 수는 비회원에게 보이는 댓글과 대댓글입니다. -->
+    <!-- 내림차순에서 NULL은 마지막에 옵니다. 목록 인덱스를 거꾸로 읽도록 IS NULL을 따로 쓰지 않습니다. -->
+    <sql id="tourOrder">
+        <choose>
+            <when test="sort == 'title'">ORDER BY s.title COLLATE utf8mb4_0900_ai_ci ASC, s.spot_id ASC</when>
+            <otherwise>ORDER BY s.modified_at DESC, s.spot_id DESC</otherwise>
+        </choose>
+    </sql>
+
+    <sql id="localOrder">
+        <choose>
+            <when test="sort == 'title'">ORDER BY p.title COLLATE utf8mb4_0900_ai_ci ASC, p.post_id ASC</when>
+            <when test="sort == 'likes'">ORDER BY p.like_count DESC, p.created_at DESC, p.post_id DESC</when>
+            <otherwise>ORDER BY p.created_at DESC, p.post_id DESC</otherwise>
+        </choose>
+    </sql>
+
+    <!--
+        거의 모든 행이 공개라, 표를 끝까지 봐야 할 때는 목록 인덱스로 행을 하나씩 찾아가는 것보다 표를 차례로 읽는 편이
+        3배쯤 빠릅니다. DB는 공개 행을 절반으로 어림잡아 인덱스를 고르므로 힌트로 막습니다.
+    -->
+    <sql id="scanTour">/*+ NO_INDEX(s idx_tour_spots_list) */</sql>
+    <sql id="scanLocal">/*+ NO_INDEX(p idx_local_posts_list) */</sql>
+
+    <!--
+        지역 이름과 추천 글의 대표 사진(첫 사진), 댓글 수는 이 쪽의 결과에만 붙입니다.
+        댓글 수는 비회원에게 보이는 댓글과 대댓글입니다.
+    -->
     <select id="findContents" resultType="com.masil.content.dto.ContentItem">
-        SELECT c.source, CAST(c.id AS CHAR) AS id, c.title, c.region_code, c.region_name, c.content_type_id,
-               c.address,
+        <bind name="end" value="offset + size"/>
+        SELECT c.source, CAST(c.id AS CHAR) AS id, c.title, c.region_code,
+               CONCAT_WS(' ', r.sido_name, r.sigungu_name) AS region_name, c.content_type_id, c.address,
                CASE WHEN c.source = 'LOCAL' THEN (
                    SELECT CONCAT('/api/v1/files/', i.file_id, '/download')
                    FROM local_post_images i
@@ -53,24 +94,46 @@
                    LEFT JOIN comments parent ON parent.comment_id = m.parent_comment_id
                    WHERE m.post_id = c.id AND m.is_hidden = 0 AND COALESCE(parent.is_hidden, 0) = 0
                ) END AS comment_count
-        <include refid="filteredContents"/>
-        <choose>
-            <when test="sort == 'title'">
-                ORDER BY c.title COLLATE utf8mb4_0900_ai_ci ASC, c.source ASC, c.id ASC
-            </when>
-            <when test="sort == 'likes'">
-                <!-- 'LOCAL' < 'TOUR'이므로 현지인 추천이 먼저 옵니다. 관광 정보의 좋아요 수는 0으로 비교합니다. -->
-                ORDER BY c.source ASC, COALESCE(c.like_count, 0) DESC, c.sort_at IS NULL, c.sort_at DESC, c.id DESC
-            </when>
-            <otherwise>
-                ORDER BY c.sort_at IS NULL, c.sort_at DESC, c.source ASC, c.id DESC
-            </otherwise>
-        </choose>
-        LIMIT #{size} OFFSET #{offset}
+        FROM (
+            SELECT c.*
+            FROM (
+                <if test="source != 'LOCAL'">
+                    (SELECT <if test="sort == 'title' or keywordPattern != null"><include refid="scanTour"/></if>
+                            'TOUR' AS source, s.spot_id AS id, s.title, s.region_code, s.content_type_id,
+                            s.addr1 AS address, s.first_image AS thumbnail_url, s.modified_at AS sort_at,
+                            NULL AS like_count
+                     <include refid="tourFilters"/>
+                     <include refid="tourOrder"/>
+                     LIMIT #{end})
+                </if>
+                <if test="source == 'ALL'">UNION ALL</if>
+                <if test="source != 'TOUR'">
+                    (SELECT <if test="sort != 'latest' or keywordPattern != null"><include refid="scanLocal"/></if>
+                            'LOCAL' AS source, p.post_id AS id, p.title, p.region_code, p.content_type_id,
+                            p.address, NULL AS thumbnail_url, p.created_at AS sort_at,
+                            p.like_count
+                     <include refid="localFilters"/>
+                     <include refid="localOrder"/>
+                     LIMIT #{end})
+                </if>
+            ) AS c
+            <include refid="contentOrder"/>
+            LIMIT #{size} OFFSET #{offset}
+        ) AS c
+        JOIN regions r ON r.region_code = c.region_code
+        <include refid="contentOrder"/>
     </select>
 
     <select id="countContents" resultType="long">
-        SELECT COUNT(*)
-        <include refid="filteredContents"/>
+        SELECT
+        <if test="source != 'LOCAL'">
+            (SELECT <if test="keywordPattern != null"><include refid="scanTour"/></if> COUNT(*)
+             <include refid="tourFilters"/>)
+        </if>
+        <if test="source == 'ALL'">+</if>
+        <if test="source != 'TOUR'">
+            (SELECT <if test="keywordPattern != null"><include refid="scanLocal"/></if> COUNT(*)
+             <include refid="localFilters"/>)
+        </if>
     </select>
 </mapper>
