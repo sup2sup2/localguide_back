@@ -134,8 +134,9 @@ public class ChatRoomService {
     /**
      * 마지막으로 읽은 메시지 위치를 앞으로만 옮깁니다. 이 방의 메시지가 아니면 400 INVALID_REQUEST입니다.
      * 커밋되면 내 다른 화면(탭)의 채팅 목록에도 미읽음 수를 보냅니다.
+     * READ COMMITTED로 실행해, 처리하는 사이 커밋된 새 메시지도 미읽음 수에 넣습니다.
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public ChatRoomResponse markRead(long userId, long roomId, ChatReadRequest request) {
         if (request == null || request.getLastReadMessageId() == null || request.getLastReadMessageId() <= 0) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);

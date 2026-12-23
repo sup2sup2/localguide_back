@@ -54,31 +54,43 @@
 
     <!--
         참여자 한 명 기준의 방 요약입니다.
-        - 미읽음 수: 내 읽음 위치(last_read_message_id) 뒤의 메시지 중 내가 보내지 않은 것(SYSTEM 포함, 나가기 안내 LEAVE 제외)
-        - 마지막 메시지: LEAVE를 뺀 가장 최근 메시지
+        - 미읽음 수: 내 읽음 위치(last_read_message_id) 뒤의 메시지 중 내가 보내지 않은 것(SYSTEM 포함, 나가기 안내 LEAVE 제외).
+          방의 마지막 메시지(LEAVE 포함)까지 읽었으면 세지 않고 0입니다
+        - 마지막 메시지: LEAVE를 뺀 가장 최근 메시지. MAX로 구하면 방의 모든 메시지를 읽으므로 뒤에서
+          하나만 찾습니다. 정렬에 room_id를 넣어야 인덱스(room_id, message_id)를 거꾸로 읽습니다. 빼면 방 전체를 읽어 정렬합니다
         - 1:1 상대: user_low_id·user_high_id 중 내가 아닌 쪽. 상대가 방을 나가도 보이고, 탈퇴했으면 users 행이 없어 NULL
         - 제목: GROUP 방은 모집 글의 현재 제목(guide_recruits를 읽기만 함), 글이 지워졌으면 저장된 제목. DIRECT 방은 NULL
+        - 모집 제목: 방 종류와 상관없이 연결된 모집 글의 현재 제목(숨긴 글 포함). 글이 지워졌거나 탈퇴 중인 회원의 글이면 NULL
         - 정렬: 마지막 메시지(없으면 방 생성) 시각이 최근인 방부터
     -->
     <select id="findSummaries" resultType="com.masil.chat.dto.ChatRoomRow">
-        SELECT r.room_id, r.room_type, r.recruit_id, COALESCE(g.title, r.title) AS title,
+        SELECT r.room_id, r.room_type, r.recruit_id,
+               CASE WHEN r.room_type = 'GROUP' THEN COALESCE(g.title, r.title) ELSE r.title END AS title,
+               <choose>
+                   <when test="withdrawnUserId != null">
+                       CASE WHEN g.user_id &lt;&gt; #{withdrawnUserId} THEN g.title END AS recruit_title,
+                   </when>
+                   <otherwise>g.title AS recruit_title,</otherwise>
+               </choose>
                r.is_read_only AS read_only, r.created_at,
                p.user_id AS viewer_id, p.last_read_message_id,
                ou.user_id AS other_user_id, ou.nickname AS other_nickname,
                lm.message_id AS last_message_id, lm.message_type AS last_message_type, lm.content AS last_content,
                su.user_id AS last_sender_id, su.nickname AS last_sender_nickname, lm.created_at AS last_message_at,
-               (SELECT COUNT(*)
-                FROM chat_messages um
-                WHERE um.room_id = p.room_id
-                  AND um.message_id &gt; COALESCE(p.last_read_message_id, 0)
-                  AND um.message_type &lt;&gt; 'LEAVE'
-                  AND (um.sender_id IS NULL OR um.sender_id &lt;&gt; p.user_id)) AS unread_count
+               CASE WHEN p.last_read_message_id &gt;= r.last_message_id THEN 0
+                    ELSE (SELECT COUNT(*)
+                          FROM chat_messages um
+                          WHERE um.room_id = p.room_id
+                            AND um.message_id &gt; COALESCE(p.last_read_message_id, 0)
+                            AND um.message_type &lt;&gt; 'LEAVE'
+                            AND (um.sender_id IS NULL OR um.sender_id &lt;&gt; p.user_id)) END AS unread_count
         FROM chat_participants p
         JOIN chat_rooms r ON r.room_id = p.room_id
-        LEFT JOIN guide_recruits g ON r.room_type = 'GROUP' AND g.recruit_id = r.recruit_id
+        LEFT JOIN guide_recruits g ON g.recruit_id = r.recruit_id
         LEFT JOIN chat_messages lm
-               ON lm.message_id = (SELECT MAX(x.message_id) FROM chat_messages x
-                                   WHERE x.room_id = p.room_id AND x.message_type &lt;&gt; 'LEAVE')
+               ON lm.message_id = (SELECT x.message_id FROM chat_messages x
+                                   WHERE x.room_id = p.room_id AND x.message_type &lt;&gt; 'LEAVE'
+                                   ORDER BY x.room_id DESC, x.message_id DESC LIMIT 1)
         LEFT JOIN users su ON su.user_id = lm.sender_id
             <if test="withdrawnUserId != null">AND su.user_id &lt;&gt; #{withdrawnUserId}</if>
         LEFT JOIN users ou ON r.room_type = 'DIRECT'

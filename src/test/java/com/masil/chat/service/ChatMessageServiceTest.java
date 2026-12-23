@@ -94,6 +94,17 @@ class ChatMessageServiceTest {
         verifyNoInteractions(files);
     }
 
+    /** DB 열(VARCHAR(1000))과 화면처럼 이모지도 한 글자로 셉니다. */
+    @Test
+    void lengthIsCountedInCodePoints() {
+        String emoji = "\uD83D\uDE00";
+
+        assertThat(service.send(ME, send("{\"roomId\":50,\"messageType\":\"TEXT\",\"content\":\""
+                + emoji.repeat(1000) + "\"}"))).isEqualTo(300L);
+        assertError(() -> service.send(ME, send("{\"roomId\":50,\"messageType\":\"TEXT\",\"content\":\""
+                + emoji.repeat(1001) + "\"}")), ErrorCode.INVALID_REQUEST);
+    }
+
     @Test
     void invalidPayloadsAreRejectedBeforeTouchingTheRoom() {
         for (String body : List.of(
@@ -102,6 +113,7 @@ class ChatMessageServiceTest {
                 "{\"roomId\":50,\"messageType\":\"SYSTEM\",\"content\":\"a\"}",
                 "{\"roomId\":50,\"messageType\":\"text\",\"content\":\"a\"}",
                 "{\"roomId\":50,\"messageType\":\"TEXT\",\"content\":\"   \"}",
+                "{\"roomId\":50,\"messageType\":\"TEXT\",\"content\":\"\u200B\u3164\"}",
                 "{\"roomId\":50,\"messageType\":\"TEXT\",\"content\":\"" + "가".repeat(1001) + "\"}",
                 "{\"roomId\":50,\"messageType\":\"TEXT\",\"content\":\"a\",\"fileId\":3}",
                 "{\"roomId\":50,\"messageType\":\"IMAGE\"}",

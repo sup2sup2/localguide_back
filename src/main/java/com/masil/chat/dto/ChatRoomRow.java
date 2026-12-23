@@ -15,6 +15,7 @@ public class ChatRoomRow {
     private Long roomId;
     private ChatRoomType roomType;
     private Long recruitId;
+    private String recruitTitle;
     private String title;
     private boolean readOnly;
     private LocalDateTime createdAt;

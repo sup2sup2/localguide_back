@@ -20,12 +20,15 @@ class ChatResponseMappingTest {
                 "lastMessageId", 9L, "lastMessageType", ChatMessageType.IMAGE, "lastSenderId", 2L,
                 "lastSenderNickname", "상대", "lastMessageAt", NOW.plusMinutes(1), "unreadCount", 3L,
                 "lastReadMessageId", 6L, "recruitId", 11L));
+        ReflectionTestUtils.setField(row, "recruitTitle", "바다 투어");
 
         ChatRoomResponse room = ChatRoomResponse.from(row);
 
         assertThat(room.getRoomId()).isEqualTo("5");
         assertThat(room.getRoomType()).isEqualTo("DIRECT");
         assertThat(room.getRecruitId()).isEqualTo("11");
+        assertThat(room.getRecruitTitle()).isEqualTo("바다 투어");
+        assertThat(room.getTitle()).isNull();
         assertThat(room.getOtherUser().getUserId()).isEqualTo("2");
         assertThat(room.getOtherUser().getNickname()).isEqualTo("상대");
         assertThat(room.getLastMessage().getPreview()).isEqualTo("사진을 보냈습니다.");
