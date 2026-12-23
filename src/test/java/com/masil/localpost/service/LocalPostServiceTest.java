@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
@@ -34,6 +35,7 @@ import com.masil.content.dao.TourSpotDao;
 import com.masil.content.dto.RegionRow;
 import com.masil.course.service.CourseService;
 import com.masil.file.domain.FileDomainType;
+import com.masil.file.dto.ImageOrder;
 import com.masil.file.service.FileService;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
@@ -93,7 +95,7 @@ class LocalPostServiceTest {
         order.verify(verifications).requireVerified(OWNER, "11110");
         order.verify(posts).insertPost(eq(OWNER), eq("11110"), eq("PLACE"), post.capture());
         order.verify(files).requireUsable(List.of(4L, 3L), OWNER, FileDomainType.LOCAL_POST);
-        order.verify(posts).insertImages(POST, List.of(4L, 3L));
+        order.verify(posts).insertImages(eq(POST), images("4:1", "3:2"));
         assertThat(post.getValue().getTitle()).isEqualTo("골목 식당");
         assertThat(post.getValue().getPlaceName()).isEqualTo("작은 식탁");
     }
@@ -130,6 +132,7 @@ class LocalPostServiceTest {
                 body -> body.remove("postType"),
                 body -> body.put("postType", "EVENT"),
                 body -> body.put("title", " "),
+                body -> body.put("title", "\u200B\u3164"),
                 body -> body.remove("fileIds"));
         for (Consumer<Map<String, Object>> change : invalid) {
             assertError(() -> service.create(OWNER, place(body -> {
@@ -218,7 +221,8 @@ class LocalPostServiceTest {
     @Test
     void updateReplacesPlaceAndImagesInRequestOrder() {
         givenPost("PLACE", false);
-        when(posts.findImageFileIds(POST)).thenReturn(List.of(1L, 2L, 3L));
+        when(posts.findImageOrders(POST)).thenReturn(List.of(new ImageOrder(1, 1), new ImageOrder(2, 2),
+                new ImageOrder(3, 3)));
 
         service.update(OWNER, POST, place(body -> body.put("fileIds", List.of("4", "3"))));
 
@@ -229,18 +233,40 @@ class LocalPostServiceTest {
         assertThat(update.getValue().getCourseId()).isNull();
         verify(files).requireUsable(List.of(4L, 3L), OWNER, FileDomainType.LOCAL_POST);
         verify(files).markForDeletion(List.of(1L, 2L));
-        verify(posts).insertImages(POST, List.of(4L, 3L));
+        verify(posts).deleteImages(POST, List.of(1L, 2L));
+        verify(posts).insertImages(eq(POST), images("4:4"));
+        verify(posts).updateImageOrders(eq(POST), images("3:5"));
+    }
+
+    @Test
+    void unchangedImagesAreNotTouched() {
+        givenPost("PLACE", false);
+        when(posts.findImageOrders(POST)).thenReturn(List.of(new ImageOrder(1, 2), new ImageOrder(2, 5)));
+
+        service.update(OWNER, POST, place(body -> body.put("fileIds", List.of("1", "2"))));
+
+        verify(posts).updatePost(eq(POST), any());
+        verify(files, never()).markForDeletion(any());
+        verify(posts, never()).deleteImages(anyLong(), any());
+        verify(posts, never()).updateImageOrders(anyLong(), any());
+        verify(posts, never()).insertImages(anyLong(), any());
+    }
+
+    /** "파일 번호:순서 값" 목록과 같은 사진입니다. */
+    private static List<ImageOrder> images(String... expected) {
+        return argThat(images -> images != null && images.stream()
+                .map(image -> image.getFileId() + ":" + image.getSortOrder()).toList().equals(List.of(expected)));
     }
 
     @Test
     void emptyFileIdsRemovesAllImages() {
         givenPost("PLACE", false);
-        when(posts.findImageFileIds(POST)).thenReturn(List.of(1L));
+        when(posts.findImageOrders(POST)).thenReturn(List.of(new ImageOrder(1, 1)));
 
         service.update(OWNER, POST, place(body -> body.put("fileIds", List.of())));
 
         verify(files).markForDeletion(List.of(1L));
-        verify(posts).deleteImages(POST);
+        verify(posts).deleteImages(POST, List.of(1L));
         verify(posts, never()).insertImages(anyLong(), anyList());
     }
 
@@ -254,7 +280,7 @@ class LocalPostServiceTest {
                 .requireUsable(anyList(), anyLong(), any());
         assertError(() -> service.update(OWNER, POST, place(body -> { })), ErrorCode.FILE_NOT_FOUND);
 
-        verify(posts, never()).deleteImages(anyLong());
+        verify(posts, never()).deleteImages(anyLong(), anyList());
         verify(posts, never()).updatePost(anyLong(), any());
     }
 
@@ -299,6 +325,7 @@ class LocalPostServiceTest {
         givenPost("PLACE", false);
         List<Consumer<Map<String, Object>>> invalid = List.of(
                 body -> body.put("title", " "),
+                body -> body.put("title", "\u200B\u3164"),
                 body -> body.put("title", "가".repeat(151)),
                 body -> body.put("content", ""),
                 body -> body.put("content", "가".repeat(LocalPostService.MAX_CONTENT_LENGTH + 1)),

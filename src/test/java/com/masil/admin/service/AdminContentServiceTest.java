@@ -64,9 +64,9 @@ class AdminContentServiceTest {
     }
 
     @Test
-    void toggleFlipsCurrentValueAfterLockingTheRow() {
+    void setsRequestedStateAfterLockingTheRow() {
         when(posts.findPostForUpdate(10L)).thenReturn(Optional.of(post(10L, false)));
-        AdminHideResponse hidden = service.toggleHidden(ADMIN, "post", 10L);
+        AdminHideResponse hidden = service.setHidden(ADMIN, "post", 10L, true);
         assertThat(hidden.getContentType()).isEqualTo("post");
         assertThat(hidden.getId()).isEqualTo("10");
         assertThat(hidden.isHidden()).isTrue();
@@ -76,26 +76,36 @@ class AdminContentServiceTest {
 
         when(recruits.findRecruitForUpdate(eq(20L), any())).thenReturn(Optional.of(
                 recruit(20L, "OPEN", LocalDateTime.now().plusDays(1), true)));
-        assertThat(service.toggleHidden(ADMIN, "recruit", 20L).isHidden()).isFalse();
+        assertThat(service.setHidden(ADMIN, "recruit", 20L, false).isHidden()).isFalse();
         verify(admin).updateRecruitHidden(20L, false);
     }
 
     @Test
-    void commentToggleLocksPostFirstThenReadsCommentWithLock() {
-        when(comments.findComment(30L)).thenReturn(Optional.of(comment(30L, 10L, false)));
-        when(admin.findCommentForUpdate(30L)).thenReturn(Optional.of(comment(30L, 10L, true)));
-        // 잠그는 사이에 다른 관리자가 숨겼으면 잠근 뒤의 값을 뒤집습니다.
-        assertThat(service.toggleHidden(ADMIN, "comment", 30L).isHidden()).isFalse();
+    void contentAlreadyInRequestedStateIsLeftAlone() {
+        when(posts.findPostForUpdate(10L)).thenReturn(Optional.of(post(10L, true)));
+        when(posts.findPostForUpdate(11L)).thenReturn(Optional.of(post(11L, false)));
+        assertThat(service.setHidden(ADMIN, "post", 10L, true).isHidden()).isTrue();
+        assertThat(service.setHidden(ADMIN, "post", 11L, false).isHidden()).isFalse();
+        verifyNoInteractions(admin);
+    }
+
+    @Test
+    void commentLocksPostFirstThenReadsCommentWithLock() {
+        when(comments.findComment(30L)).thenReturn(Optional.of(comment(30L, 10L, true)));
+        when(admin.findCommentForUpdate(30L)).thenReturn(Optional.of(comment(30L, 10L, false)));
+        // 잠그는 사이에 다른 관리자가 공개했으면 잠근 뒤의 값과 비교합니다.
+        assertThat(service.setHidden(ADMIN, "comment", 30L, true).isHidden()).isTrue();
         var order = inOrder(comments, posts, admin);
         order.verify(comments).findComment(30L);
         order.verify(posts).findPostForUpdate(10L);
         order.verify(admin).findCommentForUpdate(30L);
-        order.verify(admin).updateCommentHidden(30L, false);
+        order.verify(admin).updateCommentHidden(30L, true);
     }
 
     @Test
     void unknownTypeIsInvalidAndMissingContentIsNotFound() {
-        assertError(() -> service.toggleHidden(ADMIN, "POST", 1L), ErrorCode.INVALID_REQUEST);
+        assertError(() -> service.setHidden(ADMIN, "POST", 1L, true), ErrorCode.INVALID_REQUEST);
+        assertError(() -> service.setHidden(ADMIN, "post", 1L, null), ErrorCode.INVALID_REQUEST);
         assertError(() -> service.delete(ADMIN, "course", 1L), ErrorCode.INVALID_REQUEST);
         assertError(() -> service.getHidden("course", AdminPageRequest.of(1, 12)), ErrorCode.INVALID_REQUEST);
         verifyNoInteractions(admin, posts, comments, recruits, files, refunds, chatRooms);
@@ -104,7 +114,7 @@ class AdminContentServiceTest {
         when(recruits.findRecruitForUpdate(anyLong(), any())).thenReturn(Optional.empty());
         when(comments.findComment(anyLong())).thenReturn(Optional.empty());
         for (String type : List.of("post", "recruit", "comment")) {
-            assertError(() -> service.toggleHidden(ADMIN, type, 99L), ErrorCode.NOT_FOUND);
+            assertError(() -> service.setHidden(ADMIN, type, 99L, true), ErrorCode.NOT_FOUND);
             assertError(() -> service.delete(ADMIN, type, 99L), ErrorCode.NOT_FOUND);
         }
         verifyNoInteractions(admin, files, refunds, chatRooms);

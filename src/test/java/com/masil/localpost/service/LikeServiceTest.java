@@ -38,7 +38,7 @@ class LikeServiceTest {
     void setUp() {
         likes = mock(LikeDao.class);
         posts = mock(LocalPostDao.class);
-        service = new LikeService(likes, posts, new LikedPostReader(likes));
+        service = new LikeService(likes, posts);
     }
 
     @Test
@@ -84,12 +84,12 @@ class LikeServiceTest {
     void cancelAllOnlyDecreasesPostsWhoseLikeWasReallyRemoved() {
         givenPost(false);
         when(posts.findPostForUpdate(101L)).thenReturn(Optional.of(new LocalPostRow()));
-        when(likes.findLikedPostIds(USER)).thenReturn(List.of(99L, POST, 101L));
+        when(likes.findLikedPostIdsForUpdate(USER)).thenReturn(List.of(99L, POST, 101L));
         when(likes.deleteLike(POST, USER)).thenReturn(1);
 
         service.cancelAll(USER);
 
-        // 99번 글은 이미 지워졌고, 101번 글의 좋아요는 그사이 취소됐습니다.
+        // 99번 글은 없고, 101번 글의 좋아요는 지워지지 않았습니다.
         verify(likes).changeLikeCount(POST, -1);
         verify(likes, never()).changeLikeCount(eq(99L), anyInt());
         verify(likes, never()).changeLikeCount(eq(101L), anyInt());

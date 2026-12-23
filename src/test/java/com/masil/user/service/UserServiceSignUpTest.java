@@ -3,21 +3,26 @@ package com.masil.user.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.LocalDateTime;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.transaction.support.TransactionOperations;
 
 import com.masil.chat.service.ChatWithdrawalService;
 import com.masil.file.service.FileService;
@@ -40,7 +45,8 @@ class UserServiceSignUpTest {
     void setUp() {
         dao = mock(UserDao.class);
         service = new UserService(dao, mock(FileService.class), mock(LikeService.class),
-                mock(ChatWithdrawalService.class), mock(GuideRecruitService.class));
+                mock(ChatWithdrawalService.class), mock(GuideRecruitService.class),
+                TransactionOperations.withoutTransaction());
         // Behaves like the users table: a taken nickname is a unique-key violation, otherwise the row is stored.
         doAnswer(call -> {
             String nickname = call.getArgument(2);
@@ -51,6 +57,11 @@ class UserServiceSignUpTest {
                     call.getArgument(3), call.getArgument(4), null, null);
             return null;
         }).when(dao).insert(anyString(), anyString(), anyString(), any(), any());
+        when(dao.findNicknames(anyString(), anyInt())).thenAnswer(call -> takenNicknames.stream()
+                .filter(name -> name.startsWith(call.getArgument(0)) && name.length() == (int) call.getArgument(1))
+                .toList());
+        when(dao.existsNicknameOfOtherUser(anyString(), anyLong()))
+                .thenAnswer(call -> takenNicknames.contains(call.getArgument(0)));
         when(dao.findByProvider(anyString(), anyString())).thenAnswer(call -> Optional.ofNullable(inserted));
     }
 
@@ -122,6 +133,41 @@ class UserServiceSignUpTest {
         takenNicknames.add("마실회원");
 
         assertThat(nicknameFor(null)).isEqualTo("마실회원#1");
+    }
+
+    /** 쓰인 번호를 먼저 읽어, 번호마다 INSERT를 실패해 보지 않습니다. 중간에 빈 번호가 있으면 가장 작은 것을 씁니다. */
+    @Test
+    void smallestFreeNumberIsUsedWithoutFailedInserts() {
+        takenNicknames.add("마실회원");
+        for (int sequence = 1; sequence <= 1_000; sequence++) {
+            takenNicknames.add("마실회원#" + sequence);
+        }
+
+        assertThat(nicknameFor(null)).isEqualTo("마실회원#1001");
+        verify(dao, times(1)).insert(anyString(), anyString(), anyString(), any(), any());
+
+        takenNicknames.remove("마실회원#37");
+        assertThat(nicknameFor(null)).isEqualTo("마실회원#37");
+    }
+
+    /** 번호를 읽은 뒤에 다른 사람이 먼저 쓰면 다음 번호로 넘어갑니다. */
+    @Test
+    void numberTakenAfterTheLookupIsSkipped() {
+        takenNicknames.addAll(List.of("마실회원", "마실회원#1", "마실회원#2"));
+        when(dao.findNicknames(anyString(), anyInt())).thenReturn(List.of("마실회원#1"));
+
+        assertThat(nicknameFor(null)).isEqualTo("마실회원#3");
+    }
+
+    @Test
+    void noFreeNumberIsAConflict() {
+        takenNicknames.add("마실회원");
+        for (int sequence = 1; sequence < 10_000; sequence++) {
+            takenNicknames.add("마실회원#" + sequence);
+        }
+
+        assertThatThrownBy(() -> nicknameFor(null)).isInstanceOfSatisfying(BusinessException.class,
+                ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.NICKNAME_GENERATION_FAILED));
     }
 
     @Test

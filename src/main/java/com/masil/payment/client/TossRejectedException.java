@@ -7,9 +7,11 @@ import lombok.Getter;
 public class TossRejectedException extends RuntimeException {
     /** 토스 오류 코드입니다(예: REJECT_CARD_COMPANY). */
     private final String code;
+    private final int httpStatus;
 
-    public TossRejectedException(String code) {
+    public TossRejectedException(int httpStatus, String code) {
         super(code);
+        this.httpStatus = httpStatus;
         this.code = code;
     }
 

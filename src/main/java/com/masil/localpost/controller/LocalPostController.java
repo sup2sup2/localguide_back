@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.masil.global.dao.DeadlockRetry;
 import com.masil.global.web.ApiResponse;
 import com.masil.localpost.dto.LikeResponse;
 import com.masil.localpost.dto.LocalPostIdResponse;
@@ -56,7 +57,7 @@ public class LocalPostController {
     /** 부를 때마다 좋아요를 누르거나 취소합니다. */
     @PostMapping("/{postId}/likes")
     public ApiResponse<LikeResponse> toggleLike(@AuthenticationPrincipal Jwt jwt, @PathVariable long postId) {
-        return ApiResponse.ok(likeService.toggle(userId(jwt), postId));
+        return ApiResponse.ok(DeadlockRetry.run("Like", () -> likeService.toggle(userId(jwt), postId)));
     }
 
     private static long userId(Jwt jwt) {

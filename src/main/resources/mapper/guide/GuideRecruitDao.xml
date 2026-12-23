@@ -95,6 +95,10 @@
         SELECT file_id FROM guide_recruit_images WHERE recruit_id = #{recruitId} ORDER BY sort_order
     </select>
 
+    <select id="findImageOrders" resultType="com.masil.file.dto.ImageOrder">
+        SELECT file_id, sort_order FROM guide_recruit_images WHERE recruit_id = #{recruitId} ORDER BY sort_order
+    </select>
+
     <select id="findImages" resultType="com.masil.guide.dto.GuideRecruitImageRow">
         SELECT CAST(recruit_id AS CHAR) AS recruit_id, file_id
         FROM guide_recruit_images
@@ -112,15 +116,25 @@
     </select>
 
     <delete id="deleteImages">
-        DELETE FROM guide_recruit_images WHERE recruit_id = #{recruitId}
+        DELETE FROM guide_recruit_images
+        WHERE recruit_id = #{recruitId} AND file_id IN
+        <foreach collection="fileIds" item="fileId" open="(" separator="," close=")">#{fileId}</foreach>
     </delete>
 
-    <!-- 목록 순서가 사진 순서(1부터)입니다. -->
+    <update id="updateImageOrders">
+        UPDATE guide_recruit_images
+        SET sort_order = CASE file_id
+            <foreach collection="images" item="image">WHEN #{image.fileId} THEN #{image.sortOrder} </foreach>
+            END
+        WHERE recruit_id = #{recruitId} AND file_id IN
+        <foreach collection="images" item="image" open="(" separator="," close=")">#{image.fileId}</foreach>
+    </update>
+
     <insert id="insertImages">
         INSERT INTO guide_recruit_images (recruit_id, file_id, sort_order)
         VALUES
-        <foreach collection="fileIds" item="fileId" index="index" separator=",">
-            (#{recruitId}, #{fileId}, #{index} + 1)
+        <foreach collection="images" item="image" separator=",">
+            (#{recruitId}, #{image.fileId}, #{image.sortOrder})
         </foreach>
     </insert>
 </mapper>

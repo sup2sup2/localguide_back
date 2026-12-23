@@ -108,6 +108,7 @@ class CourseServiceTest {
     void rejectsInvalidRequestsBeforeTouchingDatabase() {
         List<Consumer<Map<String, Object>>> invalid = List.of(
                 body -> body.put("title", " "),
+                body -> body.put("title", "\u200B\u3164"),
                 body -> body.put("title", "가".repeat(101)),
                 body -> body.remove("departure"),
                 body -> body.remove("departureTime"),
@@ -119,6 +120,9 @@ class CourseServiceTest {
                 body -> body.put("totalDurationSec", -1),
                 body -> body.put("travelMode", "BICYCLE"),
                 body -> body.put("routePolyline", List.of(List.of(129.0))),
+                body -> body.put("routePolyline", List.of(List.of("NaN", 35.1))),
+                body -> body.put("routePolyline", List.of(List.of(129.0, "NaN"))),
+                body -> body.put("routePolyline", List.of(List.of("Infinity", 35.1))),
                 body -> body.put("stops", elevenStops()),
                 body -> body.put("stops", List.of(stop("KAKAO", "1", "다른 출처"))),
                 body -> body.put("stops", List.of(stop("TMAP", "x".repeat(51), "긴 ID"))),

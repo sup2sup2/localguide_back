@@ -1,14 +1,20 @@
 package com.masil.file.service;
 
+import java.io.BufferedInputStream;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -16,11 +22,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.Semaphore;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
 import com.masil.file.dao.FileDao;
@@ -29,6 +34,7 @@ import com.masil.file.domain.StoredFile;
 import com.masil.file.dto.FileDownload;
 import com.masil.file.dto.FileUploadResponse;
 import com.masil.file.dto.FileWrite;
+import com.masil.global.dao.DeadlockRetry;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
 
@@ -52,6 +58,8 @@ import lombok.extern.slf4j.Slf4j;
 @Service
 public class FileService {
     static final long MAX_FILE_SIZE = 10L * 1024 * 1024;
+    /** 사진 하나가 메모리를 크기의 세 배쯤 쓰므로 서버 전체에서 한 번에 처리하는 수를 제한합니다. 나머지는 차례를 기다립니다. */
+    private static final Semaphore IMAGE_SLOTS = new Semaphore(4, true);
 
     private final FileDao files;
     private final FileStorageService storage;
@@ -75,9 +83,10 @@ public class FileService {
 
     /**
      * 파일을 검증해 저장하고 메타데이터를 기록합니다. 확장자는 domainType별 허용 목록, 크기는 파일당 10MB입니다.
-     * DB 기록이 롤백되면 저장한 디스크 파일도 지웁니다.
+     * 이미지는 촬영 위치 같은 메타데이터를 지워 저장하므로({@link ImageMetadata}) fileSize가 올린 크기와 다를 수 있습니다.
+     * 읽을 수 없는 이미지는 UNSUPPORTED_FILE_TYPE입니다.
+     * 디스크에 쓰는 동안 DB 연결을 잡지 않도록 트랜잭션 없이 돌고, DB 기록이 실패하면 저장한 디스크 파일을 지웁니다.
      */
-    @Transactional
     public FileUploadResponse upload(long uploaderId, FileDomainType domainType, MultipartFile file) {
         if (domainType == null || file == null) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
@@ -95,12 +104,16 @@ public class FileService {
         String key = "%s/%04d/%02d/%s".formatted(domainType.name().toLowerCase(Locale.ROOT),
                 month.getYear(), month.getMonthValue(), storedName);
 
+        long size = file.getSize();
         try (InputStream content = file.getInputStream()) {
-            storage.store(key, content);
+            if (FileNames.isImage(extension)) {
+                size = storeImage(key, content);
+            } else {
+                storage.store(key, content);
+            }
         } catch (IOException ex) {
             throw new UncheckedIOException(ex);
         }
-        deleteOnRollback(key);
 
         FileWrite write = FileWrite.builder()
                 .uploaderId(uploaderId)
@@ -109,9 +122,17 @@ public class FileService {
                 .storedName(storedName)
                 .storagePath(key)
                 .contentType(FileNames.contentType(extension))
-                .fileSize(file.getSize())
+                .fileSize(size)
                 .build();
-        files.insert(write);
+        try {
+            DeadlockRetry.run("File upload", () -> {
+                files.insert(write);
+                return null;
+            });
+        } catch (RuntimeException ex) {
+            deleteOrphan(key);
+            throw ex;
+        }
         return new FileUploadResponse(Long.toString(write.getFileId()), domainType.name(), write.getOriginalName(),
                 write.getContentType(), write.getFileSize());
     }
@@ -119,6 +140,7 @@ public class FileService {
     /**
      * 다운로드할 파일을 권한 확인 후 돌려줍니다. viewerId는 로그인하지 않았으면 null입니다.
      * 삭제 대기 파일은 막고, 나머지는 domainType별 {@link FileAccessPolicy}로 확인합니다.
+     * 채팅 파일은 사적인 내용이라 공용 PC의 디스크에 남지 않도록 브라우저가 저장하지 못하게 합니다.
      */
     @Transactional(readOnly = true)
     public FileDownload download(Long viewerId, long fileId) {
@@ -129,7 +151,8 @@ public class FileService {
         }
         try {
             return new FileDownload(storage.load(file.getStoragePath()), file.getOriginalName(),
-                    file.getContentType(), file.getFileSize());
+                    file.getContentType(), file.getFileSize(),
+                    file.getDomainType() == FileDomainType.CHAT ? null : etag(file));
         } catch (UncheckedIOException | IllegalArgumentException ex) {
             log.warn("Stored file is missing. fileId={}, path={}", fileId, file.getStoragePath(), ex);
             throw notFound();
@@ -186,7 +209,8 @@ public class FileService {
     }
 
     /**
-     * 파일들을 삭제 대기로 표시해 바로 다운로드를 막고, 호출한 트랜잭션이 커밋되면 디스크 파일과 행을 지웁니다.
+     * 파일들을 삭제 대기로 표시해 바로 다운로드를 막고, 호출한 트랜잭션이 커밋되면 곧 전용 스레드에서 디스크 파일과 행을
+     * 지웁니다. 돌아온 때에는 아직 지우는 중일 수 있습니다.
      * 롤백되면 표시도 취소되고 아무것도 지우지 않습니다. 없는 fileId는 건너뜁니다.
      * 디스크 삭제가 실패한 파일은 삭제 대기로 남아 {@link FileCleanupService#retryPendingDeletes()}에서 다시 정리됩니다.
      *
@@ -231,24 +255,38 @@ public class FileService {
         return targets.size();
     }
 
-    /** 업로드 트랜잭션이 롤백되면 이미 저장한 디스크 파일을 지웁니다. */
-    private void deleteOnRollback(String key) {
-        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-            return;
+    private long storeImage(String key, InputStream content) throws IOException {
+        IMAGE_SLOTS.acquireUninterruptibly();
+        try {
+            // 디스크 임시 파일의 스트림은 한 번에 읽은 크기만큼 직접 버퍼를 요청 스레드마다 남깁니다. 10MB씩 쌓이지 않게 조금씩 읽습니다.
+            byte[] image = ImageMetadata.strip(new BufferedInputStream(content).readAllBytes());
+            storage.store(key, new ByteArrayInputStream(image));
+            return image.length;
+        } finally {
+            IMAGE_SLOTS.release();
         }
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCompletion(int status) {
-                if (status == STATUS_COMMITTED) {
-                    return;
-                }
-                try {
-                    storage.delete(key);
-                } catch (RuntimeException ex) {
-                    log.warn("Orphan upload could not be deleted. path={}", key, ex);
-                }
-            }
-        });
+    }
+
+    private void deleteOrphan(String key) {
+        try {
+            storage.delete(key);
+        } catch (RuntimeException ex) {
+            log.warn("Orphan upload could not be deleted. path={}", key, ex);
+        }
+    }
+
+    /**
+     * 파일마다 하나뿐인 저장 이름(UUID)의 해시입니다. DB를 새로 만들면 파일 ID는 다시 쓰이므로 쓰지 않고,
+     * 저장 이름은 응답에 드러내지 않습니다.
+     */
+    private static String etag(StoredFile file) {
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256")
+                    .digest(file.getStoredName().getBytes(StandardCharsets.UTF_8));
+            return "\"" + HexFormat.of().formatHex(hash, 0, 16) + "\"";
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException(ex);
+        }
     }
 
     private static BusinessException notFound() {

@@ -3,7 +3,8 @@
 <mapper namespace="com.masil.payment.dao.PaymentDao">
     <sql id="select">
         SELECT payment_id, order_id, user_id, recruit_id, application_id, order_name, amount, status, payment_key,
-               method, receipt_url, cancel_reason, approved_at, refunded_at, created_at
+               method, receipt_url, cancel_reason, approved_at, refunded_at, created_at,
+               updated_at
         FROM payments
     </sql>
 
@@ -96,9 +97,19 @@
     </update>
 
     <!-- 서버와 DB의 시간대가 달라도 맞도록 기준 시각도 DB에서 계산합니다. -->
+    <select id="findLastStaleAt" resultType="java.time.LocalDateTime">
+        SELECT MAX(updated_at) FROM payments
+        WHERE status = #{status} AND updated_at &lt; CURRENT_TIMESTAMP - INTERVAL #{minutes} MINUTE
+    </select>
+
+    <!-- updated_at은 초 단위라 같은 값이 많으므로 payment_id까지 비교해 이어 봅니다. -->
     <select id="findStale" resultType="com.masil.payment.dto.PaymentRow">
         <include refid="select"/>
-        WHERE status = #{status} AND updated_at &lt; CURRENT_TIMESTAMP - INTERVAL #{minutes} MINUTE
+        WHERE status = #{status} AND updated_at &lt;= #{until}
+        <if test="after != null">
+          AND (updated_at &gt; #{after.updatedAt}
+               OR (updated_at = #{after.updatedAt} AND payment_id &gt; #{after.paymentId}))
+        </if>
         ORDER BY updated_at, payment_id
         LIMIT #{limit}
     </select>

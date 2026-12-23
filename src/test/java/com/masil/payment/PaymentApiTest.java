@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.AfterEach;
@@ -23,7 +24,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.ApplicationContext;
+import org.springframework.core.task.TaskExecutor;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProcessor;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -299,6 +303,38 @@ class PaymentApiTest {
         assertThat(TOSS.status(orderId)).isEqualTo("CANCELED");
     }
 
+    /** 토스가 승인하는 동안 가이드가 모집을 취소해도 바로 환불됩니다. */
+    @Test
+    void cancelingTheRecruitWhileTossApprovesEndsInARefund() throws Exception {
+        String recruit = recruit(FEE);
+        String traveler = token(newUser("여행자"));
+        String orderId = order(traveler, join(recruit, traveler)).path("orderId").asString();
+        TOSS.beforeApproval = () -> {
+            try {
+                data(send("PATCH", RECRUITS + "/" + recruit + "/cancel", guide, null));
+            } catch (Exception ex) {
+                throw new IllegalStateException(ex);
+            }
+        };
+        assertThat(data(confirm(traveler, orderId, FEE)).path("status").asString()).isIn("REFUNDING", "REFUNDED");
+        awaitStatus(orderId, "REFUNDED");
+        assertThat(TOSS.status(orderId)).isEqualTo("CANCELED");
+        assertThat(TOSS.cancels).hasValue(1);
+    }
+
+    /** 토스가 주문과 다른 금액으로 승인하면 받지 않고 돌려줍니다. */
+    @Test
+    void approvalOfAnotherAmountIsRefunded() throws Exception {
+        String traveler = token(newUser("여행자"));
+        String orderId = order(traveler, join(recruit(FEE), traveler)).path("orderId").asString();
+        TOSS.approvedAmountGap = -1000;
+        assertThat(data(confirm(traveler, orderId, FEE)).path("status").asString()).isIn("REFUNDING", "REFUNDED");
+        awaitStatus(orderId, "REFUNDED");
+        assertThat(TOSS.status(orderId)).isEqualTo("CANCELED");
+        assertThat(TOSS.cancels).hasValue(1);
+        assertThat(data(send("GET", "/api/v1/users/me/settlements", guide, null)).size()).isZero();
+    }
+
     @Test
     void concurrentConfirmsAndCancelNeverLoseMoney() throws Exception {
         String recruit = recruit(FEE);
@@ -381,6 +417,81 @@ class PaymentApiTest {
         }
         recover();
         assertThat(orders).extracting(this::status).containsExactly("CONFIRMING", "PAID", "REFUNDED");
+    }
+
+    /** 한 번에 보는 50건이 모두 계속 실패해도 뒤의 환불과 결제 확인이 막히지 않고, 실패한 것도 다시 시도합니다. */
+    @Test
+    void paymentsThatKeepFailingDoNotBlockTheOnesBehind() throws Exception {
+        LocalDateTime last = LocalDateTime.now().minusMinutes(30).truncatedTo(ChronoUnit.SECONDS);
+        for (int i = 0; i < 50; i++) {
+            // 뒤의 10건과 막히면 안 되는 결제는 updated_at이 같아, 50건의 경계를 payment_id로만 나눌 수 있습니다.
+            LocalDateTime updatedAt = i < 40 ? last.minusMinutes(40 - i) : last;
+            String refund = stale("REFUNDING", updatedAt);
+            TOSS.addApproved(refund, "key-" + refund, FEE);
+            TOSS.refusedCancels.add(refund);
+            TOSS.brokenLookups.add(stale("CONFIRMING", updatedAt));
+        }
+        String refund = stale("REFUNDING", last);
+        TOSS.addApproved(refund, "key-" + refund, FEE);
+        String missing = stale("CONFIRMING", last);
+
+        recover();
+        recover();
+        assertThat(status(refund)).isEqualTo("REFUNDED");
+        assertThat(status(missing)).isEqualTo("FAILED");
+        assertThat(TOSS.refusals.get()).isGreaterThanOrEqualTo(100);
+
+        recover();
+        assertThat(TOSS.refusals.get()).isGreaterThanOrEqualTo(200);
+        assertThat(TOSS.cancels).hasValue(1);
+    }
+
+    /** 토스가 느려 환불 스레드가 막혀 있어도 정산은 제 시각에 돕니다. */
+    @Test
+    void settlementDoesNotWaitForSlowRefunds() throws Exception {
+        String recruit = recruit(FEE);
+        String traveler = token(newUser("여행자"));
+        String orderId = pay(traveler, join(recruit, traveler));
+        makeDue(orderId);
+        String scheduler = SettlementService.class.getMethod("settleDue").getAnnotation(Scheduled.class).scheduler();
+        CountDownLatch release = new CountDownLatch(1);
+        context.getBean("paymentTaskScheduler", TaskExecutor.class).execute(() -> {
+            try {
+                release.await();
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        try {
+            context.getBean(scheduler, TaskExecutor.class).execute(settlements::settleDue);
+            awaitStatus(orderId, "SETTLED");
+        } finally {
+            release.countDown();
+        }
+        // 정각 정산은 한 번만 등록되어 있습니다.
+        assertThat(context.getBean(ScheduledAnnotationBeanPostProcessor.class).getScheduledTasks())
+                .filteredOn(task -> task.toString().contains("settleDue")).hasSize(1);
+    }
+
+    /** 환불과 정산이 다른 스레드에서 겹쳐도 둘 중 하나만 적용됩니다. */
+    @Test
+    void refundAndSettlementNeverBothApply() throws Exception {
+        String recruit = recruit(FEE);
+        for (int round = 0; round < 10; round++) {
+            TOSS.reset();
+            String traveler = token(newUser("동시"));
+            String orderId = pay(traveler, join(recruit, traveler));
+            makeDue(orderId);
+            CompletableFuture<HttpResponse<String>> cancel = http.sendAsync(
+                    request("DELETE", RECRUITS + "/" + recruit + "/applications/me", traveler, null),
+                    HttpResponse.BodyHandlers.ofString());
+            CompletableFuture.runAsync(settlements::settleDue).join();
+            data(cancel.join());
+
+            await(() -> !status(orderId).equals("REFUNDING"));
+            assertThat(status(orderId)).isIn("REFUNDED", "SETTLED");
+            assertThat(TOSS.cancels).hasValue(status(orderId).equals("REFUNDED") ? 1 : 0);
+        }
     }
 
     /** 취소하고 다시 승인받는 사이 참가비가 바뀌면, 열어 둔 결제창으로 옛 금액을 낼 수 없습니다. */
@@ -530,6 +641,17 @@ class PaymentApiTest {
         assertThat(row.path("totalAmount").asLong()).isEqualTo(total);
         assertThat(row.path("platformFee").asLong()).isEqualTo(fee);
         assertThat(row.path("settlementAmount").asLong()).isEqualTo(amount);
+    }
+
+    /** updatedAt에 멈춘 결제를 바로 넣습니다. */
+    private String stale(String status, LocalDateTime updatedAt) {
+        String orderId = "it-" + UUID.randomUUID();
+        orderIds.add(orderId);
+        jdbc.sql("INSERT INTO payments (order_id, order_name, amount, status, payment_key, cancel_reason, updated_at)"
+                        + " VALUES (:id, '북촌 산책', :amount, :status, :key, '참여 신청 취소', :updatedAt)")
+                .param("id", orderId).param("amount", FEE).param("status", status).param("key", "key-" + orderId)
+                .param("updatedAt", updatedAt).update();
+        return orderId;
     }
 
     private void recover() {

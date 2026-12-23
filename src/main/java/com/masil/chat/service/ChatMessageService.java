@@ -3,6 +3,7 @@ package com.masil.chat.service;
 import java.util.Locale;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.masil.chat.dao.ChatRoomDao;
@@ -16,6 +17,7 @@ import com.masil.file.domain.StoredFile;
 import com.masil.file.service.FileService;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
+import com.masil.global.text.VisibleText;
 
 import lombok.RequiredArgsConstructor;
 
@@ -23,7 +25,7 @@ import lombok.RequiredArgsConstructor;
 @Service
 @RequiredArgsConstructor
 public class ChatMessageService {
-    /** 메시지 내용 최대 길이(chat_messages.content VARCHAR(1000))입니다. */
+    /** 메시지 내용 최대 길이(chat_messages.content VARCHAR(1000))입니다. DB처럼 이모지도 한 글자로 셉니다. */
     static final int MAX_CONTENT_LENGTH = 1000;
 
     private final ChatRoomDao rooms;
@@ -43,9 +45,11 @@ public class ChatMessageService {
      *       IMAGE인데 이미지 파일이 아님 → 400 UNSUPPORTED_FILE_TYPE</li>
      * </ol>
      *
+     * READ COMMITTED로 실행합니다. 방이나 첨부 잠금을 기다리는 동안 커밋된 읽음 위치도 참여자별 미읽음 수에 반영합니다.
+     *
      * @return 저장한 메시지 ID
      */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public long send(long senderId, ChatMessageSendRequest request) {
         ChatMessageType type = validate(request);
         long roomId = request.getRoomId();
@@ -83,10 +87,11 @@ public class ChatMessageService {
             throw invalid();
         }
         String content = request.getContent();
-        boolean hasContent = content != null && !content.isBlank();
+        boolean hasContent = !VisibleText.isBlank(content);
         switch (type) {
             case TEXT -> {
-                if (!hasContent || content.length() > MAX_CONTENT_LENGTH || request.getFileId() != null) {
+                if (!hasContent || content.codePointCount(0, content.length()) > MAX_CONTENT_LENGTH
+                        || request.getFileId() != null) {
                     throw invalid();
                 }
             }

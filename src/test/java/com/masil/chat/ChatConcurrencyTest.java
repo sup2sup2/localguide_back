@@ -12,8 +12,10 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -21,12 +23,17 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
+import org.apache.ibatis.mapping.BoundSql;
+import org.apache.ibatis.session.SqlSessionFactory;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.event.EventListener;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
@@ -35,8 +42,10 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.masil.chat.domain.ChatRoomKeys;
+import com.masil.chat.dto.ChatBroadcastEvent;
 import com.masil.chat.dto.ChatDirectRoomRequest;
 import com.masil.chat.dto.ChatMessageSendRequest;
+import com.masil.chat.dto.ChatReadRequest;
 import com.masil.chat.dto.ChatRoomResponse;
 import com.masil.chat.service.ChatMessageService;
 import com.masil.chat.service.ChatRoomCommandService;
@@ -59,9 +68,11 @@ import com.masil.user.service.UserService;
 @EnabledIfEnvironmentVariable(named = "MASIL_RUN_MYSQL_TESTS", matches = "true")
 // Without an explicit port the local profile falls back to the development DB, which these tests write to.
 @EnabledIfEnvironmentVariable(named = "MASIL_DB_PORT", matches = "\\d+")
+@Import(ChatConcurrencyTest.Pushed.class)
 class ChatConcurrencyTest {
     private static final Path UPLOAD_DIR = createUploadDir();
     private static final long WAIT_SECONDS = 15;
+    private static final List<ChatBroadcastEvent> pushed = new CopyOnWriteArrayList<>();
 
     @Autowired
     UserService users;
@@ -86,6 +97,9 @@ class ChatConcurrencyTest {
 
     @Autowired
     JdbcClient jdbc;
+
+    @Autowired
+    SqlSessionFactory sqlSessions;
 
     private final ExecutorService pool = Executors.newFixedThreadPool(4);
     private final List<Long> userIds = new ArrayList<>();
@@ -286,7 +300,8 @@ class ChatConcurrencyTest {
                 + sharedFile + "," + lateFile + ")")).isEqualTo(2);
         assertThat(count("SELECT COUNT(*) FROM chat_messages WHERE room_id = " + keptRoom
                 + " AND file_id IS NOT NULL")).isEqualTo(2);
-        assertThat(count("SELECT COUNT(*) FROM files WHERE file_id = " + orphanFile)).isZero();
+        Awaitility.await().untilAsserted(() ->
+                assertThat(count("SELECT COUNT(*) FROM files WHERE file_id = " + orphanFile)).isZero());
     }
 
     /**
@@ -325,7 +340,8 @@ class ChatConcurrencyTest {
 
         assertThat(count("SELECT COUNT(*) FROM chat_rooms WHERE room_id = " + room)).isZero();
         assertThat(marked).as("late attachment marked for deletion in the withdrawal transaction").isTrue();
-        assertThat(count("SELECT COUNT(*) FROM files WHERE file_id = " + lateAttachment)).isZero();
+        Awaitility.await().untilAsserted(() ->
+                assertThat(count("SELECT COUNT(*) FROM files WHERE file_id = " + lateAttachment)).isZero());
     }
 
     // ---- S4: 한 그룹방에 승인 두 건이 동시에 ----
@@ -449,7 +465,155 @@ class ChatConcurrencyTest {
                 .isZero();
     }
 
+    // ---- 읽음과 새 메시지가 겹칠 때의 미읽음 수 ----
+
+    /** 읽음 처리가 기다리는 사이 커밋된 새 메시지도 응답의 미읽음 수에 들어갑니다. */
+    @Test
+    void markReadCountsMessagesCommittedWhileItWaited() throws Exception {
+        long a = newUser("읽음가");
+        long b = newUser("보냄나");
+        long room = openGroup(a, b);
+        long first = sendText(b, room);
+
+        CountDownLatch locked = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Future<?> holder = holdParticipant(room, a, locked, release);
+        await(locked);
+        Future<ChatRoomResponse> reading = submit(() -> roomService.markRead(a, room,
+                request("{\"lastReadMessageId\":" + first + "}", ChatReadRequest.class)));
+        awaitWaitingStatements("UPDATE chat_participants", 1);
+        sendText(b, room);
+        release.countDown();
+        holder.get(WAIT_SECONDS, TimeUnit.SECONDS);
+
+        assertThat(reading.get(WAIT_SECONDS, TimeUnit.SECONDS).getUnreadCount()).isEqualTo(1);
+    }
+
+    /** 전송이 첨부 잠금을 기다리는 사이 상대가 읽었으면, 상대에게 보내는 미읽음 수는 새 메시지만 셉니다. */
+    @Test
+    void sendCountsFromTheReadPositionCommittedWhileItWaited() throws Exception {
+        long a = newUser("읽음다");
+        long b = newUser("보냄라");
+        long room = openGroup(a, b);
+        long first = sendText(b, room);
+        long file = upload(b, "겹침.txt");
+        pushed.clear();
+
+        CountDownLatch locked = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Future<?> holder = submit(() -> {
+            transactions.executeWithoutResult(status -> {
+                jdbc.sql("SELECT file_id FROM files WHERE file_id = :id FOR UPDATE").param("id", file)
+                        .query(Long.class).single();
+                locked.countDown();
+                await(release);
+            });
+            return null;
+        });
+        await(locked);
+        Future<?> sending = submit(() -> {
+            sendFile(b, room, file);
+            return null;
+        });
+        awaitWaitingStatements("SELECT file_id", 1);
+        roomService.markRead(a, room, request("{\"lastReadMessageId\":" + first + "}", ChatReadRequest.class));
+        release.countDown();
+        holder.get(WAIT_SECONDS, TimeUnit.SECONDS);
+        sending.get(WAIT_SECONDS, TimeUnit.SECONDS);
+
+        ChatBroadcastEvent sent = pushed.stream().filter(event -> event.getMessage() != null).findFirst().orElseThrow();
+        assertThat(sent.getRoomUpdates().get(a).getUnreadCount()).isEqualTo(1);
+    }
+
+    // ---- 마지막 메시지 조회 ----
+
+    /** 방 이력이 길어도 요약은 뒤쪽 몇 행만 읽습니다. LEAVE만 있거나 메시지가 없는 방, 방금 들어온 회원의 결과도 봅니다. */
+    @Test
+    void summaryDoesNotReadTheWholeRoom() throws Exception {
+        long a = newUser("요약가");
+        long b = newUser("요약나");
+        long room = openDirect(a, b);
+        ChatRoomResponse empty = onlyRoom(a);
+        assertThat(empty.getLastMessage()).isNull();
+        assertThat(empty.getUnreadCount()).isZero();
+
+        roomService.leave(b, room);
+        ChatRoomResponse onlyLeave = onlyRoom(a);
+        assertThat(onlyLeave.getLastMessage()).isNull();
+        assertThat(onlyLeave.getUnreadCount()).isZero();
+        roomService.openDirectRoom(a, direct(b, recruitIds.getLast()));
+        assertThat(onlyRoom(b).getLastMessage()).isNull();
+
+        jdbc.sql("""
+                INSERT INTO chat_messages (room_id, sender_id, message_type, content)
+                WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 900)
+                SELECT :room, :sender, 'TEXT', CONCAT('글', i) FROM n
+                """).param("room", room).param("sender", b).update();
+        long last = count("SELECT MAX(message_id) FROM chat_messages WHERE room_id = " + room);
+        jdbc.sql("UPDATE chat_rooms SET last_message_id = :id WHERE room_id = :room").param("id", last)
+                .param("room", room).update();
+        assertThat(onlyRoom(a).getUnreadCount()).isEqualTo(900);
+        roomService.markRead(a, room, request("{\"lastReadMessageId\":" + last + "}", ChatReadRequest.class));
+        roomService.leave(b, room);
+
+        // 같은 연결의 읽은 행 수를 앞뒤로 비교합니다.
+        long read = transactions.execute(status -> {
+            long before = handlerReads();
+            ChatRoomResponse summary = onlyRoom(a);
+            assertThat(summary.getLastMessage().getMessageId()).isEqualTo(Long.toString(last));
+            assertThat(summary.getUnreadCount()).isZero();
+            return handlerReads() - before;
+        });
+        assertThat(read).isLessThan(100);
+
+        // 실제로 실행하는 문장의 계획: 마지막 메시지는 인덱스를 뒤에서부터 읽고, 정렬하지 않습니다.
+        BoundSql sql = sqlSessions.getConfiguration().getMappedStatement("com.masil.chat.dao.ChatRoomDao.findSummaries")
+                .getBoundSql(Map.of("roomId", room));
+        String plan = jdbc.sql("EXPLAIN FORMAT=TREE " + sql.getSql()).param(1, room).query(String.class).single();
+        assertThat(plan).containsPattern("Index lookup on x using idx_chat_messages_room_message .*\\(reverse\\)")
+                .doesNotContain("Sort: x.");
+
+        // 방금 다시 들어온 회원은 앞선 메시지를 미읽음으로 세지 않지만 마지막 메시지는 봅니다.
+        roomService.openDirectRoom(a, direct(b, recruitIds.getLast()));
+        assertThat(onlyRoom(b).getUnreadCount()).isZero();
+        assertThat(onlyRoom(b).getLastMessage().getMessageId()).isEqualTo(Long.toString(last));
+    }
+
     // ---- helpers ----
+
+    private ChatRoomResponse onlyRoom(long userId) {
+        return roomService.getMyRooms(userId).getFirst();
+    }
+
+    private long handlerReads() {
+        return jdbc.sql("SHOW SESSION STATUS LIKE 'Handler_read%'").query((rs, row) -> rs.getLong(2)).list().stream()
+                .mapToLong(Long::longValue).sum();
+    }
+
+    private Future<?> holdParticipant(long room, long userId, CountDownLatch locked, CountDownLatch release) {
+        return submit(() -> {
+            transactions.executeWithoutResult(status -> {
+                jdbc.sql("SELECT user_id FROM chat_participants WHERE room_id = :room AND user_id = :user FOR UPDATE")
+                        .param("room", room).param("user", userId).query(Long.class).single();
+                locked.countDown();
+                await(release);
+            });
+            return null;
+        });
+    }
+
+    /** 1:1 방은 보낼 때 상대의 참여자 행도 잠가 읽음 처리와 줄을 서므로, 겹치게 하려면 그룹방을 씁니다. */
+    private long openGroup(long ownerId, long memberId) {
+        long room = commands.createGroupRoom(newRecruit(ownerId), "겹침 모임", ownerId);
+        groupRoomIds.add(room);
+        commands.addParticipant(room, memberId);
+        return room;
+    }
+
+    private long sendText(long senderId, long roomId) {
+        return messageService.send(senderId, request("{\"roomId\":" + roomId
+                + ",\"messageType\":\"TEXT\",\"content\":\"안녕\"}", ChatMessageSendRequest.class));
+    }
 
     private long newUser(String nickname) {
         LocalDateTime now = LocalDateTime.now();
@@ -531,6 +695,14 @@ class ChatConcurrencyTest {
             return Files.createTempDirectory("masil-chat-concurrency-test");
         } catch (IOException ex) {
             throw new IllegalStateException(ex);
+        }
+    }
+
+    /** 화면으로 보낼 내용을 모읍니다. */
+    static class Pushed {
+        @EventListener
+        void add(ChatBroadcastEvent event) {
+            pushed.add(event);
         }
     }
 }

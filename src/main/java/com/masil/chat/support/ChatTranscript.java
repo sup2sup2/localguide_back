@@ -26,26 +26,58 @@ public class ChatTranscript {
     private static final Pattern LINE_BREAKS = Pattern.compile("[\\p{Cc}\\p{Zl}\\p{Zp}\\s]+");
     /** "내일", "토요일" 같은 말을 풀 수 있도록 요일까지 적습니다. */
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd(E) HH:mm", Locale.KOREAN);
+    /** "[2026-12-21(월) 10:00] "의 길이입니다. */
+    private static final int TIME_LENGTH = 22;
 
     private final Map<String, String> nicknames = new HashMap<>();
     @Getter
     private final String text;
+    /** 자료에 넣은 메시지 수입니다. */
+    @Getter
+    private final int messageCount;
 
-    /** rows는 오래된 메시지부터입니다. */
-    public ChatTranscript(List<ChatMessageRow> rows) {
+    /**
+     * rows는 오래된 메시지부터입니다. 자료가 maxLength자(String.length)를 넘으면 오래된 메시지부터 뺍니다.
+     * 길이에는 시각, 별칭, 줄바꿈도 들어갑니다. 메시지는 가운데를 자르지 않습니다.
+     */
+    public ChatTranscript(List<ChatMessageRow> rows, int maxLength) {
+        List<String> contents = rows.stream().map(ChatTranscript::content).toList();
+        int first = 0;
+        while (first < rows.size() && length(rows, contents, first) > maxLength) {
+            first++;
+        }
+        messageCount = rows.size() - first;
         Map<Long, String> aliases = new HashMap<>();
         StringBuilder lines = new StringBuilder();
-        for (ChatMessageRow row : rows) {
-            String sender = ChatDisplay.WITHDRAWN_USER;
+        for (int i = first; i < rows.size(); i++) {
+            ChatMessageRow row = rows.get(i);
+            String sender = sender(row, aliases);
             if (row.getSenderId() != null) {
-                sender = aliases.computeIfAbsent(row.getSenderId(), id -> ALIAS + (aliases.size() + 1));
                 nicknames.put(sender, ChatDisplay.senderNickname(row.getMessageType(), row.getSenderId(),
                         row.getSenderNickname()));
             }
-            lines.append('[').append(TIME.format(row.getCreatedAt())).append("] ").append(sender).append(": ")
-                    .append(content(row)).append('\n');
+            lines.append(prefix(row, sender)).append(contents.get(i)).append('\n');
         }
         text = lines.toString();
+    }
+
+    /** first번째 메시지부터 넣었을 때의 길이입니다. 앞을 빼면 별칭의 번호가 바뀌므로 처음부터 다시 셉니다. */
+    private static int length(List<ChatMessageRow> rows, List<String> contents, int first) {
+        Map<Long, String> aliases = new HashMap<>();
+        int length = 0;
+        for (int i = first; i < rows.size(); i++) {
+            length += TIME_LENGTH + sender(rows.get(i), aliases).length() + ": ".length() + contents.get(i).length() + 1;
+        }
+        return length;
+    }
+
+    private static String sender(ChatMessageRow row, Map<Long, String> aliases) {
+        return row.getSenderId() == null ? ChatDisplay.WITHDRAWN_USER
+                : aliases.computeIfAbsent(row.getSenderId(), id -> ALIAS + (aliases.size() + 1));
+    }
+
+    private static String prefix(ChatMessageRow row, String sender) {
+        return "[" + TIME.format(row.getCreatedAt()) + "] " + sender + ": ";
     }
 
     /** 별칭을 한 번에 닉네임으로 바꿉니다. 대화에 없는 번호는 그대로 둡니다. */

@@ -100,6 +100,11 @@ class TossPaymentsClientTest {
             status = unknown;
             response = "{\"code\":\"SOMETHING\"}";
             assertUnavailable(() -> client.confirm("pay-1", "masil-1", 5000));
+            assertThatThrownBy(() -> client.cancel("pay-1", "취소")).isInstanceOfSatisfying(
+                    TossUnavailableException.class, ex -> {
+                        assertThat(ex.getHttpStatus()).isEqualTo(unknown);
+                        assertThat(ex.getCode()).isEqualTo("SOMETHING");
+                    });
         }
         status = 200;
         response = "{\"status\":\"DONE\"}";

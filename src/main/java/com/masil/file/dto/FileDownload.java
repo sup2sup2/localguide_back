@@ -13,4 +13,6 @@ public class FileDownload {
     private final String originalName;
     private final String contentType;
     private final long fileSize;
+    /** 브라우저가 저장한 사본을 다시 확인할 때 쓰는 값입니다. 저장하면 안 되는 파일이면 null입니다. */
+    private final String etag;
 }

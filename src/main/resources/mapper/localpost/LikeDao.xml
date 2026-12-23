@@ -19,7 +19,20 @@
         WHERE post_id = #{postId}
     </update>
 
-    <select id="findLikedPostIds" resultType="long">
-        SELECT post_id FROM likes WHERE user_id = #{userId} ORDER BY post_id
+    <select id="findPostIdsToLock" resultType="long">
+        SELECT post_id FROM likes WHERE user_id = #{userId}
+        UNION
+        SELECT post_id FROM local_posts WHERE user_id = #{userId}
+        UNION
+        SELECT post_id FROM comments WHERE user_id = #{userId}
+        ORDER BY post_id
+    </select>
+
+    <!-- 옵티마이저가 전체 스캔을 고르면 모든 좋아요가 잠기므로 인덱스를 강제합니다. -->
+    <select id="findLikedPostIdsForUpdate" resultType="long">
+        SELECT post_id FROM likes FORCE INDEX (idx_likes_user)
+        WHERE user_id = #{userId}
+        ORDER BY post_id
+        FOR UPDATE
     </select>
 </mapper>

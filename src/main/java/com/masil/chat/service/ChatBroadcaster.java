@@ -4,6 +4,7 @@ import org.springframework.messaging.simp.SimpMessageSendingOperations;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionalEventListener;
 
+import com.masil.auth.dto.LogoutEvent;
 import com.masil.chat.dto.ChatAccessEvent;
 import com.masil.chat.dto.ChatBroadcastEvent;
 import com.masil.chat.support.ChatDestinations;
@@ -44,5 +45,10 @@ class ChatBroadcaster {
             case REVOKE -> sessions.revoke(event.getUserId(), event.getRoomId());
             case CLOSE_USER -> sessions.closeUser(event.getUserId());
         }
+    }
+
+    @TransactionalEventListener
+    public void closeLoggedOut(LogoutEvent event) {
+        sessions.closeLoginSession(event.getSessionId());
     }
 }

@@ -54,9 +54,12 @@ public interface PaymentDao {
     /** REFUNDING일 때만 바꿉니다. */
     void markRefunded(@Param("paymentId") long paymentId, @Param("refundedAt") LocalDateTime refundedAt);
 
-    /** 마지막으로 바뀐 지 minutes분이 넘은 결제입니다. 오래된 것부터 limit건입니다. */
-    List<PaymentRow> findStale(@Param("status") PaymentStatus status, @Param("minutes") int minutes,
-                               @Param("limit") int limit);
+    /** 마지막으로 바뀐 지 minutes분이 넘은 결제 가운데 가장 늦게 바뀐 것의 updated_at입니다. 그런 결제가 없으면 비어 있습니다. */
+    Optional<LocalDateTime> findLastStaleAt(@Param("status") PaymentStatus status, @Param("minutes") int minutes);
+
+    /** until까지 바뀐 결제를 오래된 것부터 limit건 가져옵니다. after가 있으면 그 결제의 다음부터입니다. */
+    List<PaymentRow> findStale(@Param("status") PaymentStatus status, @Param("until") LocalDateTime until,
+                               @Param("after") PaymentRow after, @Param("limit") int limit);
 
     void scheduleSettlement(@Param("paymentId") long paymentId, @Param("platformFee") int platformFee,
                             @Param("settleDueAt") LocalDateTime settleDueAt);

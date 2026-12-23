@@ -16,7 +16,14 @@ import static org.mockito.Mockito.when;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -79,6 +86,96 @@ class TourSpotServiceTest {
         assertThat(response.getUsage()).usingRecursiveComparison().isEqualTo(USAGE);
         assertThat(response.getPhotos()).as("폴더만 다른 대표 사진은 한 번만").containsExactly(
                 "https://a.kr/cms/resource_photo/43/3345243_image2_1.jpg", "https://a.kr/cms/resource/44/2_image2_1.jpg");
+    }
+
+    /** 소개글이 원래 없는 곳도 한 번만 묻습니다. 응답은 받지 못했을 때와 같습니다. */
+    @Test
+    void missingOverviewIsRememberedButStillReportedAsUnavailable() {
+        when(tourApi.detail("126508")).thenReturn(Optional.of(new TourApiDetail(null, "")));
+        when(tourApi.usage("126508", 12)).thenReturn(Optional.of(USAGE));
+        when(tourApi.photos("126508")).thenReturn(Optional.of(List.of()));
+        TourSpotDetailResponse first = service.getSpot(21L);
+        assertThat(first.getOverview()).isNull();
+        assertThat(first.isOverviewUnavailable()).isTrue();
+
+        ArgumentCaptor<TourSpotCache> saved = ArgumentCaptor.forClass(TourSpotCache.class);
+        verify(dao).updateDetailIfEmpty(eq(21L), saved.capture());
+        assertThat(saved.getValue().getOverview()).isEmpty();
+        set("overview", saved.getValue().getOverview());
+        set("homepage", saved.getValue().getHomepage());
+        set("usageInfo", saved.getValue().getUsageInfo());
+        set("photos", saved.getValue().getPhotos());
+        clearInvocations(tourApi);
+
+        assertThat(service.getSpot(21L)).usingRecursiveComparison().isEqualTo(first);
+        verifyNoInteractions(tourApi);
+    }
+
+    /** 같은 곳을 한꺼번에 열어도 TourAPI는 종류마다 한 번만 부릅니다. */
+    @Test
+    void simultaneousViewsShareOneRequest() throws Exception {
+        CountDownLatch answer = new CountDownLatch(1);
+        when(tourApi.detail("126508")).thenAnswer(call -> {
+            answer.await(10, TimeUnit.SECONDS);
+            return Optional.of(new TourApiDetail("설명", ""));
+        });
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var views = IntStream.range(0, 20)
+                    .mapToObj(i -> CompletableFuture.supplyAsync(() -> service.getDetail(21L), pool)).toList();
+            Thread.sleep(300);
+            answer.countDown();
+            for (var view : views) {
+                assertThat(view.get(10, TimeUnit.SECONDS).getOverview()).isEqualTo("설명");
+            }
+        }
+        verify(tourApi).detail("126508");
+        verify(tourApi).usage("126508", 12);
+        verify(tourApi).photos("126508");
+        verify(dao).updateDetailIfEmpty(eq(21L), any());
+        assertThat((Map<?, ?>) ReflectionTestUtils.getField(service, "loading")).isEmpty();
+    }
+
+    /** 앞선 요청이 저장하기 전에 읽은 요청은, 그 요청이 끝난 뒤라도 저장된 값을 다시 읽어 씁니다. */
+    @Test
+    void viewThatReadBeforeTheSaveDoesNotAskAgain() {
+        TourSpotDetail saved = new TourSpotDetail();
+        for (var field : Map.of("spotId", 21L, "contentId", "126508", "contentTypeId", 12, "overview", "저장됨",
+                "homepage", "", "usageInfo", "{\"items\":[]}", "photos", "[]").entrySet()) {
+            ReflectionTestUtils.setField(saved, field.getKey(), field.getValue());
+        }
+        when(dao.findVisibleDetail(21L)).thenReturn(Optional.of(spot), Optional.of(saved));
+        assertThat(service.getSpot(21L).getOverview()).isEqualTo("저장됨");
+        verifyNoInteractions(tourApi);
+    }
+
+    /** 함께 기다리던 요청은 앞선 요청이 예외로 끝나도 저장된 값으로 답합니다. */
+    @Test
+    void failureOfTheSharedRequestDoesNotSpread() throws Exception {
+        set("usageInfo", "{\"items\":[]}");
+        CountDownLatch fail = new CountDownLatch(1);
+        when(tourApi.detail("126508")).thenAnswer(call -> {
+            fail.await(10, TimeUnit.SECONDS);
+            throw new IllegalStateException("broken");
+        });
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var views = IntStream.range(0, 5)
+                    .mapToObj(i -> CompletableFuture.supplyAsync(() -> service.getSpot(21L), pool)).toList();
+            Thread.sleep(300);
+            fail.countDown();
+            int answered = 0;
+            for (var view : views) {
+                try {
+                    TourSpotDetailResponse response = view.get(10, TimeUnit.SECONDS);
+                    assertThat(response.isOverviewUnavailable()).isTrue();
+                    assertThat(response.getUsage().getItems()).isEmpty();
+                    answered++;
+                } catch (ExecutionException expected) {
+                    // 직접 부른 요청입니다.
+                }
+            }
+            assertThat(answered).isEqualTo(4);
+        }
+        assertThat((Map<?, ?>) ReflectionTestUtils.getField(service, "loading")).isEmpty();
     }
 
     @Test

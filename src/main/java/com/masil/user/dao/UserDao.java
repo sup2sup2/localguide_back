@@ -28,6 +28,9 @@ public interface UserDao {
 
     boolean existsNicknameOfOtherUser(@Param("nickname") String nickname, @Param("userId") long userId);
 
+    /** prefix로 시작하고 길이가 length인 닉네임입니다. prefix에는 LIKE 와일드카드(%, _)가 없어야 합니다. */
+    List<String> findNicknames(@Param("prefix") String prefix, @Param("length") int length);
+
     int deleteById(@Param("userId") long userId);
 
     List<MyPostResponse> findMyPosts(@Param("userId") long userId);

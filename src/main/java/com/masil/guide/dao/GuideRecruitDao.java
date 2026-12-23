@@ -8,6 +8,7 @@ import java.util.Optional;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
+import com.masil.file.dto.ImageOrder;
 import com.masil.guide.dto.GuideRecruitImageRow;
 import com.masil.guide.dto.GuideRecruitItem;
 import com.masil.guide.dto.GuideRecruitRow;
@@ -40,12 +41,17 @@ public interface GuideRecruitDao {
 
     List<Long> findImageFileIds(@Param("recruitId") long recruitId);
 
+    List<ImageOrder> findImageOrders(@Param("recruitId") long recruitId);
+
     /** 여러 글의 사진을 글마다 사진 순서대로 읽습니다. recruitIds는 비어 있으면 안 됩니다. */
     List<GuideRecruitImageRow> findImages(@Param("recruitIds") Collection<String> recruitIds);
 
     boolean existsImageOfOtherRecruit(@Param("recruitId") long recruitId, @Param("fileIds") List<Long> fileIds);
 
-    void deleteImages(@Param("recruitId") long recruitId);
+    void deleteImages(@Param("recruitId") long recruitId, @Param("fileIds") List<Long> fileIds);
 
-    void insertImages(@Param("recruitId") long recruitId, @Param("fileIds") List<Long> fileIds);
+    /** 새 순서 값은 이 글에서 쓰지 않은 값이어야 합니다({@link com.masil.file.domain.ImageChanges}). */
+    void updateImageOrders(@Param("recruitId") long recruitId, @Param("images") List<ImageOrder> images);
+
+    void insertImages(@Param("recruitId") long recruitId, @Param("images") List<ImageOrder> images);
 }

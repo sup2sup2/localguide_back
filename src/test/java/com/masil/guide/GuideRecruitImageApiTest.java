@@ -1,6 +1,7 @@
 package com.masil.guide;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -32,6 +33,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 import com.masil.auth.service.AuthService;
+import com.masil.file.ImageSamples;
 import com.masil.user.service.UserService;
 
 import tools.jackson.databind.JsonNode;
@@ -129,10 +131,10 @@ class GuideRecruitImageApiTest {
         String c = upload(guide, "GUIDE_RECRUIT");
         assertThat(images(data(send("PUT", path, guide, body(c + "," + a))))).containsExactly(c, a);
         assertThat(download(b, guide)).isEqualTo(404);
-        assertThat(count("SELECT COUNT(*) FROM files WHERE file_id = " + b)).isZero();
+        await().untilAsserted(() -> assertThat(count("SELECT COUNT(*) FROM files WHERE file_id = " + b)).isZero());
 
         assertThat(images(data(send("PUT", path, guide, body(""))))).isEmpty();
-        assertThat(count("SELECT COUNT(*) FROM files WHERE file_id IN (" + a + "," + c + ")")).isZero();
+        await().untilAsserted(() -> assertThat(count("SELECT COUNT(*) FROM files WHERE file_id IN (" + a + "," + c + ")")).isZero());
     }
 
     @Test
@@ -160,7 +162,7 @@ class GuideRecruitImageApiTest {
         assertThat(stored).hasSize(2).allSatisfy(path -> assertThat(path).exists());
 
         data(send("DELETE", "/api/v1/users/me", guide, null));
-        assertThat(count("SELECT COUNT(*) FROM files WHERE file_id IN (" + attached + "," + unused + ")")).isZero();
+        await().untilAsserted(() -> assertThat(count("SELECT COUNT(*) FROM files WHERE file_id IN (" + attached + "," + unused + ")")).isZero());
         assertThat(stored).allSatisfy(path -> assertThat(path).doesNotExist());
     }
 
@@ -175,7 +177,7 @@ class GuideRecruitImageApiTest {
         assertThat(stored).hasSize(2).allSatisfy(path -> assertThat(path).exists());
 
         data(send("DELETE", "/api/v1/admin/contents/recruit/" + recruit, admin(), null));
-        assertThat(count("SELECT COUNT(*) FROM files WHERE file_id IN (" + a + "," + b + ")")).isZero();
+        await().untilAsserted(() -> assertThat(count("SELECT COUNT(*) FROM files WHERE file_id IN (" + a + "," + b + ")")).isZero());
         assertThat(stored).allSatisfy(path -> assertThat(path).doesNotExist());
         assertThat(download(kept, null)).isEqualTo(200);
     }
@@ -223,7 +225,7 @@ class GuideRecruitImageApiTest {
         body.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"domainType\"\r\n\r\n" + domainType
                 + "\r\n--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"photo.png\""
                 + "\r\nContent-Type: image/png\r\n\r\n").getBytes(StandardCharsets.UTF_8));
-        body.write(new byte[] {(byte) 0x89, 'P', 'N', 'G'});
+        body.write(ImageSamples.plain("png"));
         body.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/files"))
                 .header("Content-Type", "multipart/form-data; boundary=" + boundary)

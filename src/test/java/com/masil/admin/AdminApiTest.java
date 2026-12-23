@@ -17,6 +17,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 
@@ -173,7 +174,7 @@ class AdminApiTest {
     }
 
     @Test
-    void hideToggleKeepsUpdatedAtAndHiddenContentIsHiddenFromOthers() throws Exception {
+    void hidingKeepsUpdatedAtAndHiddenContentIsHiddenFromOthers() throws Exception {
         String admin = token(newAdmin());
         long author = newUser("작성" + suffix());
         long postId = post(author);
@@ -182,29 +183,35 @@ class AdminApiTest {
         jdbc.sql("UPDATE local_posts SET updated_at = '2026-01-01 00:00:00' WHERE post_id = :id")
                 .param("id", postId).update();
 
-        JsonNode hidden = data(send("PATCH", "/api/v1/admin/contents/post/" + postId + "/hide", admin));
+        JsonNode hidden = data(hide("post/" + postId, admin, true));
         assertThat(hidden.path("contentType").asString()).isEqualTo("post");
         assertThat(hidden.path("id").asString()).isEqualTo(Long.toString(postId));
         assertThat(hidden.path("hidden").asBoolean()).isTrue();
         assertError(send("GET", "/api/v1/local-posts/" + postId, null), 404, "NOT_FOUND");
         assertThat(jdbc.sql("SELECT updated_at FROM local_posts WHERE post_id = :id").param("id", postId)
                 .query(LocalDateTime.class).single()).isEqualTo(LocalDateTime.of(2026, 1, 1, 0, 0));
-        assertThat(data(send("PATCH", "/api/v1/admin/contents/post/" + postId + "/hide", admin))
-                .path("hidden").asBoolean()).isFalse();
+        // 이미 그 상태면 바꾸지 않고 그대로 답합니다. 두 관리자가 함께 숨겨도 다시 공개되지 않습니다.
+        assertThat(data(hide("post/" + postId, admin, true)).path("hidden").asBoolean()).isTrue();
+        assertError(send("GET", "/api/v1/local-posts/" + postId, null), 404, "NOT_FOUND");
+        for (String body : List.of("", "{}", "null", "{\"hidden\":null}", "{\"hidden\":\"maybe\"}")) {
+            assertError(hide("post/" + postId, admin, body), 400, "INVALID_REQUEST");
+        }
+        assertError(send("PATCH", "/api/v1/admin/contents/post/" + postId + "/hide", admin), 400, "INVALID_REQUEST");
+        assertThat(data(hide("post/" + postId, admin, false)).path("hidden").asBoolean()).isFalse();
         data(send("GET", "/api/v1/local-posts/" + postId, null));
 
-        assertThat(data(send("PATCH", "/api/v1/admin/contents/comment/" + commentId + "/hide", admin))
+        assertThat(data(hide("comment/" + commentId, admin, true))
                 .path("hidden").asBoolean()).isTrue();
         assertThat(data(send("GET", "/api/v1/local-posts/" + postId + "/comments", null)).size()).isZero();
-        assertThat(data(send("PATCH", "/api/v1/admin/contents/recruit/" + recruitId + "/hide", admin))
+        assertThat(data(hide("recruit/" + recruitId, admin, true))
                 .path("hidden").asBoolean()).isTrue();
         assertError(send("GET", "/api/v1/guide-recruits/" + recruitId, null), 404, "NOT_FOUND");
 
-        assertError(send("PATCH", "/api/v1/admin/contents/course/" + postId + "/hide", admin), 400,
+        assertError(hide("course/" + postId, admin, true), 400,
                 "INVALID_REQUEST");
-        assertError(send("PATCH", "/api/v1/admin/contents/post/" + Long.MAX_VALUE + "/hide", admin), 404,
+        assertError(hide("post/" + Long.MAX_VALUE, admin, true), 404,
                 "NOT_FOUND");
-        assertError(send("PATCH", "/api/v1/admin/contents/post/" + postId + "/hide", token(author)), 403,
+        assertError(hide("post/" + postId, token(author), true), 403,
                 "FORBIDDEN");
     }
 
@@ -263,7 +270,7 @@ class AdminApiTest {
         long postsBefore = data(send("GET", base + "post/hidden", admin)).path("totalElements").asLong();
         for (String target : List.of("post/" + firstPost, "post/" + secondPost, "comment/" + commentId,
                 "recruit/" + recruitId)) {
-            data(send("PATCH", base + target + "/hide", admin));
+            data(hide(target, admin, true));
         }
 
         JsonNode posts = data(send("GET", base + "post/hidden?page=1&size=2", admin));
@@ -297,7 +304,7 @@ class AdminApiTest {
         assertThat(recruit.path("postId").isNull()).isTrue();
 
         // 다시 공개하면 빠집니다.
-        data(send("PATCH", base + "post/" + secondPost + "/hide", admin));
+        data(hide("post/" + secondPost, admin, false));
         assertThat(ids(data(send("GET", base + "post/hidden", admin)), "id")).doesNotContain(Long.toString(secondPost))
                 .contains(Long.toString(firstPost));
 
@@ -320,17 +327,17 @@ class AdminApiTest {
         long toggled = comment(postId, author);
         long removed = comment(postId, author);
 
-        // 기다리는 사이 다른 관리자가 숨겼으면, 이번 토글은 다시 공개로 바꿉니다.
+        // 기다리는 사이 다른 관리자가 먼저 숨겼어도 숨김 요청은 숨김으로 끝납니다.
         AdminHideResponse result = whilePostLocked(postId,
                 () -> jdbc.sql("UPDATE comments SET is_hidden = 1 WHERE comment_id = :id").param("id", toggled).update(),
-                () -> contentService.toggleHidden(adminId, "comment", toggled));
-        assertThat(result.isHidden()).isFalse();
-        assertThat(count("SELECT is_hidden FROM comments WHERE comment_id = " + toggled)).isZero();
+                () -> contentService.setHidden(adminId, "comment", toggled, true));
+        assertThat(result.isHidden()).isTrue();
+        assertThat(count("SELECT is_hidden FROM comments WHERE comment_id = " + toggled)).isEqualTo(1);
 
         // 기다리는 사이 지워졌으면 숨김도 삭제도 404입니다.
         assertThatThrownBy(() -> whilePostLocked(postId,
                 () -> jdbc.sql("DELETE FROM comments WHERE comment_id = :id").param("id", removed).update(),
-                () -> contentService.toggleHidden(adminId, "comment", removed))).cause()
+                () -> contentService.setHidden(adminId, "comment", removed, true))).cause()
                 .isInstanceOfSatisfying(BusinessException.class,
                         ex -> assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.NOT_FOUND));
         assertThatThrownBy(() -> whilePostLocked(postId,
@@ -409,8 +416,10 @@ class AdminApiTest {
         return id;
     }
 
+    /** 닉네임 뒤에 붙이는 무작위 영문 소문자 5자입니다. */
     private static String suffix() {
-        return UUID.randomUUID().toString().replace("-", "").replaceAll("[0-9]", "").substring(0, 5);
+        return ThreadLocalRandom.current().ints(5, 'a', 'z' + 1)
+                .collect(StringBuilder::new, StringBuilder::appendCodePoint, StringBuilder::append).toString();
     }
 
     private void verifyRegion(long userId, LocalDateTime expiresAt) {
@@ -477,6 +486,17 @@ class AdminApiTest {
 
     private long count(String sql) {
         return jdbc.sql(sql).query(Long.class).single();
+    }
+
+    private HttpResponse<String> hide(String target, String token, String body) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/admin/contents/" + target
+                + "/hide")).header("Authorization", "Bearer " + token).header("Content-Type", "application/json")
+                .method("PATCH", HttpRequest.BodyPublishers.ofString(body));
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<String> hide(String target, String token, boolean hidden) throws Exception {
+        return hide(target, token, "{\"hidden\":" + hidden + "}");
     }
 
     private HttpResponse<String> send(String method, String path, String token) throws Exception {

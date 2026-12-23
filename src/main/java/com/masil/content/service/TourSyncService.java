@@ -111,16 +111,34 @@ public class TourSyncService {
 
     private void syncDate(String date, boolean visible, RegionResolver regions, Counts counts) {
         int received = 0;
+        int total = 0;
         for (int pageNo = 1; ; pageNo++) {
             TourApiPage page = tourApi.syncList(date, visible, pageNo, PAGE_SIZE);
+            // 빈 페이지는 전체 건수도 0으로 올 수 있어, 그때는 앞 페이지에서 받은 건수와 비교합니다.
+            total = page.getTotalCount() > 0 ? page.getTotalCount() : total;
             if (page.getItems().isEmpty()) {
+                if (received < total) {
+                    requireShrunk(date, visible, received, total);
+                }
                 return;
             }
             save(page.getItems(), regions, counts);
             received += page.getItems().size();
-            if (received >= page.getTotalCount()) {
+            if (received >= total) {
                 return;
             }
+        }
+    }
+
+    /**
+     * 앞에서 들은 건수보다 적게 받고 끝났습니다. 받는 사이 원본이 다시 수정돼 그날 목록에서 빠지면 정상이므로, 첫 페이지를 다시 물어
+     * 지금 건수를 다 받았는지 봅니다. 아니면 일부만 받은 것이라 실패로 남기고 다음 실행에서 그날부터 다시 받습니다.
+     */
+    private void requireShrunk(String date, boolean visible, int received, int total) {
+        int now = received == 0 ? total : tourApi.syncList(date, visible, 1, PAGE_SIZE).getTotalCount();
+        if (now == 0 || now > received) {
+            throw new IllegalStateException("TourAPI가 %s(%s) 변경분 %d건 중 %d건만 보냈습니다."
+                    .formatted(date, visible ? "표출" : "비표출", Math.max(now, total), received));
         }
     }
 

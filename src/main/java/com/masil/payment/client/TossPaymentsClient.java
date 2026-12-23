@@ -113,9 +113,9 @@ public class TossPaymentsClient {
             log.warn("Toss {} failed: HTTP {} {}", api, status.value(), code);
             // 401(키 오류)과 429(호출 한도)는 결제가 거절된 것이 아닙니다.
             if (status.is4xxClientError() && status.value() != 401 && status.value() != 429) {
-                throw new TossRejectedException(code);
+                throw new TossRejectedException(status.value(), code);
             }
-            throw new BusinessException(ErrorCode.PAYMENT_UNAVAILABLE);
+            throw new TossUnavailableException(status.value(), code);
         } catch (RestClientException | JacksonException | IllegalStateException ex) {
             log.warn("Toss {} failed: {}", api, ex instanceof IllegalStateException ? ex.getMessage()
                     : ex.getClass().getSimpleName());

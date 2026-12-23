@@ -21,18 +21,26 @@ import java.nio.file.NoSuchFileException;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.core.io.ByteArrayResource;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.web.multipart.MultipartFile;
 
+import com.masil.file.ImageSamples;
 import com.masil.file.dao.FileDao;
 import com.masil.file.domain.FileDomainType;
 import com.masil.file.domain.StoredFile;
@@ -55,7 +63,8 @@ class FileServiceTest {
     void setUp() {
         files = mock(FileDao.class);
         storage = mock(FileStorageService.class);
-        FileCleanupService cleanup = new FileCleanupService(files, storage, mock(PlatformTransactionManager.class));
+        FileCleanupService cleanup = new FileCleanupService(files, storage, mock(PlatformTransactionManager.class),
+                Runnable::run);
         service = new FileService(files, storage, cleanup,
                 List.of(new LocalPostFileAccessPolicy(files), new GuideRecruitFileAccessPolicy(files),
                         new ChatFileAccessPolicy(files)));
@@ -78,26 +87,28 @@ class FileServiceTest {
     @Test
     void uploadStoresUnderUuidKeyAndRecordsMetadata() {
         var upload = new MockMultipartFile("file", "C:\\fakepath\\바다 사진.JPG", "application/x-evil",
-                "jpeg-bytes".getBytes(StandardCharsets.UTF_8));
+                ImageSamples.jpegWithGps(6));
 
         FileUploadResponse response = service.upload(OWNER, FileDomainType.LOCAL_POST, upload);
 
         ArgumentCaptor<FileWrite> saved = ArgumentCaptor.forClass(FileWrite.class);
         verify(files).insert(saved.capture());
         FileWrite write = saved.getValue();
+        long size = ImageMetadata.strip(ImageSamples.jpegWithGps(6)).length;
+        assertThat(size).isLessThan(upload.getSize());
         assertThat(write.getUploaderId()).isEqualTo(OWNER);
         assertThat(write.getOriginalName()).isEqualTo("바다 사진.JPG");
         assertThat(write.getStoredName()).matches("[0-9a-f-]{36}\\.jpg");
         assertThat(write.getStoragePath()).matches("local_post/\\d{4}/\\d{2}/" + write.getStoredName());
         assertThat(write.getContentType()).isEqualTo("image/jpeg");
-        assertThat(write.getFileSize()).isEqualTo(10);
+        assertThat(write.getFileSize()).isEqualTo(size);
         verify(storage).store(eq(write.getStoragePath()), any());
 
         assertThat(response.getFileId()).isEqualTo("100");
         assertThat(response.getDomainType()).isEqualTo("LOCAL_POST");
         assertThat(response.getOriginalName()).isEqualTo("바다 사진.JPG");
         assertThat(response.getContentType()).isEqualTo("image/jpeg");
-        assertThat(response.getFileSize()).isEqualTo(10);
+        assertThat(response.getFileSize()).isEqualTo(size);
     }
 
     @Test
@@ -117,25 +128,58 @@ class FileServiceTest {
     }
 
     @Test
-    void storedFileIsDeletedWhenUploadTransactionRollsBack() {
-        TransactionSynchronizationManager.initSynchronization();
-        service.upload(OWNER, FileDomainType.CHAT, new MockMultipartFile("file", "a.txt", "text/plain", new byte[3]));
-        ArgumentCaptor<FileWrite> saved = ArgumentCaptor.forClass(FileWrite.class);
-        verify(files).insert(saved.capture());
+    void storedFileIsDeletedWhenTheRecordCannotBeSaved() {
+        var failure = new DataIntegrityViolationException("uploader is gone");
+        doThrow(failure).when(files).insert(any());
+        ArgumentCaptor<String> key = ArgumentCaptor.forClass(String.class);
 
-        synchronizations().forEach(sync -> sync.afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK));
+        assertThatThrownBy(() -> service.upload(OWNER, FileDomainType.CHAT,
+                new MockMultipartFile("file", "a.txt", "text/plain", new byte[3]))).isSameAs(failure);
 
-        verify(storage).delete(saved.getValue().getStoragePath());
+        verify(storage).store(key.capture(), any());
+        verify(storage).delete(key.getValue());
     }
 
     @Test
-    void storedFileIsKeptWhenUploadTransactionCommits() {
-        TransactionSynchronizationManager.initSynchronization();
+    void storedFileIsKeptWhenTheRecordIsSaved() {
         service.upload(OWNER, FileDomainType.CHAT, new MockMultipartFile("file", "a.txt", "text/plain", new byte[3]));
 
-        synchronizations().forEach(sync -> sync.afterCompletion(TransactionSynchronization.STATUS_COMMITTED));
-
         verify(storage, never()).delete(anyString());
+    }
+
+    /** 디스크에 쓰는 동안 DB 연결을 잡지 않습니다. */
+    @Test
+    void uploadRunsWithoutATransaction() throws Exception {
+        assertThat(FileService.class.getMethod("upload", long.class, FileDomainType.class, MultipartFile.class)
+                .isAnnotationPresent(Transactional.class)).isFalse();
+        assertThat(FileService.class.isAnnotationPresent(Transactional.class)).isFalse();
+    }
+
+    @Test
+    void onlyFourPhotosAreProcessedAtOnceAndFailuresGiveTheirTurnBack() throws Exception {
+        for (int i = 0; i < 5; i++) {
+            assertError(() -> service.upload(OWNER, FileDomainType.CHAT,
+                    new MockMultipartFile("file", "a.png", null, new byte[] {1})), ErrorCode.UNSUPPORTED_FILE_TYPE);
+        }
+        var running = new AtomicInteger();
+        var most = new AtomicInteger();
+        doAnswer(invocation -> {
+            most.accumulateAndGet(running.incrementAndGet(), Math::max);
+            Thread.sleep(50);
+            running.decrementAndGet();
+            return null;
+        }).when(storage).store(anyString(), any());
+
+        try (var threads = Executors.newFixedThreadPool(12)) {
+            var uploads = IntStream.range(0, 12).mapToObj(i -> threads.submit(() -> service.upload(OWNER,
+                    FileDomainType.CHAT, new MockMultipartFile("file", "a.png", null, ImageSamples.plain("png")))))
+                    .toList();
+            for (var upload : uploads) {
+                upload.get(10, TimeUnit.SECONDS);
+            }
+        }
+
+        assertThat(most).hasValue(4);
     }
 
     // ---- 다운로드 권한 ----

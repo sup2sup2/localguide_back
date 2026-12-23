@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -15,6 +16,7 @@ import static org.mockito.Mockito.when;
 import java.math.BigDecimal;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
@@ -31,11 +33,15 @@ import com.masil.course.dto.VideoPlaceResponse;
 import com.masil.course.dto.VideoPlacesResponse;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
+import com.masil.user.dao.UserDao;
+import com.masil.user.domain.User;
+import com.masil.user.support.UsageLimitKeys;
 
 import tools.jackson.databind.json.JsonMapper;
 
 class VideoPlaceServiceTest {
     private static final long USER = 1L;
+    private static final long REJOINED = 9L;
     private final JsonMapper json = JsonMapper.builder().build();
     private YoutubeClient youtube;
     private GeminiClient gemini;
@@ -47,7 +53,7 @@ class VideoPlaceServiceTest {
         youtube = mock(YoutubeClient.class);
         gemini = mock(GeminiClient.class);
         tmap = mock(TmapClient.class);
-        service = new VideoPlaceService(youtube, gemini, tmap, 50);
+        service = new VideoPlaceService(youtube, gemini, tmap, limitKeys(), 50);
         when(gemini.isConfigured()).thenReturn(true);
         when(tmap.isConfigured()).thenReturn(true);
         when(youtube.title(any())).thenReturn("영월 여행");
@@ -111,8 +117,19 @@ class VideoPlaceServiceTest {
         }
     }
 
+    /** 1번이 탈퇴하고 9번으로 다시 가입했습니다. 나머지는 번호마다 다른 계정입니다. */
+    private static UsageLimitKeys limitKeys() {
+        UserDao users = mock(UserDao.class);
+        when(users.findById(anyLong())).thenAnswer(call -> {
+            long id = call.getArgument(0);
+            return Optional.of(new User(id, "KAKAO", "social-" + (id == REJOINED ? USER : id), "회원", "USER", null, null, null,
+                    null));
+        });
+        return new UsageLimitKeys(users);
+    }
+
     private boolean matches(String region, String address) {
-        VideoPlaceService fresh = new VideoPlaceService(youtube, gemini, tmap, 50);
+        VideoPlaceService fresh = new VideoPlaceService(youtube, gemini, tmap, limitKeys(), 50);
         found(place("중앙시장", region));
         when(tmap.searchPlaces(anyString(), anyInt())).thenReturn(page(poi("1", "중앙시장", address)));
         return id(fresh.findPlaces(USER, request("aaaaaaaaaaa")).getPlaces().getFirst()) != null;
@@ -145,6 +162,19 @@ class VideoPlaceServiceTest {
         verify(gemini, times(1)).findPlaces(any());
     }
 
+    /** 장소 찾기까지 끝난 영상은 TMAP도 다시 부르지 않습니다. 하루 한도가 있는 호출입니다. */
+    @Test
+    void placesOfAFinishedVideoAreNotSearchedAgain() {
+        found(place("청령포", "강원 영월군"), place("없는 가게", "강원 영월군"));
+        when(tmap.searchPlaces("강원 영월군 청령포", 1)).thenReturn(page(poi("4", "청령포", "강원 영월군")));
+        VideoPlacesResponse first = service.findPlaces(USER, request("aaaaaaaaaaa"));
+        verify(tmap, times(3)).searchPlaces(anyString(), anyInt());
+
+        VideoPlacesResponse second = service.findPlaces(2L, request("aaaaaaaaaaa"));
+        assertThat(second).usingRecursiveComparison().isEqualTo(first);
+        verify(tmap, times(3)).searchPlaces(anyString(), anyInt());
+    }
+
     @Test
     void dailyLimitCountsEveryNewRequestToGemini() {
         when(youtube.title("missing____")).thenThrow(new BusinessException(ErrorCode.VIDEO_NOT_AVAILABLE));
@@ -155,6 +185,7 @@ class VideoPlaceServiceTest {
             service.findPlaces(USER, request("video_____" + i));
         }
         assertCode(() -> service.findPlaces(USER, request("one_too_man")), ErrorCode.VIDEO_ANALYSIS_LIMITED);
+        assertCode(() -> service.findPlaces(REJOINED, request("one_too_man")), ErrorCode.VIDEO_ANALYSIS_LIMITED);
         assertThat(service.findPlaces(USER, request("video_____1")).getPlaces()).isEmpty();
         service.findPlaces(2L, request("one_too_man"));
         verify(gemini, times(VideoPlaceService.DAILY_LIMIT + 1)).findPlaces(any());
@@ -162,7 +193,7 @@ class VideoPlaceServiceTest {
 
     @Test
     void theWholeServerStopsAtItsDailyLimit() {
-        VideoPlaceService small = new VideoPlaceService(youtube, gemini, tmap, 2);
+        VideoPlaceService small = new VideoPlaceService(youtube, gemini, tmap, limitKeys(), 2);
         small.findPlaces(1L, request("video_____1"));
         small.findPlaces(2L, request("video_____2"));
         assertCode(() -> small.findPlaces(3L, request("video_____3")), ErrorCode.VIDEO_ANALYSIS_LIMITED);

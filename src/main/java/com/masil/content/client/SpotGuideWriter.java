@@ -2,7 +2,9 @@ package com.masil.content.client;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.stream.Stream;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -51,6 +53,8 @@ public class SpotGuideWriter {
             """;
     private static final int MAX_ITEMS = 4;
     private static final int MAX_LENGTH = 200;
+    /** 보내는 자료의 최대 길이입니다. 실제 소개글은 수천 자라 넘지 않습니다. 원본이 잘못돼도 비용이 커지지 않게 막습니다. */
+    static final int MAX_MATERIAL_LENGTH = 20_000;
 
     /** 키가 없으면 null입니다. */
     private final AnthropicClient client;
@@ -105,22 +109,32 @@ public class SpotGuideWriter {
             usage.getItems().forEach(item -> text.append("\n- ").append(item.getLabel()).append(": ")
                     .append(item.getValue()));
         }
-        return text.toString();
+        if (text.length() <= MAX_MATERIAL_LENGTH) {
+            return text.toString();
+        }
+        // 이모지처럼 두 칸을 쓰는 글자의 가운데를 자르지 않습니다.
+        return text.substring(0, Character.isHighSurrogate(text.charAt(MAX_MATERIAL_LENGTH - 1))
+                ? MAX_MATERIAL_LENGTH - 1 : MAX_MATERIAL_LENGTH);
     }
 
+    /** 답에 빠진 필드는 null로 옵니다. 빈 값과 똑같이 다룹니다. */
     private static SpotGuide cleaned(SpotGuide guide) {
         return new SpotGuide(clean(guide.getHeadline()),
-                guide.getHighlights().stream()
+                items(guide.getHighlights())
                         .map(item -> new Highlight(clean(item.getTitle()), clean(item.getDescription())))
                         .filter(item -> !item.getTitle().isEmpty() && !item.getDescription().isEmpty())
                         .limit(MAX_ITEMS).toList(),
-                guide.getRecommendedFor().stream().map(SpotGuideWriter::clean).filter(text -> !text.isEmpty())
+                items(guide.getRecommendedFor()).map(SpotGuideWriter::clean).filter(text -> !text.isEmpty())
                         .limit(MAX_ITEMS).toList());
+    }
+
+    private static <T> Stream<T> items(List<T> values) {
+        return values == null ? Stream.empty() : values.stream().filter(Objects::nonNull);
     }
 
     /** 끝의 마침표는 답마다 있거나 없어서 뺍니다. 지나치게 긴 답은 요청과 다르게 답한 것이므로 버립니다. */
     private static String clean(String value) {
-        String text = value.replaceAll("[\\p{Cntrl}\\s]+", " ").strip().replaceFirst("\\.$", "");
+        String text = value == null ? "" : value.replaceAll("[\\p{Cntrl}\\s]+", " ").strip().replaceFirst("\\.$", "");
         return text.length() <= MAX_LENGTH ? text : "";
     }
 }

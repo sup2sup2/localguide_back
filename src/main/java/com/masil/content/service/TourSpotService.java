@@ -4,9 +4,12 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.function.Supplier;
@@ -43,6 +46,8 @@ public class TourSpotService {
     private final TourSpotDao tourSpotDao;
     private final TourApiClient tourApiClient;
     private final JsonMapper json = JsonMapper.builder().build();
+    /** TourAPI에서 받고 있는 관광지입니다. 끝나면 지웁니다. */
+    private final Map<Long, CompletableFuture<TourSpotDetailResponse>> loading = new ConcurrentHashMap<>();
 
     /** 관광지 상세에 근처 관광지와 맛집을 붙입니다. */
     public TourSpotDetailResponse getDetail(long spotId) {
@@ -53,10 +58,41 @@ public class TourSpotService {
     /**
      * 근처 장소를 뺀 관광지 상세입니다. 상세 설명·홈페이지, 이용 정보, 사진 중 아직 없는 것은 TourAPI에서 함께 가져와
      * tour_spots에 캐시합니다. 실패해도 상세는 응답하고, 받지 못한 값은 다음에 다시 가져옵니다.
+     * 같은 관광지를 함께 연 요청은 먼저 온 요청이 받은 결과를 같이 씁니다.
      */
     TourSpotDetailResponse getSpot(long spotId) {
         TourSpotDetail spot = tourSpotDao.findVisibleDetail(spotId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.PLACE_NOT_FOUND));
+        if (isComplete(spot)) {
+            return load(spot, false);
+        }
+        var mine = new CompletableFuture<TourSpotDetailResponse>();
+        var others = loading.putIfAbsent(spotId, mine);
+        if (others != null) {
+            // 먼저 온 요청이 예외로 끝나면 저장된 값만으로 답합니다.
+            return others.exceptionally(ex -> load(spot, false)).join();
+        }
+        try {
+            // 위에서 읽은 뒤에 앞선 요청이 저장하고 끝났을 수 있어 다시 읽습니다.
+            TourSpotDetailResponse response = load(tourSpotDao.findVisibleDetail(spotId).orElse(spot), true);
+            mine.complete(response);
+            return response;
+        } catch (RuntimeException | Error ex) {
+            mine.completeExceptionally(ex);
+            throw ex;
+        } finally {
+            loading.remove(spotId, mine);
+        }
+    }
+
+    private boolean isComplete(TourSpotDetail spot) {
+        return spot.getOverview() != null && spot.getHomepage() != null
+                && read(spot, spot.getUsageInfo(), new TypeReference<TourSpotUsage>() { }) != null
+                && read(spot, spot.getPhotos(), new TypeReference<List<String>>() { }) != null;
+    }
+
+    /** ask가 true면 저장하지 않은 값을 TourAPI에서 받아 저장합니다. */
+    private TourSpotDetailResponse load(TourSpotDetail spot, boolean ask) {
         TourSpotUsage usage = read(spot, spot.getUsageInfo(), new TypeReference<>() { });
         List<String> photos = read(spot, spot.getPhotos(), new TypeReference<>() { });
         String contentId = spot.getContentId();
@@ -64,16 +100,17 @@ public class TourSpotService {
         TourSpotUsage newUsage = null;
         List<String> newPhotos = null;
         try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
-            var detailCall = call(pool, spot.getOverview() == null || spot.getHomepage() == null,
+            var detailCall = call(pool, ask && (spot.getOverview() == null || spot.getHomepage() == null),
                     () -> tourApiClient.detail(contentId));
-            var usageCall = call(pool, usage == null, () -> tourApiClient.usage(contentId, spot.getContentTypeId()));
-            var photosCall = call(pool, photos == null, () -> tourApiClient.photos(contentId));
+            var usageCall = call(pool, ask && usage == null,
+                    () -> tourApiClient.usage(contentId, spot.getContentTypeId()));
+            var photosCall = call(pool, ask && photos == null, () -> tourApiClient.photos(contentId));
             detail = detailCall.join();
             newUsage = usageCall.join();
             newPhotos = photosCall.join();
         }
         if (detail != null || newUsage != null || newPhotos != null) {
-            save(spotId, detail, newUsage, newPhotos);
+            save(spot.getSpotId(), detail, newUsage, newPhotos);
         }
         String overview = spot.getOverview() == null && detail != null ? detail.getOverview() : spot.getOverview();
         String homepage = spot.getHomepage() == null && detail != null ? detail.getHomepage() : spot.getHomepage();
@@ -91,7 +128,8 @@ public class TourSpotService {
     private void save(long spotId, TourApiDetail detail, TourSpotUsage usage, List<String> photos) {
         try {
             tourSpotDao.updateDetailIfEmpty(spotId, new TourSpotCache(
-                    detail == null ? null : detail.getOverview(), detail == null ? null : detail.getHomepage(),
+                    detail == null ? null : Objects.requireNonNullElse(detail.getOverview(), ""),
+                    detail == null ? null : detail.getHomepage(),
                     usage == null ? null : json.writeValueAsString(usage),
                     photos == null ? null : json.writeValueAsString(photos)));
         } catch (DataAccessException ex) {

@@ -24,6 +24,7 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.web.socket.WebSocketSession;
 
+import com.masil.auth.dao.RefreshTokenDao;
 import com.masil.chat.dao.ChatParticipantDao;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
@@ -38,6 +39,7 @@ class ChatStompInterceptorTest {
     private UserDao users;
     private ChatParticipantDao participants;
     private ChatSessionRegistry sessions;
+    private RefreshTokenDao refreshTokens;
     private ChatStompInterceptor interceptor;
 
     @BeforeEach
@@ -46,10 +48,11 @@ class ChatStompInterceptorTest {
         users = mock(UserDao.class);
         participants = mock(ChatParticipantDao.class);
         sessions = new ChatSessionRegistry();
+        refreshTokens = mock(RefreshTokenDao.class);
         WebSocketSession session = mock(WebSocketSession.class);
         when(session.getId()).thenReturn(SESSION);
         sessions.opened(session);
-        interceptor = new ChatStompInterceptor(decoder, users, participants, sessions);
+        interceptor = new ChatStompInterceptor(decoder, users, participants, sessions, refreshTokens);
         when(decoder.decode("good")).thenReturn(jwt("1", Instant.now().plusSeconds(3600)));
         when(decoder.decode("bad")).thenThrow(new BadJwtException("expired"));
         when(decoder.decode("odd")).thenReturn(jwt("abc", Instant.now().plusSeconds(3600)));
@@ -82,6 +85,19 @@ class ChatStompInterceptorTest {
         assertError(() -> interceptor.preSend(connect("Bearer gone"), CHANNEL), ErrorCode.UNAUTHORIZED);
     }
 
+    /** 로그아웃한 로그인 세션의 토큰은 만료 전이어도 새 연결에 쓸 수 없습니다. */
+    @Test
+    void connectWithATokenOfALoggedOutSessionIsUnauthorized() {
+        when(decoder.decode("login")).thenReturn(Jwt.withTokenValue("t").header("alg", "HS256").subject("1")
+                .claim("sid", "login-1").expiresAt(Instant.now().plusSeconds(3600)).build());
+        assertError(() -> interceptor.preSend(connect("Bearer login"), CHANNEL), ErrorCode.UNAUTHORIZED);
+
+        when(refreshTokens.existsSession(1L, "login-1")).thenReturn(true);
+        Message<?> result = interceptor.preSend(connect("Bearer login"), CHANNEL);
+        assertThat(MessageHeaderAccessor.getAccessor(result, StompHeaderAccessor.class).getUser().getName())
+                .isEqualTo("1");
+    }
+
     @Test
     void subscribeRules() {
         when(participants.exists(5L, 1L)).thenReturn(true);
@@ -100,6 +116,48 @@ class ChatStompInterceptorTest {
         assertError(() -> interceptor.preSend(frame(StompCommand.SUBSCRIBE, "/sub/chat/rooms/5", null), CHANNEL),
                 ErrorCode.UNAUTHORIZED);
         assertThat(sessions.canReceive(SESSION, 6L)).isFalse();
+    }
+
+    /** 참여를 확인한 뒤 권한을 주기 전에 나가기가 끝나도 권한이 남지 않습니다. */
+    @Test
+    void leavingWhileSubscribingLeavesNoAccess() {
+        interceptor.preSend(connect("Bearer good"), CHANNEL);
+        when(participants.exists(5L, 1L)).thenAnswer(call -> {
+            sessions.revoke(1L, 5L);
+            return true;
+        });
+
+        assertError(() -> interceptor.preSend(frame(StompCommand.SUBSCRIBE, "/sub/chat/rooms/5", 1L), CHANNEL),
+                ErrorCode.NOT_FOUND);
+        assertThat(sessions.canReceive(SESSION, 5L)).isFalse();
+    }
+
+    /** 나간 방의 예전 구독이 남아 있을 때 다시 구독해도, 참여를 확인하는 동안 그 방의 글을 받지 못합니다. */
+    @Test
+    void nothingIsReceivedWhileParticipationIsChecked() {
+        interceptor.preSend(connect("Bearer good"), CHANNEL);
+        when(participants.exists(5L, 1L)).thenAnswer(call -> {
+            assertThat(sessions.canReceive(SESSION, 5L)).isFalse();
+            return false;
+        });
+
+        assertError(() -> interceptor.preSend(frame(StompCommand.SUBSCRIBE, "/sub/chat/rooms/5", 1L), CHANNEL),
+                ErrorCode.NOT_FOUND);
+        assertThat(sessions.canReceive(SESSION, 5L)).isFalse();
+    }
+
+    /** 확인하는 동안 나갔다가 다시 들어왔으면 받을 수 있습니다. */
+    @Test
+    void rejoiningWhileSubscribingKeepsAccess() {
+        interceptor.preSend(connect("Bearer good"), CHANNEL);
+        when(participants.exists(5L, 1L)).thenAnswer(call -> {
+            sessions.revoke(1L, 5L);
+            sessions.grant(1L, 5L);
+            return true;
+        });
+
+        interceptor.preSend(frame(StompCommand.SUBSCRIBE, "/sub/chat/rooms/5", 1L), CHANNEL);
+        assertThat(sessions.canReceive(SESSION, 5L)).isTrue();
     }
 
     @Test

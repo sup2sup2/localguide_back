@@ -2,7 +2,6 @@ package com.masil.guide.service;
 
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -16,9 +15,11 @@ import com.masil.chat.service.ChatRoomCommandService;
 import com.masil.content.dao.RegionDao;
 import com.masil.course.service.CourseService;
 import com.masil.file.domain.FileDomainType;
+import com.masil.file.domain.ImageChanges;
 import com.masil.file.service.FileService;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
+import com.masil.global.text.VisibleText;
 import com.masil.guide.dao.GuideApplicationDao;
 import com.masil.guide.dao.GuideRecruitDao;
 import com.masil.guide.dto.GuideApplicationResponse;
@@ -129,8 +130,8 @@ public class GuideRecruitService {
 
     /**
      * 인증한 시/군/구에만 쓸 수 있습니다. 인증이 없거나 만료됐거나 다른 지역이면 403 LOCAL_VERIFICATION_REQUIRED입니다.
-     * READ COMMITTED로 실행합니다. REPEATABLE READ에서는 사진 행이 없는 글의 사진을 지울 때 이웃 글이 들어갈 자리까지 잠겨
-     * 동시에 올리는 글끼리 교착하고, 파일 잠금을 기다리는 사이 다른 글에 붙은 사진도 보이지 않습니다.
+     * READ COMMITTED로 실행합니다. REPEATABLE READ에서는 파일 잠금을 기다리는 사이 다른 글에 붙은 사진이 보이지 않고,
+     * 사진 행을 고치거나 지울 때 이웃 글이 들어갈 자리까지 잠겨 동시에 저장하는 글끼리 교착합니다.
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public GuideRecruitIdResponse create(long userId, GuideRecruitRequest request) {
@@ -255,12 +256,16 @@ public class GuideRecruitService {
         if (!fileIds.isEmpty() && recruits.existsImageOfOtherRecruit(recruitId, fileIds)) {
             throw invalid();
         }
-        List<Long> removed = new ArrayList<>(recruits.findImageFileIds(recruitId));
-        removed.removeAll(fileIds);
-        files.markForDeletion(removed);
-        recruits.deleteImages(recruitId);
-        if (!fileIds.isEmpty()) {
-            recruits.insertImages(recruitId, fileIds);
+        ImageChanges changes = new ImageChanges(recruits.findImageOrders(recruitId), fileIds);
+        if (!changes.getRemoved().isEmpty()) {
+            files.markForDeletion(changes.getRemoved());
+            recruits.deleteImages(recruitId, changes.getRemoved());
+        }
+        if (!changes.getMoved().isEmpty()) {
+            recruits.updateImageOrders(recruitId, changes.getMoved());
+        }
+        if (!changes.getAdded().isEmpty()) {
+            recruits.insertImages(recruitId, changes.getAdded());
         }
     }
 
@@ -296,7 +301,7 @@ public class GuideRecruitService {
 
     private static String text(String value, int max) {
         String stripped = value == null ? "" : value.strip();
-        if (stripped.isEmpty() || stripped.codePointCount(0, stripped.length()) > max) {
+        if (VisibleText.isBlank(stripped) || stripped.codePointCount(0, stripped.length()) > max) {
             throw invalid();
         }
         return stripped;

@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.masil.global.dao.DeadlockRetry;
 import com.masil.global.web.ApiResponse;
 import com.masil.localpost.dto.CommentIdResponse;
 import com.masil.localpost.dto.CommentRequest;
@@ -36,7 +37,8 @@ public class CommentController {
     @PostMapping("/local-posts/{postId}/comments")
     public ApiResponse<CommentIdResponse> create(@AuthenticationPrincipal Jwt jwt, @PathVariable long postId,
                                                  @RequestBody CommentRequest request) {
-        return ApiResponse.ok(commentService.create(userId(jwt), postId, request));
+        return ApiResponse.ok(DeadlockRetry.run("Comment",
+                () -> commentService.create(userId(jwt), postId, request)));
     }
 
     @DeleteMapping("/comments/{commentId}")

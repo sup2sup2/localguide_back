@@ -26,4 +26,6 @@ public class PaymentRow {
     private LocalDateTime approvedAt;
     private LocalDateTime refundedAt;
     private LocalDateTime createdAt;
+    /** 상태가 마지막으로 바뀐 시각입니다. REFUNDING이면 환불을 시작한 시각입니다. */
+    private LocalDateTime updatedAt;
 }

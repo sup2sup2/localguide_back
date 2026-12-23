@@ -77,6 +77,15 @@ class SpotGuideWriterTest {
     }
 
     @Test
+    void anUnusuallyLongOverviewIsCut() {
+        answer("refusal", "{}");
+        writer.write("일출공원", "가".repeat(100) + "😀".repeat(50_000), USAGE);
+        String sent = requests.getFirst().path("messages").path(0).path("content").asString();
+        assertThat(sent.length()).isBetween(19_999, 20_000);
+        assertThat(sent).startsWith("장소 이름: 일출공원\n소개글:\n가").endsWith("😀");
+    }
+
+    @Test
     void dropsEmptyOrOverlongItems() {
         answer("end_turn", """
                 {"headline":" 섬을\\n내려다봐요. ","highlights":[{"title":"스카이워크","description":"유리 바닥을 걸어요"},
@@ -95,6 +104,11 @@ class SpotGuideWriterTest {
                 "{\"headline\":\"\",\"highlights\":%s,\"recommendedFor\":[\"다\"]}".formatted(highlights),
                 "{\"headline\":\"가\",\"highlights\":[],\"recommendedFor\":[\"다\"]}",
                 "{\"headline\":\"가\",\"highlights\":%s,\"recommendedFor\":[]}".formatted(highlights),
+                "{\"highlights\":%s,\"recommendedFor\":[\"다\"]}".formatted(highlights),
+                "{\"headline\":\"가\",\"recommendedFor\":[\"다\"]}",
+                "{\"headline\":\"가\",\"highlights\":%s}".formatted(highlights),
+                "{\"headline\":\"가\",\"highlights\":[{\"title\":\"가\"},{\"description\":\"나\"},{}],\"recommendedFor\":[\"다\"]}",
+                "{}",
                 "{\"headline\":\"가\"")) {
             answer("end_turn", text);
             assertThat(writer.write("일출공원", "소개", null)).as(text).isEmpty();

@@ -1,5 +1,6 @@
 package com.masil.course.service;
 
+import java.text.Normalizer;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
@@ -34,7 +35,8 @@ public class CourseRouteService {
     private final RouteCache cache = new RouteCache(Duration.ofMinutes(10), 100, System::nanoTime);
 
     public TmapPlacePageResponse searchPlaces(String keyword, int page) {
-        String stripped = keyword == null ? "" : keyword.strip();
+        // 맥에서 복사한 글자(NFD)는 완성된 글자로 바꿔 찾고 셉니다.
+        String stripped = keyword == null ? "" : Normalizer.normalize(keyword, Normalizer.Form.NFC).strip();
         if (stripped.isEmpty()) {
             throw new BusinessException(ErrorCode.INVALID_REQUEST);
         }

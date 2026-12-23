@@ -5,14 +5,39 @@
         DELETE FROM refresh_tokens WHERE user_id = #{userId} AND expires_at &lt;= CURRENT_TIMESTAMP
     </delete>
 
-    <delete id="deleteActiveByHash">
+    <!-- 회전한 시각과 지금 시각 모두 DB 시계로 비교합니다. -->
+    <select id="findBySession" resultType="com.masil.auth.dto.RefreshTokenRow">
+        SELECT token_id, token_hash, rotated_at IS NOT NULL AS rotated,
+               expires_at &gt; CURRENT_TIMESTAMP
+                   AND (rotated_at IS NULL
+                        OR rotated_at &gt; CURRENT_TIMESTAMP(3) - INTERVAL #{graceSeconds} SECOND) AS usable
+        FROM refresh_tokens
+        WHERE user_id = #{userId} AND session_id = #{sessionId}
+    </select>
+
+    <!--
+        회전에서는 행을 기본 키로만 바꿉니다. session_id로 바꾸면 인덱스 간격까지 잠가, 이웃한 세션이 동시에 회전할 때
+        서로의 간격에 새 행을 넣으려다 교착합니다.
+    -->
+    <update id="markRotated">
+        UPDATE refresh_tokens SET rotated_at = CURRENT_TIMESTAMP(3)
+        WHERE token_id IN
+        <foreach collection="tokenIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </update>
+
+    <delete id="deleteByIds">
         DELETE FROM refresh_tokens
-        WHERE token_hash = #{tokenHash} AND user_id = #{userId} AND expires_at &gt; CURRENT_TIMESTAMP
+        WHERE token_id IN
+        <foreach collection="tokenIds" item="id" open="(" separator="," close=")">#{id}</foreach>
     </delete>
 
     <delete id="deleteBySession">
         DELETE FROM refresh_tokens WHERE user_id = #{userId} AND session_id = #{sessionId}
     </delete>
+
+    <select id="existsSession" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM refresh_tokens WHERE user_id = #{userId} AND session_id = #{sessionId})
+    </select>
 
     <insert id="insert">
         INSERT INTO refresh_tokens (token_hash, session_id, user_id, expires_at)

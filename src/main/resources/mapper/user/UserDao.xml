@@ -33,6 +33,10 @@
         SELECT EXISTS (SELECT 1 FROM users WHERE nickname = #{nickname} AND user_id &lt;&gt; #{userId})
     </select>
 
+    <select id="findNicknames" resultType="string">
+        SELECT nickname FROM users WHERE nickname LIKE CONCAT(#{prefix}, '%') AND CHAR_LENGTH(nickname) = #{length}
+    </select>
+
     <delete id="deleteById">
         DELETE FROM users WHERE user_id = #{userId}
     </delete>
@@ -44,8 +48,9 @@
         ORDER BY created_at DESC, post_id DESC
     </select>
 
+    <!-- 회전한 토큰이 유예 동안 남아 한 로그인 세션에 여러 행이 있을 수 있으므로 세션 수로 셉니다. -->
     <select id="countWithdrawalTargets" resultType="com.masil.user.dto.WithdrawalCounts">
         SELECT (SELECT COUNT(*) FROM local_posts WHERE user_id = #{userId}) AS local_posts,
-               (SELECT COUNT(*) FROM refresh_tokens WHERE user_id = #{userId}) AS refresh_tokens
+               (SELECT COUNT(DISTINCT session_id) FROM refresh_tokens WHERE user_id = #{userId}) AS refresh_tokens
     </select>
 </mapper>

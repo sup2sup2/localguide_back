@@ -20,6 +20,8 @@ public class ChatRoomResponse {
     private final String roomType;
     private final String title;
     private final String recruitId;
+    /** 연결된 모집 글의 현재 제목입니다. 모집 글이 없거나 지워졌으면 null이고, 1:1 방에서 문의한 모집을 구분할 때 씁니다. */
+    private final String recruitTitle;
     private final boolean readOnly;
     private final ChatUserResponse otherUser;
     private final ChatLastMessageResponse lastMessage;
@@ -46,7 +48,7 @@ public class ChatRoomResponse {
                     row.getLastMessageAt());
         }
         return new ChatRoomResponse(Long.toString(row.getRoomId()), row.getRoomType().name(), row.getTitle(),
-                toId(row.getRecruitId()), row.isReadOnly(), other, last,
+                toId(row.getRecruitId()), row.getRecruitTitle(), row.isReadOnly(), other, last,
                 last == null ? row.getCreatedAt() : row.getLastMessageAt(), toId(row.getLastReadMessageId()),
                 row.getUnreadCount());
     }

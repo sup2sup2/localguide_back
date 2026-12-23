@@ -25,6 +25,8 @@ public final class JwtTokens {
     public static final Duration REFRESH_TTL = Duration.ofDays(14);
     private static final String ISSUER = "masil";
     private static final String TOKEN_USE = "token_use";
+    /** 로그인 세션 번호(refresh_tokens.session_id) 클레임입니다. */
+    public static final String SESSION_ID = "sid";
     private final JwtEncoder encoder;
     private final SecretKey key;
 
@@ -45,8 +47,17 @@ public final class JwtTokens {
         return decoder;
     }
 
+    /** 로그인 세션 번호가 없는 액세스 토큰입니다. 로그인 세션이 끝나도 채팅 연결을 끊을 수 없으므로 로그인에는 쓰지 않습니다. */
     public Jwt access(long userId, Instant now) {
-        return encode(userId, "access", null, now, ACCESS_TTL);
+        return access(userId, null, now);
+    }
+
+    /**
+     * sessionId는 로그아웃할 때 그 로그인의 채팅 연결만 찾아 끊는 데 씁니다. 무작위 값이고 서명된 Refresh Token 없이는
+     * 아무 권한이 없어, 토큰 주인에게 보여도 됩니다.
+     */
+    public Jwt access(long userId, String sessionId, Instant now) {
+        return encode(userId, "access", sessionId, now, ACCESS_TTL);
     }
 
     public Jwt refresh(long userId, String sessionId, Instant now) {
@@ -57,7 +68,7 @@ public final class JwtTokens {
         var claims = JwtClaimsSet.builder().issuer(ISSUER).subject(Long.toString(userId))
                 .issuedAt(now).expiresAt(now.plus(ttl)).id(UUID.randomUUID().toString()).claim(TOKEN_USE, use);
         if (sessionId != null) {
-            claims.claim("sid", sessionId);
+            claims.claim(SESSION_ID, sessionId);
         }
         return encoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims.build()));
     }

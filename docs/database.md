@@ -22,7 +22,7 @@ ERD는 테이블과 외래 키 관계를 요약합니다. 가입 동의 시각, 
 | 도메인 | 테이블명 | 설명 | 비고 |
 | --- | --- | --- | --- |
 | **회원 · 인증** | `users` | 회원 기본 정보 및 소셜 제공자 식별·가입 동의 이력 | `UK(provider, provider_user_id)`, `UK(nickname)` |
-| **회원 · 인증** | `refresh_tokens` | JWT Refresh Token 해시 및 만료 관리 | 회전(Rotation) 시 기존 토큰 교체 |
+| **회원 · 인증** | `refresh_tokens` | JWT Refresh Token 해시 및 만료 관리 | 회전(Rotation) 시 새 행을 넣고 기존 토큰은 유예 동안만 인정 |
 | **회원 · 인증** | `local_verifications` | 현지인 동네 인증 상태 (90일 유효) | `UK(user_id)` (1인 1지역), 좌표 미저장 |
 | **지역 · 관광** | `regions` | 법정동 시/도 · 시/군/구 코드 마스터 | 내부 지역 코드, 외부 응답 매핑 |
 | **지역 · 관광** | `tour_spots` | TourAPI 전국 8종 관광 데이터 및 상세 캐시 | `show_flag = 0` 비노출 처리 |
@@ -66,8 +66,9 @@ ERD는 테이블과 외래 키 관계를 요약합니다. 가입 동의 시각, 
 | `token_id` | `BIGINT` | `PK, AUTO_INCREMENT` | 토큰 고유 번호 |
 | `user_id` | `BIGINT` | `NOT NULL, FK(users.user_id) CASCADE` | 소유 회원 ID |
 | `token_hash` | `VARCHAR(255)` | `NOT NULL, UNIQUE` | Refresh Token SHA-256 해시 |
-| `session_id` | `CHAR(36)` | `NOT NULL, UNIQUE` | 로그인 세션 ID (UUID). 회전해도 유지하며, 재사용 감지·로그아웃 시 이 세션의 토큰을 폐기 |
+| `session_id` | `CHAR(36)` | `NOT NULL, INDEX` | 로그인 세션 ID (UUID). 회전해도 유지하며, 재사용 감지·로그아웃 시 이 세션의 토큰을 폐기. 한 세션에 유예 중인 토큰까지 여러 행이 있을 수 있음(V20에서 UNIQUE를 일반 인덱스로 바꿈) |
 | `expires_at` | `DATETIME` | `NOT NULL` | 만료 일시 (14일) |
+| `rotated_at` | `DATETIME(3)` | `NULL` | 새 토큰으로 회전한 일시. `NULL`이면 아직 회전하지 않은 토큰. 회전 뒤 10초까지만 다시 받음(`features/auth.md` 정책 8번). V20에서 추가 |
 | `created_at` | `DATETIME` | `NOT NULL` | 발급 일시 |
 
 - **`local_verifications`**
@@ -259,7 +260,7 @@ ERD는 테이블과 외래 키 관계를 요약합니다. 가입 동의 시각, 
 
 - `chat_rooms` 보조 컬럼
   - `room_key`: 같은 방을 두 번 만들지 않게 하는 고유 키입니다. 1:1 방은 `direct:{작은 회원 ID}:{큰 회원 ID}:{recruitId, 없으면 0}`, 그룹방은 `group:{recruitId}`입니다.
-  - `title`: 그룹방을 만들 때의 모집 제목입니다. 화면에는 모집 글의 현재 제목을 보여 주고, 글이 지워졌을 때만 이 값을 씁니다. 1:1 방은 `NULL`입니다.
+  - `title`: 그룹방을 만들 때의 모집 제목입니다. 화면에는 모집 글의 현재 제목을 보여 주고, 글이 지워졌을 때만 이 값을 씁니다. 1:1 방은 `NULL`이고, 문의한 모집은 API 응답의 `recruitTitle`(모집 글의 현재 제목)로 구분합니다.
   - `user_low_id`·`user_high_id`: 1:1 방 두 회원의 ID(작은 쪽·큰 쪽)이고 그룹방은 `NULL`입니다. 탈퇴한 회원의 ID도 남깁니다.
   - `last_message_id`: 방의 마지막 메시지 ID입니다. 메시지를 저장하는 트랜잭션에서 갱신합니다.
 - 인덱스: `idx_chat_rooms_recruit(recruit_id)`, `idx_chat_rooms_user_low(user_low_id)`, `idx_chat_rooms_user_high(user_high_id)`, `idx_chat_participants_user(user_id)`, `idx_chat_messages_room_message(room_id, message_id)`, `idx_chat_messages_sender(sender_id)`, `idx_chat_messages_file(file_id)`
@@ -275,7 +276,7 @@ ERD는 테이블과 외래 키 관계를 요약합니다. 가입 동의 시각, 
 | `stored_name` | `VARCHAR(100)` | `NOT NULL, UNIQUE` | 저장 파일 이름 (`UUID.확장자`) |
 | `storage_path` | `VARCHAR(500)` | `NOT NULL` | 업로드 폴더 기준 저장 위치 키 (예: `chat/2026/12/<uuid>.png`). 절대 경로는 저장하지 않음 |
 | `content_type` | `VARCHAR(100)` | `NOT NULL` | 확장자로 정한 Content-Type |
-| `file_size` | `BIGINT` | `NOT NULL` | 파일 크기(바이트) |
+| `file_size` | `BIGINT` | `NOT NULL` | 저장한 파일 크기(바이트). 이미지는 메타데이터를 지운 뒤의 크기 |
 | `created_at` | `DATETIME` | `NOT NULL, DEFAULT CURRENT_TIMESTAMP` | 업로드 일시 |
 | `pending_delete_at` | `DATETIME` | `NULL` | 삭제 대기 표시 일시. 값이 있으면 다운로드를 차단하고, 디스크 삭제가 끝나면 행을 삭제 |
 

@@ -27,6 +27,7 @@ import com.masil.course.dto.CourseWrite;
 import com.masil.course.dto.MyCourseResponse;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
+import com.masil.global.text.VisibleText;
 
 import lombok.RequiredArgsConstructor;
 import tools.jackson.databind.ObjectMapper;
@@ -206,8 +207,9 @@ public class CourseService {
             throw invalid();
         }
         for (List<Double> point : points) {
+            // NaN은 어떤 비교도 거짓이므로 범위 안인지를 봅니다.
             if (point == null || point.size() != 2 || point.contains(null)
-                    || Math.abs(point.get(0)) > 180 || Math.abs(point.get(1)) > 90) {
+                    || !(Math.abs(point.get(0)) <= 180) || !(Math.abs(point.get(1)) <= 90)) {
                 throw invalid();
             }
         }
@@ -216,14 +218,14 @@ public class CourseService {
 
     private static String text(String value, int max) {
         String stripped = value == null ? "" : value.strip();
-        if (stripped.isEmpty() || stripped.codePointCount(0, stripped.length()) > max) {
+        if (VisibleText.isBlank(stripped) || stripped.codePointCount(0, stripped.length()) > max) {
             throw invalid();
         }
         return stripped;
     }
 
     private static String optionalText(String value, int max) {
-        return value == null || value.isBlank() ? null : text(value, max);
+        return VisibleText.isBlank(value) ? null : text(value, max);
     }
 
     /** DATETIME에 저장할 수 있는 연도(1000~9999)여야 합니다. */

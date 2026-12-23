@@ -1,6 +1,8 @@
 package com.masil.file;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -25,13 +27,16 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 import com.masil.auth.service.AuthService;
 import com.masil.file.dao.FileDao;
+import com.masil.file.domain.FileDomainType;
 import com.masil.file.domain.StoredFile;
 import com.masil.file.service.FileService;
 import com.masil.user.service.UserService;
@@ -133,9 +138,9 @@ class FileApiTest {
 
         // 삭제 대기 표시 → 커밋 후 디스크·행 정리
         assertThat(fileService.markForDeletion(List.of(Long.parseLong(fileId)))).isEqualTo(1);
+        await().untilAsserted(() -> assertThat(jdbc.sql("SELECT COUNT(*) FROM files WHERE file_id = :id")
+                .param("id", fileId).query(Long.class).single()).isZero());
         assertThat(UPLOAD_DIR.resolve(storagePath)).doesNotExist();
-        assertThat(jdbc.sql("SELECT COUNT(*) FROM files WHERE file_id = :id").param("id", fileId)
-                .query(Long.class).single()).isZero();
         assertError(send("GET", path, owner), 404, "FILE_NOT_FOUND");
     }
 
@@ -144,7 +149,7 @@ class FileApiTest {
         long ownerId = newUser();
         String owner = token(ownerId);
 
-        String fileId = data(upload(owner, "LOCAL_POST", "photo.PNG", new byte[] {(byte) 0x89, 'P', 'N', 'G'}))
+        String fileId = data(upload(owner, "LOCAL_POST", "photo.PNG", ImageSamples.plain("png")))
                 .path("fileId").asString();
         fileIds.add(Long.parseLong(fileId));
         jdbc.sql("UPDATE files SET pending_delete_at = CURRENT_TIMESTAMP WHERE file_id = :id").param("id", fileId)
@@ -158,6 +163,148 @@ class FileApiTest {
         assertError(upload(null, "CHAT", "a.txt", new byte[] {1}), 401, "UNAUTHORIZED");
         assertThat(jdbc.sql("SELECT COUNT(*) FROM files WHERE uploader_id = :id").param("id", ownerId)
                 .query(Long.class).single()).isEqualTo(1);
+    }
+
+    /** 저장된 사본이 있으면 본문을 다시 보내지 않지만, 권한은 매번 확인합니다. */
+    @Test
+    void savedCopyIsReusedOnlyWhileTheViewerMaySeeTheFile() throws Exception {
+        long ownerId = newUser();
+        String owner = token(ownerId);
+        String other = token(newUser());
+        for (String domainType : List.of("LOCAL_POST", "GUIDE_RECRUIT")) {
+            String fileId = data(upload(owner, domainType, "photo.png", ImageSamples.plain("png"))).path("fileId")
+                    .asString();
+            fileIds.add(Long.parseLong(fileId));
+            String path = "/api/v1/files/" + fileId + "/download";
+
+            var first = send("GET", path, owner);
+            String etag = first.headers().firstValue("etag").orElseThrow();
+            // ID는 DB를 새로 만들면 다시 쓰이고, 저장 이름은 드러내지 않습니다.
+            String storedName = jdbc.sql("SELECT stored_name FROM files WHERE file_id = :id").param("id", fileId)
+                    .query(String.class).single();
+            assertThat(etag).matches("\"[0-9a-f]{32}\"").doesNotContain(storedName.substring(0, 8));
+            assertThat(http.send(request("GET", path, owner).header("If-None-Match", "\"" + fileId + "\"").build(),
+                    HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(200);
+            assertThat(first.headers().allValues("cache-control")).singleElement().asString().contains("no-cache",
+                    "private").doesNotContain("max-age", "public");
+            assertThat(first.headers().firstValue("pragma")).isEmpty();
+
+            var again = http.send(request("GET", path, owner).header("If-None-Match", etag).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(again.statusCode()).isEqualTo(304);
+            assertThat(again.body()).isEmpty();
+            assertThat(again.headers().firstValue("cache-control").orElseThrow()).contains("no-cache", "private");
+
+            // 로그아웃한 뒤의 비회원이나 같은 브라우저의 다른 회원은 남의 사본을 304로 확인받지 못합니다.
+            for (String viewer : new String[] {other, null}) {
+                var refused = http.send(request("GET", path, viewer).header("If-None-Match", etag).build(),
+                        HttpResponse.BodyHandlers.ofString());
+                assertError(refused, 404, "FILE_NOT_FOUND");
+                assertThat(refused.headers().firstValue("cache-control").orElseThrow()).contains("no-store");
+                assertThat(refused.headers().firstValue("etag")).isEmpty();
+            }
+        }
+    }
+
+    /** 채팅 파일은 공용 PC의 디스크에 남지 않게 저장하지 못하게 하고, 매번 본문을 보냅니다. */
+    @Test
+    void chatFileIsNeverStoredByTheBrowser() throws Exception {
+        String owner = token(newUser());
+        String fileId = data(upload(owner, "CHAT", "photo.png", ImageSamples.plain("png"))).path("fileId").asString();
+        fileIds.add(Long.parseLong(fileId));
+        String path = "/api/v1/files/" + fileId + "/download";
+
+        for (var request : List.of(request("GET", path, owner),
+                request("GET", path, owner).header("If-None-Match", "\"" + fileId + "\""))) {
+            var response = http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+            assertThat(response.statusCode()).isEqualTo(200);
+            assertThat(response.body()).isNotEmpty();
+            assertThat(response.headers().allValues("cache-control")).singleElement().asString().contains("no-store");
+            assertThat(response.headers().firstValue("etag")).isEmpty();
+        }
+    }
+
+    @Test
+    void hiddenPhotoIsRefusedEvenWithASavedCopy() throws Exception {
+        long ownerId = newUser();
+        String fileId = data(upload(token(ownerId), "LOCAL_POST", "photo.png", ImageSamples.plain("png")))
+                .path("fileId").asString();
+        fileIds.add(Long.parseLong(fileId));
+        jdbc.sql("""
+                INSERT INTO local_posts (user_id, region_code, post_type, content_type_id, title, content)
+                VALUES (:userId, '11110', 'PLACE', 39, '[테스트] 사진 숨김', '본문')
+                """).param("userId", ownerId).update();
+        jdbc.sql("""
+                INSERT INTO local_post_images (post_id, file_id, sort_order)
+                SELECT post_id, :fileId, 1 FROM local_posts WHERE user_id = :userId
+                """).param("fileId", fileId).param("userId", ownerId).update();
+        String path = "/api/v1/files/" + fileId + "/download";
+        String etag = send("GET", path, null).headers().firstValue("etag").orElseThrow();
+        assertThat(conditional(path, etag).statusCode()).isEqualTo(304);
+
+        jdbc.sql("UPDATE local_posts SET is_hidden = 1 WHERE user_id = :userId").param("userId", ownerId).update();
+
+        assertError(conditional(path, etag), 404, "FILE_NOT_FOUND");
+    }
+
+    private HttpResponse<String> conditional(String path, String etag) throws Exception {
+        return http.send(request("GET", path, null).header("If-None-Match", etag).build(),
+                HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test
+    void partOfAFileCanStillBeRequested() throws Exception {
+        String owner = token(newUser());
+        String fileId = data(upload(owner, "CHAT", "a.txt", "0123456789".getBytes(StandardCharsets.UTF_8)))
+                .path("fileId").asString();
+        fileIds.add(Long.parseLong(fileId));
+        String path = "/api/v1/files/" + fileId + "/download";
+
+        var part = http.send(request("GET", path, owner).header("Range", "bytes=2-4").build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(part.statusCode()).isEqualTo(206);
+        assertThat(part.body()).isEqualTo("234");
+        assertThat(part.headers().firstValue("content-range")).contains("bytes 2-4/10");
+
+        assertThat(http.send(request("GET", path, owner).header("Range", "bytes=20-").build(),
+                HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(416);
+    }
+
+    /** 가입자가 탈퇴한 뒤 끝난 업로드처럼 DB에 기록하지 못하면 디스크에도 남기지 않습니다. */
+    @Test
+    void uploadOfAMissingMemberLeavesNoFile() throws Exception {
+        long before = storedFiles();
+
+        assertThatThrownBy(() -> fileService.upload(Long.MAX_VALUE, FileDomainType.CHAT,
+                new MockMultipartFile("file", "a.txt", null, new byte[] {1})))
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        assertThat(storedFiles()).isEqualTo(before);
+    }
+
+    private static long storedFiles() throws IOException {
+        try (var paths = Files.walk(UPLOAD_DIR)) {
+            return paths.filter(Files::isRegularFile).count();
+        }
+    }
+
+    /** 비로그인으로도 받을 수 있는 사진에 촬영 위치가 남지 않습니다. */
+    @Test
+    void photosAreServedWithoutLocation() throws Exception {
+        String owner = token(newUser());
+        byte[] original = ImageSamples.jpegWithGps(6);
+        for (String domainType : List.of("LOCAL_POST", "GUIDE_RECRUIT", "CHAT")) {
+            JsonNode data = data(upload(owner, domainType, "photo.jpg", original));
+            String fileId = data.path("fileId").asString();
+            fileIds.add(Long.parseLong(fileId));
+            var downloaded = http.send(request("GET", "/api/v1/files/" + fileId + "/download", owner).build(),
+                    HttpResponse.BodyHandlers.ofByteArray());
+            assertThat(downloaded.statusCode()).isEqualTo(200);
+            assertThat(new String(downloaded.body(), StandardCharsets.ISO_8859_1)).contains("Exif")
+                    .doesNotContain(ImageSamples.SECRET);
+            assertThat(downloaded.body()).hasSize(data.path("fileSize").asInt()).hasSizeLessThan(original.length);
+        }
+        assertError(upload(owner, "LOCAL_POST", "photo.jpg", new byte[] {1, 2, 3}), 400, "UNSUPPORTED_FILE_TYPE");
     }
 
     /** 한글은 UTF-8로 한 글자에 3바이트(자모로 분리되면 최대 9바이트)라, 톰캣 기본값(파트 헤더 512바이트)에서는 413이었습니다. */

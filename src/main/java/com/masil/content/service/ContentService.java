@@ -24,8 +24,8 @@ public class ContentService {
     @Transactional(readOnly = true)
     public ContentPageResponse getContents(ContentSearchCondition condition) {
         validateRegion(condition);
-        List<ContentItem> content = contentDao.findContents(condition);
         long total = contentDao.countContents(condition);
+        List<ContentItem> content = condition.getOffset() < total ? contentDao.findContents(condition) : List.of();
         return new ContentPageResponse(content, condition.getPage(), condition.getSize(), total,
                 Math.ceilDiv(total, condition.getSize()));
     }

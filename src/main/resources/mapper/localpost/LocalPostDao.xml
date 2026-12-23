@@ -51,6 +51,10 @@
         SELECT file_id FROM local_post_images WHERE post_id = #{postId} ORDER BY sort_order
     </select>
 
+    <select id="findImageOrders" resultType="com.masil.file.dto.ImageOrder">
+        SELECT file_id, sort_order FROM local_post_images WHERE post_id = #{postId} ORDER BY sort_order
+    </select>
+
     <select id="existsImageOfOtherPost" resultType="boolean">
         SELECT EXISTS (
             SELECT 1 FROM local_post_images
@@ -60,15 +64,25 @@
     </select>
 
     <delete id="deleteImages">
-        DELETE FROM local_post_images WHERE post_id = #{postId}
+        DELETE FROM local_post_images
+        WHERE post_id = #{postId} AND file_id IN
+        <foreach collection="fileIds" item="fileId" open="(" separator="," close=")">#{fileId}</foreach>
     </delete>
 
-    <!-- 목록 순서가 사진 순서(1부터)입니다. -->
+    <update id="updateImageOrders">
+        UPDATE local_post_images
+        SET sort_order = CASE file_id
+            <foreach collection="images" item="image">WHEN #{image.fileId} THEN #{image.sortOrder} </foreach>
+            END
+        WHERE post_id = #{postId} AND file_id IN
+        <foreach collection="images" item="image" open="(" separator="," close=")">#{image.fileId}</foreach>
+    </update>
+
     <insert id="insertImages">
         INSERT INTO local_post_images (post_id, file_id, sort_order)
         VALUES
-        <foreach collection="fileIds" item="fileId" index="index" separator=",">
-            (#{postId}, #{fileId}, #{index} + 1)
+        <foreach collection="images" item="image" separator=",">
+            (#{postId}, #{image.fileId}, #{image.sortOrder})
         </foreach>
     </insert>
 </mapper>

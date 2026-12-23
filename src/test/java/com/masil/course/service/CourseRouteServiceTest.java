@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.text.Normalizer;
 import java.util.Arrays;
 import java.util.List;
 
@@ -121,6 +122,17 @@ class CourseRouteServiceTest {
         assertCode(() -> service.searchPlaces("카페", 0), ErrorCode.INVALID_PAGE_REQUEST);
         assertCode(() -> service.searchPlaces("카페", 201), ErrorCode.INVALID_PAGE_REQUEST);
         verifyNoInteractions(tmap);
+    }
+
+    /** 맥에서 복사한 글자(NFD)도 화면에 보이는 글자로 찾습니다. */
+    @Test
+    void decomposedKeywordIsComposedBeforeSearching() {
+        service.searchPlaces(Normalizer.normalize("해운대", Normalizer.Form.NFD), 1);
+        verify(tmap).searchPlaces("해운대", 1);
+
+        String longest = "각".repeat(100);
+        service.searchPlaces(Normalizer.normalize(longest, Normalizer.Form.NFD), 1);
+        verify(tmap).searchPlaces(longest, 1);
     }
 
     /** 이동 수단을 보내지 않던 기존 요청입니다. */

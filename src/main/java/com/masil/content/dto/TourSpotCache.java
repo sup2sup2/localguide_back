@@ -7,6 +7,7 @@ import lombok.Getter;
 @Getter
 @AllArgsConstructor
 public class TourSpotCache {
+    /** 받았는데 소개글이 없으면 빈 문자열입니다. */
     private final String overview;
     private final String homepage;
     /** {@link TourSpotUsage} JSON입니다. */

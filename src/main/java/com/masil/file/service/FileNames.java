@@ -2,6 +2,7 @@ package com.masil.file.service;
 
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 import com.masil.file.domain.FileDomainType;
 import com.masil.global.exception.BusinessException;
@@ -20,24 +21,30 @@ final class FileNames {
             "txt", "text/plain",
             "zip", "application/zip");
 
+    /** 제어 문자와 글자 방향을 바꾸는 문자입니다. 방향 문자(U+202E 등)가 있으면 zip이 "….jpg"처럼 보일 수 있습니다. */
+    private static final Pattern HIDDEN =
+            Pattern.compile("[\\p{Cntrl}\\u061C\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069]");
+
     private FileNames() {
     }
 
-    /** 경로 부분과 제어 문자를 빼고 255자 안으로 줄인 원래 파일 이름입니다. 남는 이름이 없으면 null입니다. */
+    /** 경로 부분과 제어·방향 문자를 빼고 255자 안으로 줄인 원래 파일 이름입니다. 남는 이름이 없으면 null입니다. */
     static String clean(String originalFilename) {
         if (originalFilename == null) {
             return null;
         }
         String name = originalFilename.substring(Math.max(originalFilename.lastIndexOf('/'),
                 originalFilename.lastIndexOf('\\')) + 1);
-        name = name.replaceAll("\\p{Cntrl}", "").strip();
+        name = HIDDEN.matcher(name).replaceAll("").strip();
         if (name.isEmpty()) {
             return null;
         }
         if (name.length() > MAX_ORIGINAL_NAME) {
             int dot = name.lastIndexOf('.');
             String extension = dot > 0 && name.length() - dot <= 16 ? name.substring(dot) : "";
-            name = name.substring(0, MAX_ORIGINAL_NAME - extension.length()) + extension;
+            int end = MAX_ORIGINAL_NAME - extension.length();
+            // 이모지처럼 두 칸을 쓰는 글자의 가운데를 자르지 않습니다.
+            name = name.substring(0, Character.isHighSurrogate(name.charAt(end - 1)) ? end - 1 : end) + extension;
         }
         return name;
     }
@@ -60,5 +67,9 @@ final class FileNames {
 
     static String contentType(String extension) {
         return CONTENT_TYPES.get(extension);
+    }
+
+    static boolean isImage(String extension) {
+        return contentType(extension).startsWith("image/");
     }
 }
