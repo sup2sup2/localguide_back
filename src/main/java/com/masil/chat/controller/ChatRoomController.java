@@ -19,8 +19,10 @@ import com.masil.chat.dto.ChatMessagePageResponse;
 import com.masil.chat.dto.ChatReadRequest;
 import com.masil.chat.dto.ChatRoomResponse;
 import com.masil.chat.dto.ChatSummaryResponse;
+import com.masil.chat.dto.ChatSummaryUsageResponse;
 import com.masil.chat.service.ChatRoomService;
 import com.masil.chat.service.ChatSummaryService;
+import com.masil.global.dao.DeadlockRetry;
 import com.masil.global.web.ApiResponse;
 
 import lombok.RequiredArgsConstructor;
@@ -41,7 +43,8 @@ public class ChatRoomController {
     @PostMapping("/direct")
     public ApiResponse<ChatRoomResponse> openDirect(@AuthenticationPrincipal Jwt jwt,
                                                     @RequestBody ChatDirectRoomRequest request) {
-        return ApiResponse.ok(chatRoomService.openDirectRoom(userId(jwt), request));
+        return ApiResponse.ok(DeadlockRetry.run("Direct chat room",
+                () -> chatRoomService.openDirectRoom(userId(jwt), request)));
     }
 
     @GetMapping("/{roomId}/messages")
@@ -54,6 +57,12 @@ public class ChatRoomController {
     @PostMapping("/{roomId}/summary")
     public ApiResponse<ChatSummaryResponse> summarize(@AuthenticationPrincipal Jwt jwt, @PathVariable long roomId) {
         return ApiResponse.ok(chatSummaryService.summarize(userId(jwt), roomId));
+    }
+
+    @GetMapping("/{roomId}/summary/usage")
+    public ApiResponse<ChatSummaryUsageResponse> summaryUsage(@AuthenticationPrincipal Jwt jwt,
+                                                              @PathVariable long roomId) {
+        return ApiResponse.ok(chatSummaryService.usage(userId(jwt), roomId));
     }
 
     @PatchMapping("/{roomId}/read")

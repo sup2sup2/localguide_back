@@ -29,6 +29,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -58,10 +59,12 @@ import org.springframework.web.socket.messaging.WebSocketStompClient;
 import com.masil.auth.service.AuthService;
 import com.masil.chat.service.ChatRoomCommandService;
 import com.masil.chat.service.ChatWithdrawalService;
+import com.masil.file.ImageSamples;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
 import com.masil.global.security.JwtTokens;
 import com.masil.user.service.UserService;
+import com.masil.user.support.UsageLimitKeys;
 import com.sun.net.httpserver.HttpServer;
 
 import tools.jackson.databind.JsonNode;
@@ -91,6 +94,9 @@ class ChatApiTest {
 
     @Autowired
     UserService users;
+
+    @Autowired
+    UsageLimitKeys limitKeys;
 
     @Autowired
     AuthService sessions;
@@ -126,8 +132,8 @@ class ChatApiTest {
     static void properties(DynamicPropertyRegistry registry) {
         registry.add("masil.file.upload-dir", UPLOAD_DIR::toString);
         // .env의 실제 키와 주소보다 우선합니다.
-        registry.add("masil.gemini.api-key", () -> "test-key");
-        registry.add("masil.gemini.base-url", () -> "http://127.0.0.1:" + AI.getAddress().getPort());
+        registry.add("masil.claude.api-key", () -> "test-key");
+        registry.add("masil.claude.base-url", () -> "http://127.0.0.1:" + AI.getAddress().getPort());
     }
 
     @AfterEach
@@ -263,6 +269,22 @@ class ChatApiTest {
         assertThat(rejoined.path("unreadCount").asLong()).isZero();
     }
 
+    /** AI 횟수는 회원 번호가 아니라 소셜 계정으로 세므로, 탈퇴하고 다시 가입해도 이어집니다. */
+    @Test
+    void rejoiningKeepsTheUsageLimitKey() {
+        LocalDateTime now = LocalDateTime.now();
+        String account = UUID.randomUUID().toString();
+        long firstId = users.signUp("google", account, "재가입", now, now).getUserId();
+        userIds.add(firstId);
+        String key = limitKeys.of(firstId);
+        users.withdraw(firstId);
+        long secondId = users.signUp("google", account, "재가입", now, now).getUserId();
+        userIds.add(secondId);
+
+        assertThat(secondId).isNotEqualTo(firstId);
+        assertThat(limitKeys.of(secondId)).isEqualTo(key).isNotEqualTo(limitKeys.of(newUser("다른회원")));
+    }
+
     @Test
     void summarizesTheRoomForParticipantsWithoutSendingNicknames() throws Exception {
         long ownerId = newUser("요약모임장");
@@ -273,6 +295,9 @@ class ChatApiTest {
         String path = "/api/v1/chat/rooms/" + roomId + "/summary";
         AI_REQUESTS.clear();
 
+        assertThat(send("GET", path + "/usage", owner, null).body())
+                .contains("\"data\":{\"dailyLimit\":10,\"remaining\":10,\"status\":\"AVAILABLE\"}");
+
         // 시스템 메시지와 사진만 있으면 AI를 부르지 않습니다.
         commands.sendSystemMessage(roomId, "모임 안내");
         insertMessage(roomId, memberId, "IMAGE", null, uploadChatFile(token(memberId), "secret-name.png"));
@@ -280,6 +305,7 @@ class ChatApiTest {
         assertThat(empty.path("summary").isNull()).isTrue();
         assertThat(empty.path("decisions").size()).isZero();
         assertThat(empty.path("messageCount").asInt()).isZero();
+        assertUsage(empty.path("usage"), 10, "AVAILABLE");
         assertThat(AI_REQUESTS).isEmpty();
 
         insertText(roomId, ownerId, "내일 10시 광화문이에요");
@@ -294,26 +320,69 @@ class ChatApiTest {
         assertThat(summary.path("hasOlder").isBoolean()).isTrue();
         assertThat(summary.path("hasOlder").asBoolean()).isFalse();
         assertThat(summary.path("createdAt").asString()).matches("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}");
+        assertThat(summary.path("reused").isBoolean()).isTrue();
+        assertThat(summary.path("reused").asBoolean()).isFalse();
+        assertUsage(summary.path("usage"), 9, "AVAILABLE");
         assertThat(AI_REQUESTS.poll()).contains("참여자1: [사진]", "참여자2: 내일 10시 광화문이에요")
                 .doesNotContain(ownerName, nickname(memberId), "secret-name", "모임 안내");
 
         // 다른 참여자가 요청해도 대화가 그대로면 AI를 다시 부르지 않습니다.
-        assertThat(data(send("POST", path, token(memberId), null))).isEqualTo(summary);
+        JsonNode reused = data(send("POST", path, token(memberId), null));
+        assertThat(reused.path("reused").asBoolean()).isTrue();
+        assertUsage(reused.path("usage"), 10, "AVAILABLE");
+        for (String field : List.of("summary", "decisions", "openQuestions", "messageCount", "hasOlder", "createdAt")) {
+            assertThat(reused.path(field)).isEqualTo(summary.path(field));
+        }
         assertThat(AI_REQUESTS).isEmpty();
 
         assertError(send("POST", path, token(newUser("구경꾼")), null), 404, "NOT_FOUND");
         assertError(send("POST", "/api/v1/chat/rooms/999999999999/summary", owner, null), 404, "NOT_FOUND");
         assertError(send("POST", path, null, null), 401, "UNAUTHORIZED");
+        assertError(send("GET", path + "/usage", token(newUser("구경꾼둘")), null), 404, "NOT_FOUND");
+        assertError(send("GET", "/api/v1/chat/rooms/999999999999/summary/usage", owner, null), 404, "NOT_FOUND");
+        assertError(send("GET", path + "/usage", null, null), 401, "UNAUTHORIZED");
         assertThat(AI_REQUESTS).isEmpty();
 
         insertText(roomId, ownerId, "준비물은 없어요");
         aiAnswer = "요약할 수 없어요";
         assertError(send("POST", path, owner, null), 503, "CHAT_SUMMARY_UNAVAILABLE");
+        assertUsage(data(send("GET", path + "/usage", owner, null)), 8, "AVAILABLE");
 
         // 답을 기다리는 동안 방을 나가면 볼 수 없습니다.
         aiAnswer = "{\"summary\":\"요약\",\"decisions\":[],\"openQuestions\":[]}";
         whileAiAnswers = () -> commands.leaveGroupRoom(recruitIds.getLast(), memberId);
         assertError(send("POST", path, token(memberId), null), 404, "NOT_FOUND");
+    }
+
+    @Test
+    void theDailySummaryLimitSurvivesRejoiningAndKeepsTheLastSummary() throws Exception {
+        LocalDateTime now = LocalDateTime.now();
+        String account = UUID.randomUUID().toString();
+        long ownerId = newUser("한도모임장");
+        long memberId = users.signUp("google", account, "한도회원", now, now).getUserId();
+        userIds.add(memberId);
+        long roomId = commands.createGroupRoom(newRecruit(ownerId), "한도 모임", ownerId);
+        commands.addParticipant(roomId, memberId);
+        String path = "/api/v1/chat/rooms/" + roomId + "/summary";
+        String member = token(memberId);
+        aiAnswer = "{\"summary\":\"요약\",\"decisions\":[],\"openQuestions\":[]}";
+        whileAiAnswers = () -> { };
+        for (int left = 9; left >= 0; left--) {
+            insertText(roomId, ownerId, "새 글 " + left);
+            assertUsage(data(send("POST", path, member, null)).path("usage"), left, left > 0 ? "AVAILABLE" : "USER_LIMIT");
+        }
+        assertThat(data(send("POST", path, member, null)).path("reused").asBoolean()).isTrue();
+        insertText(roomId, ownerId, "마지막 글");
+        assertError(send("POST", path, member, null), 429, "CHAT_SUMMARY_LIMITED");
+        assertUsage(data(send("GET", path + "/usage", member, null)), 0, "USER_LIMIT");
+        assertUsage(data(send("GET", path + "/usage", token(ownerId), null)), 10, "AVAILABLE");
+
+        users.withdraw(memberId);
+        long rejoinedId = users.signUp("google", account, "한도회원", now, now).getUserId();
+        userIds.add(rejoinedId);
+        commands.addParticipant(roomId, rejoinedId);
+        assertUsage(data(send("GET", path + "/usage", token(rejoinedId), null)), 0, "USER_LIMIT");
+        AI_REQUESTS.clear();
     }
 
     /** 1:1 방은 그 모집 글의 가이드에게만 엽니다. 있는 회원과 없는 회원의 오류가 같아 회원 ID를 알아낼 수 없습니다. */
@@ -529,7 +598,8 @@ class ChatApiTest {
         assertThat(count("SELECT is_read_only FROM chat_rooms WHERE room_id = " + roomId)).isEqualTo(1);
         assertThat(count("SELECT COUNT(*) FROM chat_messages WHERE room_id = " + roomId
                 + " AND sender_id IS NULL AND content = '마지막 인사'")).isEqualTo(1);
-        assertThat(count("SELECT COUNT(*) FROM files WHERE file_id = " + orphanFile)).isZero();
+        Awaitility.await().untilAsserted(() ->
+                assertThat(count("SELECT COUNT(*) FROM files WHERE file_id = " + orphanFile)).isZero());
         assertThat(count("SELECT COUNT(*) FROM files WHERE file_id = " + sharedFile
                 + " AND uploader_id IS NULL AND pending_delete_at IS NULL")).isEqualTo(1);
         assertThat(sendBytes(download, staying).statusCode()).isEqualTo(200);
@@ -548,10 +618,82 @@ class ChatApiTest {
         data(send("DELETE", "/api/v1/chat/rooms/" + roomId + "/leave", staying, null));
         assertThat(count("SELECT COUNT(*) FROM chat_rooms WHERE room_id = " + roomId)).isZero();
         assertThat(count("SELECT COUNT(*) FROM chat_messages WHERE room_id = " + roomId)).isZero();
-        assertThat(count("SELECT COUNT(*) FROM files WHERE file_id = " + sharedFile)).isZero();
+        Awaitility.await().untilAsserted(() ->
+                assertThat(count("SELECT COUNT(*) FROM files WHERE file_id = " + sharedFile)).isZero());
+    }
+
+    /** 같은 가이드에게 문의한 방이 여러 개여도 모집 제목으로 구분합니다. */
+    @Test
+    void roomsShowTheCurrentRecruitTitle() throws Exception {
+        long guideId = newUser("제목가이드");
+        String member = token(newUser("문의회원"));
+        List<Long> recruits = List.of(ChatFixtures.insertRecruit(jdbc, guideId, "바다 투어"),
+                ChatFixtures.insertRecruit(jdbc, guideId, "시장 투어"));
+        recruitIds.addAll(recruits);
+        for (long recruitId : recruits) {
+            JsonNode opened = data(send("POST", "/api/v1/chat/rooms/direct", member,
+                    "{\"targetUserId\":" + guideId + ",\"recruitId\":" + recruitId + "}"));
+            assertThat(opened.path("recruitTitle").asString()).isEqualTo(recruitId == recruits.get(0) ? "바다 투어" : "시장 투어");
+            assertThat(opened.path("title").isNull()).isTrue();
+        }
+        long group = commands.createGroupRoom(recruits.get(0), "바다 투어", guideId);
+
+        jdbc.sql("UPDATE guide_recruits SET title = '바다 산책', is_hidden = 1 WHERE recruit_id = :id")
+                .param("id", recruits.get(0)).update();
+        JsonNode rooms = data(send("GET", "/api/v1/chat/rooms", member, null));
+        assertThat(rooms.size()).isEqualTo(2);
+        assertThat(rooms).allSatisfy(room -> assertThat(room.path("recruitTitle").asString())
+                .isEqualTo(room.path("recruitId").asString().equals(Long.toString(recruits.get(0)))
+                        ? "바다 산책" : "시장 투어"));
+        JsonNode groupRoom = data(send("GET", "/api/v1/chat/rooms", token(guideId), null)).valueStream()
+                .filter(room -> room.path("roomId").asString().equals(Long.toString(group))).findFirst().orElseThrow();
+        assertThat(groupRoom.path("title").asString()).isEqualTo("바다 산책");
+        assertThat(groupRoom.path("recruitTitle").asString()).isEqualTo("바다 산책");
+
+        jdbc.sql("DELETE FROM guide_recruits WHERE recruit_id = :id").param("id", recruits.get(0)).update();
+        JsonNode orphan = data(send("GET", "/api/v1/chat/rooms", member, null)).valueStream()
+                .filter(room -> room.path("recruitId").isNull()).findFirst().orElseThrow();
+        assertThat(orphan.has("recruitTitle")).isTrue();
+        assertThat(orphan.path("recruitTitle").isNull()).isTrue();
     }
 
     // ---- STOMP ----
+
+    /** 서버가 10초마다 신호를 보내고, 클라이언트의 신호가 끊기면 연결을 닫습니다. */
+    @Test
+    void heartbeatKeepsTellingAndClosesSilentConnections() throws Exception {
+        BlockingQueue<String> frames = new LinkedBlockingQueue<>();
+        CompletableFuture<Void> closed = new CompletableFuture<>();
+        var socket = http.newWebSocketBuilder().subprotocols("v12.stomp").buildAsync(
+                URI.create("ws://127.0.0.1:" + port + "/ws-stomp"), new java.net.http.WebSocket.Listener() {
+                    @Override
+                    public java.util.concurrent.CompletionStage<?> onText(java.net.http.WebSocket ws,
+                                                                          CharSequence data, boolean last) {
+                        frames.add(data.toString());
+                        ws.request(1);
+                        return null;
+                    }
+
+                    @Override
+                    public java.util.concurrent.CompletionStage<?> onClose(java.net.http.WebSocket ws, int status,
+                                                                           String reason) {
+                        closed.complete(null);
+                        return null;
+                    }
+
+                    @Override
+                    public void onError(java.net.http.WebSocket ws, Throwable error) {
+                        closed.complete(null);
+                    }
+                }).get(WAIT_SECONDS, TimeUnit.SECONDS);
+        socket.sendText("CONNECT\naccept-version:1.2\nheart-beat:10000,10000\nAuthorization:Bearer "
+                + token(newUser("조용한회원")) + "\n\n\0", true);
+
+        assertThat(frames.poll(WAIT_SECONDS, TimeUnit.SECONDS)).startsWith("CONNECTED").contains("heart-beat:10000,10000");
+        // Spring은 10초마다 보고 마지막 전송에서 10초가 넘었을 때만 보내므로, 첫 신호는 늦으면 20초를 조금 넘어 옵니다.
+        assertThat(frames.poll(30, TimeUnit.SECONDS)).isEqualTo("\n");
+        closed.get(45, TimeUnit.SECONDS);
+    }
 
     @Test
     void stompConnectSubscribeSendAndErrors() throws Exception {
@@ -752,7 +894,7 @@ class ChatApiTest {
         body.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"domainType\"\r\n\r\nCHAT\r\n--"
                 + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + filename
                 + "\"\r\nContent-Type: application/octet-stream\r\n\r\n").getBytes(StandardCharsets.UTF_8));
-        body.write("chat file".getBytes(StandardCharsets.UTF_8));
+        body.write(filename.endsWith(".png") ? ImageSamples.plain("png") : "chat file".getBytes(StandardCharsets.UTF_8));
         body.write(("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/v1/files"))
                 .header("Content-Type", "multipart/form-data; boundary=" + boundary)
@@ -788,6 +930,13 @@ class ChatApiTest {
     private JsonNode data(HttpResponse<String> response) {
         assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
         return json.readTree(response.body()).path("data");
+    }
+
+    private static void assertUsage(JsonNode usage, int remaining, String status) {
+        assertThat(usage.path("dailyLimit").asInt()).isEqualTo(10);
+        assertThat(usage.path("remaining").isInt()).isTrue();
+        assertThat(usage.path("remaining").asInt()).isEqualTo(remaining);
+        assertThat(usage.path("status").asString()).isEqualTo(status);
     }
 
     private void assertError(HttpResponse<String> response, int status, String code) {
@@ -866,15 +1015,17 @@ class ChatApiTest {
         return value;
     }
 
-    /** 받은 요청 본문을 AI_REQUESTS에 모으고 aiAnswer를 Gemini 응답 모양으로 돌려줍니다. */
+    /** 받은 요청 본문을 AI_REQUESTS에 모으고 aiAnswer를 Claude 응답 모양으로 돌려줍니다. */
     private static HttpServer startAi() {
         try {
             HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
             server.createContext("/", exchange -> {
                 AI_REQUESTS.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
                 whileAiAnswers.run();
-                byte[] body = JsonMapper.builder().build().writeValueAsBytes(Map.of("candidates", List.of(Map.of(
-                        "finishReason", "STOP", "content", Map.of("parts", List.of(Map.of("text", aiAnswer)))))));
+                byte[] body = JsonMapper.builder().build().writeValueAsBytes(Map.of("id", "msg_1",
+                        "type", "message", "role", "assistant", "model", "m", "stop_reason", "end_turn",
+                        "content", List.of(Map.of("type", "text", "text", aiAnswer)),
+                        "usage", Map.of("input_tokens", 10, "output_tokens", 5)));
                 exchange.getResponseHeaders().set("Content-Type", "application/json;charset=utf-8");
                 exchange.sendResponseHeaders(200, body.length);
                 exchange.getResponseBody().write(body);

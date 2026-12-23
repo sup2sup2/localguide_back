@@ -16,6 +16,7 @@ import static org.mockito.Mockito.when;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.LongStream;
 
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
@@ -31,14 +32,20 @@ import com.masil.chat.dao.ChatMessageDao;
 import com.masil.chat.dao.ChatParticipantDao;
 import com.masil.chat.dao.ChatRoomDao;
 import com.masil.chat.domain.ChatMessageType;
+import com.masil.chat.domain.ChatSummaryStatus;
 import com.masil.chat.dto.ChatMessageRow;
 import com.masil.chat.dto.ChatSummaryResponse;
 import com.masil.chat.dto.ChatSummaryText;
+import com.masil.chat.dto.ChatSummaryUsageResponse;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
+import com.masil.user.dao.UserDao;
+import com.masil.user.domain.User;
+import com.masil.user.support.UsageLimitKeys;
 
 class ChatSummaryServiceTest {
     private static final long ME = 1L;
+    private static final long REJOINED = 9L;
     private static final long ROOM = 50L;
 
     private ChatParticipantDao participants;
@@ -53,7 +60,8 @@ class ChatSummaryServiceTest {
         messages = mock(ChatMessageDao.class);
         client = mock(ChatSummaryClient.class);
         service = new ChatSummaryService(messages,
-                new ChatRoomSupport(mock(ChatRoomDao.class), participants, messages, new RecordingEvents()), client);
+                new ChatRoomSupport(mock(ChatRoomDao.class), participants, messages, new RecordingEvents()), client,
+                limitKeys());
         when(participants.exists(anyLong(), anyLong())).thenReturn(true);
         when(client.isConfigured()).thenReturn(true);
         when(client.summarize(any())).thenReturn(text("요약"));
@@ -134,6 +142,31 @@ class ChatSummaryServiceTest {
         verify(messages, times(2)).findLatestForSummary(ROOM, ChatSummaryService.MAX_MESSAGES + 1);
     }
 
+    /** 긴 글로 채운 방은 최근 글부터 3만 자까지만 보냅니다. 시각과 별칭, 이모지(두 칸)도 셉니다. */
+    @Test
+    void longConversationsAreCutToTheLatestPart() {
+        ChatMessageRow[] rows = LongStream.rangeClosed(1, 300)
+                .mapToObj(i -> text(i % 12 + 1, "회원", "%03d".formatted(i) + "😀".repeat(400))).toArray(ChatMessageRow[]::new);
+        room(rows);
+        ChatSummaryResponse response = service.summarize(ME, ROOM);
+
+        String sent = sentTranscript();
+        int lineLength = sent.length() / response.getMessageCount();
+        assertThat(sent.length()).isBetween(30_000 - lineLength - 10, 30_000);
+        assertThat(sent.lines()).hasSize(response.getMessageCount());
+        assertThat(sent).startsWith("[2026-12-21(월) 10:00] 참여자1: ").contains(": 300😀").endsWith("😀\n");
+        assertThat(response.isHasOlder()).isTrue();
+    }
+
+    @Test
+    void ordinaryConversationsAreSentWhole() {
+        room(LongStream.rangeClosed(1, 300).mapToObj(i -> text(i % 5 + 1, "회원", "가".repeat(60)))
+                .toArray(ChatMessageRow[]::new));
+        ChatSummaryResponse response = service.summarize(ME, ROOM);
+        assertThat(response.getMessageCount()).isEqualTo(300);
+        assertThat(response.isHasOlder()).isFalse();
+    }
+
     @Test
     void roomsWithoutTextNeedNoAi() {
         when(client.isConfigured()).thenReturn(false);
@@ -179,6 +212,96 @@ class ChatSummaryServiceTest {
     }
 
     @Test
+    void rejoiningDoesNotResetTheDailyLimit() {
+        for (int i = 0; i < ChatSummaryService.DAILY_PER_USER; i++) {
+            room(text(1L, "회원", "안녕" + i));
+            service.summarize(ME, ROOM);
+        }
+        room(text(1L, "회원", "새 글"));
+        assertCode(() -> service.summarize(REJOINED, ROOM), ErrorCode.CHAT_SUMMARY_LIMITED);
+        assertThat(service.summarize(2L, ROOM).getSummary()).isEqualTo("요약");
+    }
+
+    @Test
+    void onlyNewSummariesReduceTheRemainingCount() {
+        assertUsage(service.usage(ME, ROOM), ChatSummaryService.DAILY_PER_USER, ChatSummaryStatus.AVAILABLE);
+
+        room(text(1L, "회원", null, ChatMessageType.IMAGE));
+        ChatSummaryResponse empty = service.summarize(ME, ROOM);
+        assertThat(empty.isReused()).isFalse();
+        assertUsage(empty.getUsage(), ChatSummaryService.DAILY_PER_USER, ChatSummaryStatus.AVAILABLE);
+
+        room(text(1L, "회원", "안녕"));
+        ChatSummaryResponse created = service.summarize(ME, ROOM);
+        assertThat(created.isReused()).isFalse();
+        assertUsage(created.getUsage(), 9, ChatSummaryStatus.AVAILABLE);
+
+        ChatSummaryResponse again = service.summarize(ME, ROOM);
+        assertThat(again.isReused()).isTrue();
+        assertUsage(again.getUsage(), 9, ChatSummaryStatus.AVAILABLE);
+        // 다른 참여자가 만든 요약을 봐도 줄지 않습니다.
+        ChatSummaryResponse others = service.summarize(2L, ROOM);
+        assertThat(others.isReused()).isTrue();
+        assertUsage(others.getUsage(), 10, ChatSummaryStatus.AVAILABLE);
+        assertUsage(service.usage(ME, ROOM), 9, ChatSummaryStatus.AVAILABLE);
+    }
+
+    @Test
+    void theLastSummaryStaysAvailableAfterTheDailyLimit() {
+        ChatSummaryResponse last = null;
+        for (int i = 0; i < ChatSummaryService.DAILY_PER_USER; i++) {
+            room(text(1L, "회원", "안녕" + i));
+            last = service.summarize(ME, ROOM);
+        }
+        assertUsage(last.getUsage(), 0, ChatSummaryStatus.USER_LIMIT);
+        ChatSummaryResponse again = service.summarize(ME, ROOM);
+        assertThat(again.isReused()).isTrue();
+        assertUsage(again.getUsage(), 0, ChatSummaryStatus.USER_LIMIT);
+
+        room(text(1L, "회원", "새 글"));
+        assertCode(() -> service.summarize(ME, ROOM), ErrorCode.CHAT_SUMMARY_LIMITED);
+        // 탈퇴하고 다시 가입한 회원도 남은 횟수가 이어집니다.
+        assertUsage(service.usage(REJOINED, ROOM), 0, ChatSummaryStatus.USER_LIMIT);
+        assertUsage(service.usage(2L, ROOM), 10, ChatSummaryStatus.AVAILABLE);
+    }
+
+    @Test
+    void theReasonIsKnownWhenTheWholeServerIsFull() {
+        for (int i = 0; i < ChatSummaryService.DAILY_TOTAL; i++) {
+            room(text(1L, "회원", "안녕" + i));
+            service.summarize(100L + i / ChatSummaryService.DAILY_PER_USER, ROOM);
+        }
+        room(text(1L, "회원", "새 글"));
+        assertCode(() -> service.summarize(ME, ROOM), ErrorCode.CHAT_SUMMARY_LIMITED);
+        assertUsage(service.usage(ME, ROOM), 10, ChatSummaryStatus.SERVER_LIMIT);
+    }
+
+    @Test
+    void aSecondRequestWhileWaitingIsRefusedAsBusyAndNotCounted() {
+        room(text(1L, "회원", "안녕"));
+        when(client.summarize(any())).thenAnswer(call -> {
+            assertCode(() -> service.summarize(ME, ROOM), ErrorCode.CHAT_SUMMARY_LIMITED);
+            assertUsage(service.usage(ME, ROOM), 9, ChatSummaryStatus.BUSY);
+            return text("요약");
+        });
+        assertUsage(service.summarize(ME, ROOM).getUsage(), 9, ChatSummaryStatus.AVAILABLE);
+    }
+
+    @Test
+    void failedRequestsReduceTheRemainingCount() {
+        room(text(1L, "회원", "안녕"));
+        when(client.summarize(any())).thenThrow(new BusinessException(ErrorCode.CHAT_SUMMARY_UNAVAILABLE));
+        assertCode(() -> service.summarize(ME, ROOM), ErrorCode.CHAT_SUMMARY_UNAVAILABLE);
+        assertUsage(service.usage(ME, ROOM), 9, ChatSummaryStatus.AVAILABLE);
+    }
+
+    @Test
+    void onlyParticipantsCanSeeTheUsage() {
+        when(participants.exists(ROOM, ME)).thenReturn(false);
+        assertCode(() -> service.usage(ME, ROOM), ErrorCode.NOT_FOUND);
+    }
+
+    @Test
     void aMissingKeyIsNotCounted() {
         room(text(1L, "회원", "안녕"));
         when(client.isConfigured()).thenReturn(false);
@@ -196,6 +319,17 @@ class ChatSummaryServiceTest {
         assertThat(AnnotatedElementUtils.hasAnnotation(ChatSummaryService.class, Transactional.class)).isFalse();
         assertThat(AnnotatedElementUtils.hasAnnotation(
                 ChatSummaryService.class.getMethod("summarize", long.class, long.class), Transactional.class)).isFalse();
+    }
+
+    /** 1번이 탈퇴하고 9번으로 다시 가입했습니다. 나머지는 번호마다 다른 계정입니다. */
+    private static UsageLimitKeys limitKeys() {
+        UserDao users = mock(UserDao.class);
+        when(users.findById(anyLong())).thenAnswer(call -> {
+            long id = call.getArgument(0);
+            return Optional.of(new User(id, "KAKAO", "social-" + (id == REJOINED ? ME : id), "회원", "USER", null, null, null,
+                    null));
+        });
+        return new UsageLimitKeys(users);
     }
 
     /** rows는 오래된 것부터 적고, DAO처럼 최신순으로 돌려줍니다. */
@@ -219,6 +353,12 @@ class ChatSummaryServiceTest {
         ArgumentCaptor<String> sent = ArgumentCaptor.forClass(String.class);
         verify(client, atLeastOnce()).summarize(sent.capture());
         return sent.getValue();
+    }
+
+    private static void assertUsage(ChatSummaryUsageResponse usage, int remaining, ChatSummaryStatus status) {
+        assertThat(usage.getDailyLimit()).isEqualTo(ChatSummaryService.DAILY_PER_USER);
+        assertThat(usage.getRemaining()).isEqualTo(remaining);
+        assertThat(usage.getStatus()).isEqualTo(status);
     }
 
     private static void assertCode(ThrowingCallable call, ErrorCode expected) {
