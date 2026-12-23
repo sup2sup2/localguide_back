@@ -6,6 +6,7 @@
         두 표를 모두 이은 뒤 정렬하면 느리므로, 표마다 조건을 걸어 정렬하고 이 쪽까지 필요한 만큼만 자른 다음 이어서 다시
         정렬합니다. 그래서 표 안의 정렬(tourOrder, localOrder)은 전체 정렬(contentOrder)과 순서가 같아야 합니다.
         source를 고르면 다른 표는 읽지 않습니다.
+        최신순에서는 사진 없는 관광지(photoless = 1)를 맨 뒤에 둡니다. 추천 글은 사진이 없어도 뒤로 보내지 않습니다.
     -->
 
     <!-- ${table}은 표의 별칭, ${address}는 주소 칸입니다. 고정된 이름만 넣습니다. -->
@@ -44,7 +45,7 @@
                 ORDER BY c.source ASC, COALESCE(c.like_count, 0) DESC, c.sort_at IS NULL, c.sort_at DESC, c.id DESC
             </when>
             <otherwise>
-                ORDER BY c.sort_at IS NULL, c.sort_at DESC, c.source ASC, c.id DESC
+                ORDER BY c.photoless, c.sort_at IS NULL, c.sort_at DESC, c.source ASC, c.id DESC
             </otherwise>
         </choose>
     </sql>
@@ -72,6 +73,46 @@
     <sql id="scanTour">/*+ NO_INDEX(s idx_tour_spots_list) */</sql>
     <sql id="scanLocal">/*+ NO_INDEX(p idx_local_posts_list) */</sql>
 
+    <!-- ${photoless}에는 고정된 식만 넣습니다. -->
+    <sql id="tourColumns">
+        'TOUR' AS source, s.spot_id AS id, s.title, s.region_code, s.content_type_id, s.addr1 AS address,
+        s.first_image AS thumbnail_url, s.modified_at AS sort_at, NULL AS like_count, ${photoless} AS photoless
+    </sql>
+
+    <!--
+        최신순의 관광 정보입니다. 사진 여부로 바로 정렬하면 목록 인덱스를 쓰지 못해 모든 행을 정렬하므로, 사진 있는 곳과
+        없는 곳을 따로 인덱스 순서로 읽습니다. 사진 있는 곳만으로 이 쪽까지 채워지면 없는 곳은 읽지 않습니다.
+    -->
+    <sql id="latestTour">
+        (SELECT <include refid="tourColumns"><property name="photoless" value="0"/></include>
+         <include refid="tourFilters"/> AND s.first_image != ''
+         <include refid="tourOrder"/>
+         LIMIT #{end})
+        UNION ALL
+        (SELECT <include refid="tourColumns"><property name="photoless" value="1"/></include>
+         <include refid="tourFilters"/> AND (s.first_image IS NULL OR s.first_image = '')
+           AND #{end} > (
+               SELECT COUNT(*)
+               FROM (SELECT 1 <include refid="tourFilters"/> AND s.first_image != '' LIMIT #{end}) AS photos
+           )
+         <include refid="tourOrder"/>
+         LIMIT #{end})
+    </sql>
+
+    <!-- 검색은 어차피 표를 끝까지 보므로 한 번만 읽으면서 사진 여부까지 정렬합니다. -->
+    <sql id="scannedTour">
+        (SELECT <if test="sort == 'title' or keywordPattern != null"><include refid="scanTour"/></if>
+                <include refid="tourColumns">
+                    <property name="photoless" value="COALESCE(s.first_image, '') = ''"/>
+                </include>
+         <include refid="tourFilters"/>
+         <choose>
+             <when test="sort == 'latest'">ORDER BY photoless, s.modified_at DESC, s.spot_id DESC</when>
+             <otherwise><include refid="tourOrder"/></otherwise>
+         </choose>
+         LIMIT #{end})
+    </sql>
+
     <!--
         지역 이름과 추천 글의 대표 사진(첫 사진), 댓글 수는 이 쪽의 결과에만 붙입니다.
         댓글 수는 비회원에게 보이는 댓글과 대댓글입니다.
@@ -98,20 +139,17 @@
             SELECT c.*
             FROM (
                 <if test="source != 'LOCAL'">
-                    (SELECT <if test="sort == 'title' or keywordPattern != null"><include refid="scanTour"/></if>
-                            'TOUR' AS source, s.spot_id AS id, s.title, s.region_code, s.content_type_id,
-                            s.addr1 AS address, s.first_image AS thumbnail_url, s.modified_at AS sort_at,
-                            NULL AS like_count
-                     <include refid="tourFilters"/>
-                     <include refid="tourOrder"/>
-                     LIMIT #{end})
+                    <choose>
+                        <when test="sort == 'latest' and keywordPattern == null"><include refid="latestTour"/></when>
+                        <otherwise><include refid="scannedTour"/></otherwise>
+                    </choose>
                 </if>
                 <if test="source == 'ALL'">UNION ALL</if>
                 <if test="source != 'TOUR'">
                     (SELECT <if test="sort != 'latest' or keywordPattern != null"><include refid="scanLocal"/></if>
                             'LOCAL' AS source, p.post_id AS id, p.title, p.region_code, p.content_type_id,
                             p.address, NULL AS thumbnail_url, p.created_at AS sort_at,
-                            p.like_count
+                            p.like_count, 0 AS photoless
                      <include refid="localFilters"/>
                      <include refid="localOrder"/>
                      LIMIT #{end})
