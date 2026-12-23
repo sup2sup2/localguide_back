@@ -12,6 +12,7 @@ import com.masil.global.exception.BusinessException;
 import com.masil.payment.client.TossPayment;
 import com.masil.payment.client.TossPaymentsClient;
 import com.masil.payment.client.TossRejectedException;
+import com.masil.payment.client.TossUnavailableException;
 import com.masil.payment.dao.PaymentDao;
 import com.masil.payment.domain.PaymentStatus;
 import com.masil.payment.dto.PaymentRow;
@@ -48,33 +49,54 @@ class PaymentRefundWorker {
         try {
             PaymentRow payment = payments.findById(paymentId)
                     .filter(row -> row.getStatus() == PaymentStatus.REFUNDING).orElse(null);
-            if (payment == null) {
-                return;
+            if (payment != null) {
+                refund(payment);
             }
-            TossPayment canceled = cancel(payment);
-            if (canceled == null || !canceled.isCanceled()) {
-                log.error("Refund of payment {} is not finished; it will be retried", paymentId);
-                return;
-            }
-            payments.markRefunded(paymentId, canceled.getCanceledAt() == null ? LocalDateTime.now(KOREA)
-                    : canceled.getCanceledAt());
-        } catch (BusinessException ex) {
-            log.warn("Refund of payment {} is postponed: {}", paymentId, ex.getErrorCode());
         } catch (RuntimeException ex) {
             log.error("Refund of payment {} failed", paymentId, ex);
         }
     }
 
-    /** 토스가 거절하면 이미 취소된 결제인지 조회합니다. 취소는 됐는데 응답만 받지 못했을 수 있습니다. */
-    private TossPayment cancel(PaymentRow payment) {
+    /**
+     * 끝내지 못하면 오래 걸리는 환불을 로그에서 찾을 수 있도록 결제 번호, 토스 코드와 HTTP 상태, 환불을 시작한 시각을
+     * 한 줄에 남깁니다. 토스가 답하지 않았으면 코드와 상태는 null입니다.
+     */
+    private void refund(PaymentRow payment) {
+        String code = null;
+        Integer httpStatus = null;
         try {
-            return toss.cancel(payment.getPaymentKey(), payment.getCancelReason());
-        } catch (TossRejectedException ex) {
+            TossPayment canceled;
             try {
-                return toss.findByOrderId(payment.getOrderId()).orElse(null);
-            } catch (TossRejectedException ignored) {
-                return null;
+                canceled = toss.cancel(payment.getPaymentKey(), payment.getCancelReason());
+            } catch (TossRejectedException ex) {
+                code = ex.getCode();
+                httpStatus = ex.getHttpStatus();
+                canceled = findCanceled(payment);
             }
+            if (canceled == null || !canceled.isCanceled()) {
+                log.error("Refund of payment {} is not finished; it will be retried. tossCode={}, httpStatus={}, "
+                        + "refundingSince={}", payment.getPaymentId(), code, httpStatus, payment.getUpdatedAt());
+                return;
+            }
+            payments.markRefunded(payment.getPaymentId(), canceled.getCanceledAt() == null ? LocalDateTime.now(KOREA)
+                    : canceled.getCanceledAt());
+        } catch (BusinessException ex) {
+            // 거절된 뒤의 조회까지 실패했으면 처음 거절된 이유를 남깁니다.
+            if (code == null && ex instanceof TossUnavailableException unavailable) {
+                code = unavailable.getCode();
+                httpStatus = unavailable.getHttpStatus();
+            }
+            log.warn("Refund of payment {} is postponed: {}. tossCode={}, httpStatus={}, refundingSince={}",
+                    payment.getPaymentId(), ex.getErrorCode(), code, httpStatus, payment.getUpdatedAt());
+        }
+    }
+
+    /** 토스가 취소를 거절하면 이미 취소된 결제인지 조회합니다. 취소는 됐는데 응답만 받지 못했을 수 있습니다. */
+    private TossPayment findCanceled(PaymentRow payment) {
+        try {
+            return toss.findByOrderId(payment.getOrderId()).orElse(null);
+        } catch (TossRejectedException ignored) {
+            return null;
         }
     }
 }

@@ -42,8 +42,9 @@ public class SettlementService {
     /**
      * 정산 예정일이 지난 결제를 매시 정각에 정산합니다. 서버가 꺼져 있었으면 다음 실행 때 함께 처리합니다.
      * 여러 행을 한꺼번에 잠그면 회원 탈퇴와 교착될 수 있어 한 건씩 바꿉니다.
+     * 환불과 겹쳐도 둘 다 PAID인 행만 바꾸므로 먼저 커밋된 쪽만 적용됩니다.
      */
-    @Scheduled(cron = "0 0 * * * *", scheduler = PaymentSchedulingConfig.SCHEDULER)
+    @Scheduled(cron = "0 0 * * * *", scheduler = PaymentSchedulingConfig.SETTLEMENT_SCHEDULER)
     public void settleDue() {
         LocalDateTime now = LocalDateTime.now();
         int settled = 0;

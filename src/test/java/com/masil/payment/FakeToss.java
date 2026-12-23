@@ -6,6 +6,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -28,6 +29,14 @@ class FakeToss {
     final AtomicInteger cancels = new AtomicInteger();
     volatile Confirm confirm = Confirm.APPROVE;
     volatile int cancelFailures;
+    /** 승인할 때 요청한 금액에 더하는 값입니다. 0이 아니면 다른 금액으로 승인합니다. */
+    volatile int approvedAmountGap;
+    /** 취소를 계속 거절하는 주문입니다. */
+    final Set<String> refusedCancels = ConcurrentHashMap.newKeySet();
+    /** 조회가 계속 실패하는 주문입니다. */
+    final Set<String> brokenLookups = ConcurrentHashMap.newKeySet();
+    /** refusedCancels나 brokenLookups 때문에 실패로 답한 횟수입니다. */
+    final AtomicInteger refusals = new AtomicInteger();
     /** 승인 요청을 받고 답하기 전에 실행합니다. */
     volatile Runnable beforeApproval = () -> { };
 
@@ -55,9 +64,18 @@ class FakeToss {
     void reset() {
         confirm = Confirm.APPROVE;
         cancelFailures = 0;
+        approvedAmountGap = 0;
+        refusedCancels.clear();
+        brokenLookups.clear();
+        refusals.set(0);
         beforeApproval = () -> { };
         approvals.set(0);
         cancels.set(0);
+    }
+
+    /** 토스에 이미 승인된 결제를 만듭니다. */
+    void addApproved(String orderId, String paymentKey, int amount) {
+        payments.put(orderId, new String[] {paymentKey, "DONE", Integer.toString(amount)});
     }
 
     String status(String orderId) {
@@ -77,7 +95,8 @@ class FakeToss {
             error(exchange, 403, "REJECT_CARD_COMPANY");
             return;
         }
-        String[] created = {body.path("paymentKey").asString(), "DONE", body.path("amount").asString()};
+        String[] created = {body.path("paymentKey").asString(), "DONE",
+                Integer.toString(body.path("amount").asInt() + approvedAmountGap)};
         if (payments.putIfAbsent(orderId, created) != null) {
             error(exchange, 400, "ALREADY_PROCESSED_PAYMENT");
             return;
@@ -93,7 +112,10 @@ class FakeToss {
     private void find(HttpExchange exchange) throws IOException {
         String path = exchange.getRequestURI().getPath();
         String orderId = path.substring(path.lastIndexOf('/') + 1);
-        if (payments.containsKey(orderId)) {
+        if (brokenLookups.contains(orderId)) {
+            refusals.incrementAndGet();
+            error(exchange, 500, "FAILED_INTERNAL_SYSTEM_PROCESSING");
+        } else if (payments.containsKey(orderId)) {
             reply(exchange, 200, payment(orderId));
         } else {
             error(exchange, 404, "NOT_FOUND_PAYMENT");
@@ -110,6 +132,11 @@ class FakeToss {
         }
         for (var entry : payments.entrySet()) {
             if (entry.getValue()[0].equals(paymentKey)) {
+                if (refusedCancels.contains(entry.getKey())) {
+                    refusals.incrementAndGet();
+                    error(exchange, 403, "NOT_CANCELABLE_PAYMENT");
+                    return;
+                }
                 if (entry.getValue()[1].equals("CANCELED")) {
                     error(exchange, 400, "ALREADY_CANCELED_PAYMENT");
                     return;
