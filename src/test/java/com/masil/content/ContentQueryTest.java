@@ -12,6 +12,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Random;
 import java.util.UUID;
 
@@ -86,7 +87,8 @@ class ContentQueryTest {
                    ) END AS comment_count
             """;
     private static final Map<String, String> EXPECTED_ORDER = Map.of(
-            "latest", "ORDER BY c.sort_at IS NULL, c.sort_at DESC, c.source ASC, c.id DESC",
+            "latest", "ORDER BY c.source = 'TOUR' AND COALESCE(c.thumbnail_url, '') = '', c.sort_at IS NULL,"
+                    + " c.sort_at DESC, c.source ASC, c.id DESC",
             "title", "ORDER BY c.title COLLATE utf8mb4_0900_ai_ci ASC, c.source ASC, c.id ASC",
             "likes", "ORDER BY c.source ASC, COALESCE(c.like_count, 0) DESC, c.sort_at IS NULL, c.sort_at DESC,"
                     + " c.id DESC");
@@ -100,6 +102,8 @@ class ContentQueryTest {
     private static final String[] TITLES = {"경주 산책길", "경주 산책길", "Cafe", "café", "CAFE", "100% 식당", "100_식당",
             "느낌!", "가", "산책", "한옥 100", "a\\b"};
     private static final String[] ADDRESSES = {null, "", "경북 경주시 산책로 1", "서울 종로구 100%", "제주시 cafe"};
+    /** 사진이 없는 곳은 NULL과 빈 문자열 두 가지입니다. */
+    private static final String[] IMAGES = {null, "", "https://example.com/1.jpg", "https://example.com/2.jpg"};
     private static final String[] KEYWORDS = {"산책", "cafe", "100%", "100_", "!", "\\", "경주", "없는 말 zz"};
 
     @Autowired
@@ -129,7 +133,7 @@ class ContentQueryTest {
         for (int i = 0; i < 400; i++) {
             // 같은 시각이 여럿이고 추천 글과도 겹칩니다. 수정 시각이 없는 곳과 숨긴 곳도 있습니다.
             spots.add(new Object[] {"it-list-" + i, TYPES[random.nextInt(TYPES.length)], pick(REGIONS), pick(TITLES),
-                    pick(ADDRESSES), random.nextBoolean() ? "https://example.com/" + i + ".jpg" : null,
+                    pick(ADDRESSES), pick(IMAGES),
                     random.nextInt(8) == 0 ? 0 : 1,
                     random.nextInt(10) == 0 ? null : start.plusHours(random.nextInt(40))});
         }
@@ -226,15 +230,55 @@ class ContentQueryTest {
     /** 쪽을 처음부터 끝까지 넘기면 빠지거나 두 번 나오는 글이 없습니다. */
     @Test
     void everyItemAppearsOnceAcrossPages() {
-        for (String sort : SORTS) {
-            List<String> seen = new ArrayList<>();
-            long total = expectedCount(condition("ALL", new String[2], null, null, sort, 1));
-            for (int page = 1; page <= Math.ceilDiv(total, 12); page++) {
-                contents.findContents(condition("ALL", new String[2], null, null, sort, page))
-                        .forEach(item -> seen.add(item.getSource() + item.getId()));
+        String[] everywhere = new String[2];
+        String[] sido = {"47", null};
+        for (String source : SOURCES) {
+            for (String sort : SORTS) {
+                for (ContentSearchCondition first : List.of(condition(source, everywhere, null, null, sort, 1),
+                        condition(source, sido, null, null, sort, 1), condition(source, everywhere, 12, null, sort, 1),
+                        condition(source, everywhere, null, "산책", sort, 1),
+                        condition(source, sido, 12, "산책", sort, 1))) {
+                    List<String> seen = new ArrayList<>();
+                    long total = expectedCount(first);
+                    for (int page = 1; page <= Math.ceilDiv(total, 12); page++) {
+                        contents.findContents(condition(source, new String[] {first.getSidoCode(), null},
+                                        first.getContentTypeId(), first.getKeyword(), sort, page))
+                                .forEach(item -> seen.add(item.getSource() + item.getId()));
+                    }
+                    assertThat(seen).hasSize((int) total).doesNotHaveDuplicates();
+                }
             }
-            assertThat(seen).hasSize((int) total).doesNotHaveDuplicates();
         }
+    }
+
+    /** 최신순에서 사진 없는 관광지는 더 최근이어도 뒤로 가고, 사진 없는 추천 글은 날짜 자리에 그대로 있습니다. */
+    @Test
+    void latestPutsOnlySpotsWithoutPhotosLast() {
+        LocalDateTime now = LocalDateTime.of(2026, 12, 20, 0, 0);
+        String title = "사진 먼저 확인";
+        Object[][] spots = {{"new-null", null, now.plusHours(5)}, {"new-blank", "", now.plusHours(4)},
+                {"photo", "https://example.com/p.jpg", now.plusHours(3)},
+                {"old-photo", "https://example.com/o.jpg", now.plusHours(1)},
+                {"undated-photo", "https://example.com/u.jpg", null}, {"undated", null, null}};
+        for (Object[] spot : spots) {
+            jdbc.sql("""
+                    INSERT INTO tour_spots (content_id, content_type_id, region_code, title, addr1, first_image,
+                                            modified_at)
+                    VALUES (:id, 12, '47130', :title, :id, :image, :at)
+                    """).param("id", spot[0]).param("title", title).param("image", spot[1]).param("at", spot[2])
+                    .update();
+        }
+        jdbc.sql("""
+                INSERT INTO local_posts (user_id, region_code, content_type_id, title, address, created_at, content)
+                SELECT MAX(user_id), '47130', 12, :title, 'note', :at, '' FROM users
+                """).param("title", title).param("at", now.plusHours(2)).update();
+
+        assertThat(contents.findContents(condition("ALL", new String[2], null, title, "latest", 1)))
+                .extracting(ContentItem::getAddress)
+                .containsExactly("photo", "note", "old-photo", "undated-photo", "new-null", "new-blank", "undated");
+        assertThat(contents.findContents(condition("ALL", new String[] {"47", "47130"}, 12, null, "latest", 1)))
+                .extracting(ContentItem::getAddress).startsWith("photo", "note", "old-photo")
+                .doesNotContain("new-null", "new-blank");
     }
 
     @Test
@@ -340,7 +384,11 @@ class ContentQueryTest {
                 Map<String, String> keys = new HashMap<>();
                 try (ResultSet rows = explain.executeQuery()) {
                     while (rows.next()) {
-                        keys.put(rows.getString("table"), rows.getString("key"));
+                        String table = rows.getString("table");
+                        String key = rows.getString("key");
+                        // 같은 표를 여러 번 읽으면서 인덱스가 다르면 모두 적습니다.
+                        keys.put(table, !keys.containsKey(table) || Objects.equals(keys.get(table), key) ? key
+                                : keys.get(table) + "," + key);
                     }
                 }
                 return keys;
