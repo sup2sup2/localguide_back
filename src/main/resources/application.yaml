@@ -5,6 +5,24 @@ spring:
     # Reads KEY=value lines from .env in the working directory (git-ignored) when the file exists.
     # OS environment variables still take precedence over values from .env.
     import: optional:file:.env[.properties]
+  datasource:
+    hikari:
+      # A request must fail before it can hold a thread and a connection forever when the DB is slow or unreachable.
+      connection-timeout: 10000
+      connection-init-sql: SET SESSION innodb_lock_wait_timeout = 10
+      data-source-properties:
+        connectTimeout: 5000
+        # Per statement. Flyway shares this pool, so a migration statement longer than 60 seconds is cut off too.
+        socketTimeout: 60000
+        # CURRENT_TIMESTAMP must match LocalDateTime.now(), which MasilApplication fixes to KST. These win over the URL.
+        connectionTimeZone: "+09:00"
+        forceConnectionTimeZoneToSession: "true"
+  jackson:
+    factory:
+      constraints:
+        read:
+          # JSON request bodies (Jackson has no limit by default). The longest course route (20,000 points) is about 1MB.
+          max-document-length: 2000000
   servlet:
     multipart:
       max-file-size: 10MB
@@ -43,12 +61,12 @@ masil:
   tmap:
     app-key: ${TMAP_APP_KEY:}
   gemini:
-    # SSAFY GMS relays the Gemini API. For a Google AI Studio key, set GEMINI_BASE_URL to https://generativelanguage.googleapis.com
+    # Video analysis only (F201). SSAFY GMS relays the Gemini API. For a Google AI Studio key, set GEMINI_BASE_URL to https://generativelanguage.googleapis.com
     api-key: ${GEMINI_API_KEY:}
     base-url: ${GEMINI_BASE_URL:https://gms.ssafy.io/gmsapi/generativelanguage.googleapis.com}
     model: ${GEMINI_MODEL:gemini-3.6-flash}
   claude:
-    # Writes the place intros (F1001-A). Video analysis and chat summaries use Gemini above.
+    # Place intros (F1001-A) and chat summaries (F701).
     api-key: ${CLAUDE_API_KEY:}
     base-url: ${CLAUDE_BASE_URL:https://api.anthropic.com}
     model: ${CLAUDE_MODEL:claude-sonnet-5-5}
