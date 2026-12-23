@@ -27,14 +27,14 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * 관리자 콘텐츠 관리(F901): 추천 글(post)·모집 글(recruit)·댓글(comment)의 숨김 토글·영구 삭제와 숨긴 목록입니다.
+ * 관리자 콘텐츠 관리(F901): 추천 글(post)·모집 글(recruit)·댓글(comment)의 숨김·공개·영구 삭제와 숨긴 목록입니다.
  * 숨김 여부와 상관없이 다룰 수 있고, 없는 콘텐츠는 404 NOT_FOUND, 모르는 contentType은 400 INVALID_REQUEST입니다.
  * <p>
  * 잠금 순서는 각 기능의 작성자 수정·삭제와 같습니다. 추천 글·모집 글은 그 행을 먼저 잠그고, 댓글은 소속 글을 먼저 잠급니다
  * (CommentService와 같음). 모집 글 삭제는 모집 글 → 결제 → 채팅방 순서로 잠급니다(PaymentRefundService).
  * <p>
- * 추천 글 영구 삭제가 그 글 작성자의 탈퇴와 같은 순간에 겹치면, 탈퇴는 회원 행을 잠근 뒤 글을 지우고 이 메서드는 글을 먼저
- * 잠그므로 드물게 교착이 날 수 있습니다. 작성자 본인의 글 삭제와 같은 성질이고, MySQL이 한쪽을 되돌리므로 다시 시도하면 됩니다.
+ * 추천 글 영구 삭제는 그 글 작성자의 탈퇴와 겹쳐도 차례로 처리됩니다. 탈퇴도 작성자의 글을 맨 먼저 잠급니다
+ * (UserService.withdraw).
  * <p>
  * 모임이 지났거나 취소한 모집 글의 영구 삭제가 그 글 작성자의 탈퇴와 겹쳐도 드물게 교착이 날 수 있습니다. 탈퇴는 모임 전이면서
  * 취소하지 않은 글만 미리 잠그므로(GuideRecruitService.notifyWithdrawal) 이런 글은 잠그지 않고, 채팅 정리
@@ -65,28 +65,30 @@ public class AdminContentService {
         return AdminPageResponse.of(admin.findHiddenContents(type, page), page, admin.countHiddenContents(type));
     }
 
-    /** 지금 숨김이면 공개로, 공개면 숨김으로 바꿉니다. 추천 글의 수정 시각은 바꾸지 않습니다. */
+    /**
+     * 숨김 상태를 hidden으로 맞춥니다. 이미 그 상태면 바꾸지 않고 그대로 돌려줍니다. 현재 값을 뒤집지 않으므로, 두 관리자가
+     * 같은 글을 함께 숨겨도 다시 공개되지 않습니다. hidden이 null이면 400 INVALID_REQUEST입니다.
+     * 추천 글의 수정 시각은 바꾸지 않습니다.
+     */
     @Transactional
-    public AdminHideResponse toggleHidden(long adminId, String contentType, long id) {
+    public AdminHideResponse setHidden(long adminId, String contentType, long id, Boolean hidden) {
         AdminContentType type = AdminContentType.from(contentType);
-        boolean hidden = switch (type) {
-            case POST -> {
-                boolean next = !lockPost(id).isHidden();
-                admin.updatePostHidden(id, next);
-                yield next;
-            }
-            case RECRUIT -> {
-                boolean next = !lockRecruit(id, LocalDateTime.now()).isHidden();
-                admin.updateRecruitHidden(id, next);
-                yield next;
-            }
-            case COMMENT -> {
-                boolean next = !lockComment(id).isHidden();
-                admin.updateCommentHidden(id, next);
-                yield next;
-            }
+        if (hidden == null) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        }
+        boolean changed = hidden != switch (type) {
+            case POST -> lockPost(id).isHidden();
+            case RECRUIT -> lockRecruit(id, LocalDateTime.now()).isHidden();
+            case COMMENT -> lockComment(id).isHidden();
         };
-        log.info("Admin toggled hidden: adminId={}, type={}, id={}, hidden={}", adminId, type, id, hidden);
+        if (changed) {
+            switch (type) {
+                case POST -> admin.updatePostHidden(id, hidden);
+                case RECRUIT -> admin.updateRecruitHidden(id, hidden);
+                case COMMENT -> admin.updateCommentHidden(id, hidden);
+            }
+            log.info("Admin changed hidden: adminId={}, type={}, id={}, hidden={}", adminId, type, id, hidden);
+        }
         return new AdminHideResponse(type.getPathValue(), Long.toString(id), hidden);
     }
 

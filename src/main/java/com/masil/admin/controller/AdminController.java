@@ -9,11 +9,13 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.masil.admin.dto.AdminHiddenContentResponse;
+import com.masil.admin.dto.AdminHideRequest;
 import com.masil.admin.dto.AdminHideResponse;
 import com.masil.admin.dto.AdminPageRequest;
 import com.masil.admin.dto.AdminPageResponse;
@@ -68,11 +70,12 @@ public class AdminController {
         return ApiResponse.ok(contentService.getHidden(contentType, AdminPageRequest.of(page, size)));
     }
 
-    /** contentType은 post, recruit, comment입니다. */
+    /** 본문의 hidden 상태로 맞춥니다. contentType은 post, recruit, comment입니다. */
     @PatchMapping("/contents/{contentType}/{id}/hide")
-    public ApiResponse<AdminHideResponse> toggleHidden(@AuthenticationPrincipal Jwt jwt,
-                                                       @PathVariable String contentType, @PathVariable long id) {
-        return ApiResponse.ok(contentService.toggleHidden(adminId(jwt), contentType, id));
+    public ApiResponse<AdminHideResponse> setHidden(@AuthenticationPrincipal Jwt jwt,
+                                                    @PathVariable String contentType, @PathVariable long id,
+                                                    @RequestBody AdminHideRequest request) {
+        return ApiResponse.ok(contentService.setHidden(adminId(jwt), contentType, id, request.getHidden()));
     }
 
     @DeleteMapping("/contents/{contentType}/{id}")
