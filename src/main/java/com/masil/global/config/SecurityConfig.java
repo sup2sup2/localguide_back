@@ -13,9 +13,11 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import org.springframework.security.oauth2.client.web.HttpSessionOAuth2AuthorizedClientRepository;
 import org.springframework.security.oauth2.core.OAuth2AuthenticationException;
 import org.springframework.security.oauth2.core.OAuth2Error;
+import org.springframework.security.oauth2.jwt.JwtDecoderFactory;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.oauth2.server.resource.web.BearerTokenAuthenticationEntryPoint;
 import org.springframework.security.oauth2.server.resource.web.access.BearerTokenAccessDeniedHandler;
@@ -24,6 +26,7 @@ import org.springframework.security.web.access.AccessDeniedHandler;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.context.NullSecurityContextRepository;
 
+import com.masil.auth.oauth.OAuthClients;
 import com.masil.auth.oauth.OAuthProviders;
 import com.masil.auth.service.OAuthLoginSuccessHandler;
 import com.masil.global.exception.ErrorCode;
@@ -97,8 +100,14 @@ class SecurityConfig {
                 .build();
     }
 
+    /** 구글 로그인의 ID 토큰을 확인합니다. oauth2Login은 이 빈이 있으면 기본 디코더 대신 씁니다. */
     @Bean
-    SecurityFilterChain loginSecurity(HttpSecurity http, OAuthProviders providers,
+    JwtDecoderFactory<ClientRegistration> idTokenDecoderFactory(OAuthClients clients) {
+        return clients.idTokens();
+    }
+
+    @Bean
+    SecurityFilterChain loginSecurity(HttpSecurity http, OAuthProviders providers, OAuthClients clients,
                                       OAuthLoginSuccessHandler successHandler) throws Exception {
         http.securityContext(context -> context.securityContextRepository(new NullSecurityContextRepository()))
                 .authorizeHttpRequests(requests -> requests
@@ -109,6 +118,8 @@ class SecurityConfig {
         if (!providers.ids().isEmpty()) {
             http.oauth2Login(login -> login.loginPage("/login").clientRegistrationRepository(providers)
                     .authorizedClientRepository(new HttpSessionOAuth2AuthorizedClientRepository())
+                    .tokenEndpoint(token -> token.accessTokenResponseClient(clients.tokens()))
+                    .userInfoEndpoint(user -> user.userService(clients.users()).oidcUserService(clients.oidcUsers()))
                     .failureHandler((request, response, failure) -> Redirects.seeOther(response, "/login?error=oauth"))
                     .successHandler(successHandler));
         }

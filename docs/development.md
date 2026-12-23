@@ -35,7 +35,7 @@ macOS·Linux에서는 `.\mvnw.cmd`를 `./mvnw`로 바꾸고, 환경 변수는 `V
 
 ## 알려진 문제
 - **로컬 샘플이 V3을 쓰는 이유**: `local` 프로필은 `db/migration`과 `db/local`을 함께 읽습니다. 샘플(`V3__local_samples.sql`)이 버전 번호를 하나 차지하므로, 공용 마이그레이션은 V4부터 씁니다.
-- **refresh 동시 요청**: `POST /api/v1/auth/refresh`를 동시에 보내면 토큰 재사용으로 판정되어 세션 전체가 폐기됩니다. 프런트에서 갱신 요청을 하나로 묶어야 합니다. 자세한 내용은 README에 있습니다.
+- **refresh 동시 요청**: `POST /api/v1/auth/refresh`는 회전한 토큰을 10초 동안만 더 받습니다. 그 뒤에 옛 토큰을 보내면 재사용으로 판정되어 세션 전체가 폐기되므로, 프런트에서 갱신 요청을 하나로 묶어야 합니다. 자세한 내용은 README에 있습니다.
 - **리버스 프록시**: 프록시 뒤에서 실행할 때는 `X-Forwarded-*` 헤더 조건을 맞춰야 Origin 검사와 OAuth `redirect_uri`가 동작합니다. 조건은 README에 있습니다.
 - **mvnw 줄바꿈**: `.gitattributes`가 `mvnw`는 LF, `mvnw.cmd`는 CRLF로 고정합니다. 바뀌면 macOS·Linux 또는 Windows에서 스크립트가 실행되지 않습니다.
 - **구·군 필터 누락**: 이전 `tour_place` 데이터는 `district_name`이 비어 있으면 구·군 필터에 나오지 않습니다.

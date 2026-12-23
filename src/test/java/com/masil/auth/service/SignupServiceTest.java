@@ -1,5 +1,8 @@
 package com.masil.auth.service;
 
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.clearInvocations;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -12,11 +15,14 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import java.sql.SQLException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 
 import jakarta.servlet.http.HttpSession;
 
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.dao.CannotAcquireLockException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -26,6 +32,7 @@ import org.springframework.mock.web.MockHttpSession;
 import com.masil.auth.dto.Session;
 import com.masil.auth.support.PendingSignup;
 import com.masil.auth.support.SignupSession;
+import com.masil.global.dao.DeadlockRetry;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
 import com.masil.user.domain.User;
@@ -35,6 +42,7 @@ class SignupServiceTest {
     private UserService users;
     private AuthService sessions;
     private SignupSession signupSession;
+    private PlatformTransactionManager transactionManager;
     private SignupService service;
 
     @BeforeEach
@@ -42,7 +50,8 @@ class SignupServiceTest {
         users = mock(UserService.class);
         sessions = mock(AuthService.class);
         signupSession = new SignupSession();
-        service = new SignupService(users, sessions, signupSession);
+        transactionManager = mock(PlatformTransactionManager.class);
+        service = new SignupService(users, sessions, signupSession, transactionManager);
     }
 
     @Test
@@ -65,6 +74,45 @@ class SignupServiceTest {
         assertThat(terms.getValue()).isNotNull().isBetween(before, after);
         assertThat(privacy.getValue()).isEqualTo(terms.getValue());
         assertThat(httpSession.isInvalid()).isTrue();
+    }
+
+    /** 교착하면 트랜잭션을 롤백하고 새로 엽니다. 임시 세션은 다시 소비하지 않습니다. */
+    @Test
+    void deadlockedSignupStartsANewTransaction() {
+        User user = new User(7L, "KAKAO", "kakao-1", "새회원", "USER", null, null, null, null);
+        when(users.signUp(anyString(), anyString(), anyString(), any(), any())).thenThrow(lockFailure(1213))
+                .thenReturn(user);
+        Session opened = new Session("7", "access", "refresh");
+        when(sessions.open(7L)).thenReturn(opened);
+
+        assertThat(service.agree(request(pendingSession(Instant.now().plusSeconds(60))), true, true))
+                .containsSame(opened);
+
+        verify(transactionManager, times(2)).getTransaction(any());
+        verify(transactionManager).rollback(any());
+        verify(transactionManager).commit(any());
+        verify(sessions, times(1)).open(7L);
+    }
+
+    @Test
+    void retriesAreLimitedAndOnlyForDeadlocks() {
+        when(users.signUp(anyString(), anyString(), anyString(), any(), any())).thenThrow(lockFailure(1213));
+        assertThatThrownBy(() -> service.agree(request(pendingSession(Instant.now().plusSeconds(60))), true, true))
+                .isInstanceOf(CannotAcquireLockException.class);
+        verify(transactionManager, times(DeadlockRetry.MAX_ATTEMPTS)).rollback(any());
+
+        clearInvocations(transactionManager);
+        // 잠금 시간 초과입니다.
+        reset(users);
+        when(users.signUp(anyString(), anyString(), anyString(), any(), any())).thenThrow(lockFailure(1205));
+        assertThatThrownBy(() -> service.agree(request(pendingSession(Instant.now().plusSeconds(60))), true, true))
+                .isInstanceOf(CannotAcquireLockException.class);
+        verify(transactionManager, times(1)).rollback(any());
+        verify(sessions, never()).open(anyLong());
+    }
+
+    private static CannotAcquireLockException lockFailure(int errorCode) {
+        return new CannotAcquireLockException("lock", new SQLException("lock", "40001", errorCode));
     }
 
     @Test

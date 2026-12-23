@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
+import com.masil.global.text.VisibleText;
 import com.masil.localpost.dao.CommentDao;
 import com.masil.localpost.dao.LocalPostDao;
 import com.masil.localpost.dto.CommentCreate;
@@ -58,7 +59,7 @@ public class CommentService {
     @Transactional
     public CommentIdResponse create(long userId, long postId, CommentRequest request) {
         String content = request == null || request.getContent() == null ? "" : request.getContent().strip();
-        if (content.isEmpty() || content.codePointCount(0, content.length()) > MAX_CONTENT_LENGTH) {
+        if (VisibleText.isBlank(content) || content.codePointCount(0, content.length()) > MAX_CONTENT_LENGTH) {
             throw invalid();
         }
         // 글을 잠가, 확인한 글이나 부모 댓글이 저장하기 전에 지워지지 않게 합니다.

@@ -179,7 +179,10 @@ class RequiredFeaturesTest {
         String access = session.path("accessToken").asString();
         long userId = Long.parseLong(session.path("userId").asString());
         String otherDevice = "masil_refresh=" + sessions.start(userId);
-        // Reusing the rotated-out token revokes its whole session, including the token issued by the rotation.
+        // Reusing the rotated-out token after the grace period revokes its whole session, including the token issued
+        // by the rotation. RefreshTokenGraceTest covers the grace period itself.
+        jdbc.sql("UPDATE refresh_tokens SET rotated_at = rotated_at - INTERVAL 11 SECOND WHERE user_id = :id")
+                .param("id", userId).update();
         var reused = send("POST", "/api/v1/auth/refresh", original, null, origin(), null);
         assertError(reused, 401, "REFRESH_TOKEN_REUSED");
         assertThat(send("POST", "/api/v1/auth/refresh", refreshed, null, origin(), null).statusCode()).isEqualTo(401);

@@ -128,6 +128,7 @@ class CommentServiceTest {
         assertError(() -> service.create(WRITER, POST, null), ErrorCode.INVALID_REQUEST);
         assertError(() -> service.create(WRITER, POST, request(null, null)), ErrorCode.INVALID_REQUEST);
         assertError(() -> service.create(WRITER, POST, request("  ", null)), ErrorCode.INVALID_REQUEST);
+        assertError(() -> service.create(WRITER, POST, request("\u200B \u3164", null)), ErrorCode.INVALID_REQUEST);
         assertError(() -> service.create(WRITER, POST, request("가".repeat(1_001), null)), ErrorCode.INVALID_REQUEST);
         assertError(() -> service.create(WRITER, POST, request("없는 부모", 1L)), ErrorCode.NOT_FOUND);
         assertError(() -> service.create(WRITER, POST, request("다른 글", 2L)), ErrorCode.NOT_FOUND);
