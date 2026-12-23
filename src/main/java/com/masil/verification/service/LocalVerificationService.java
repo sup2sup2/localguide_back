@@ -89,7 +89,8 @@ public class LocalVerificationService {
         LocalDateTime now = LocalDateTime.now(clock).truncatedTo(ChronoUnit.SECONDS);
         Optional<LocalVerificationRow> saved =
                 writer.save(new LocalVerification(null, userId, regionCode, now, now.plusDays(VALID_DAYS)));
-        log.info("Local verification saved: userId={}, regionCode={}", userId, regionCode);
+        // 인증한 지역도 회원의 현재 대략 위치이므로 로그에 남기지 않습니다.
+        log.info("Local verification saved: userId={}", userId);
         return saved.map(row -> LocalVerificationResponse.of(row, now)).orElseGet(LocalVerificationResponse::none);
     }
 

@@ -12,6 +12,7 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
+import com.masil.course.client.ApiKey;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
 import com.masil.verification.dto.ReverseGeocodeResult;
@@ -34,16 +35,17 @@ public class TmapReverseGeocodingClient {
 
     public TmapReverseGeocodingClient(@Value("${masil.tmap.app-key:}") String appKey,
                                       @Value("${masil.tmap.base-url:https://apis.openapi.sk.com/tmap}") String baseUrl) {
-        configured = !appKey.isBlank();
+        String key = ApiKey.usable("TMAP_APP_KEY", appKey);
+        configured = !key.isEmpty();
         HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(http);
         factory.setReadTimeout(Duration.ofSeconds(5));
-        client = RestClient.builder().requestFactory(factory).baseUrl(baseUrl).defaultHeader("appKey", appKey).build();
+        client = RestClient.builder().requestFactory(factory).baseUrl(baseUrl).defaultHeader("appKey", key).build();
     }
 
     public ReverseGeocodeResult reverseGeocode(BigDecimal lat, BigDecimal lng) {
         if (!configured) {
-            log.warn("TMAP reversegeocoding skipped: TMAP_APP_KEY is not set");
+            log.warn("TMAP reversegeocoding skipped: TMAP_APP_KEY is not set or not usable");
             throw new BusinessException(ErrorCode.TMAP_UNAVAILABLE);
         }
         try {

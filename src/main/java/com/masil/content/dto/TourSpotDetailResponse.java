@@ -25,7 +25,7 @@ public class TourSpotDetailResponse {
     /** 대표 사진을 포함한 사진 주소입니다. 없으면 빈 목록입니다. */
     private List<String> photos;
     private String overview;
-    /** TourAPI에서 상세 설명을 가져오지 못했으면 true입니다. */
+    /** TourAPI에서 상세 설명을 가져오지 못했거나 TourAPI에 없으면 true입니다. */
     private boolean overviewUnavailable;
     private String tel;
     private String homepage;
@@ -35,6 +35,7 @@ public class TourSpotDetailResponse {
     private List<NearbySpot> nearbySights;
     private List<NearbySpot> nearbyFoods;
 
+    /** 상세 설명과 홈페이지의 빈 문자열은 TourAPI에 없다는 뜻이고, 응답에서는 null입니다. */
     public static TourSpotDetailResponse of(TourSpotDetail spot, String overview, String homepage) {
         return TourSpotDetailResponse.builder()
                 .spotId(Long.toString(spot.getSpotId()))
@@ -48,8 +49,8 @@ public class TourSpotDetailResponse {
                 .mapx(spot.getMapx())
                 .mapy(spot.getMapy())
                 .firstImage(spot.getFirstImage())
-                .overview(overview)
-                .overviewUnavailable(overview == null)
+                .overview(overview == null || overview.isEmpty() ? null : overview)
+                .overviewUnavailable(overview == null || overview.isEmpty())
                 .tel(spot.getTel())
                 .homepage(homepage == null || homepage.isEmpty() ? null : homepage)
                 .build();

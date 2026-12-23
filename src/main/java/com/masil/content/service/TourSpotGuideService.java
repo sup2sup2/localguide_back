@@ -17,6 +17,7 @@ import com.masil.content.dto.TourSpotGuideResponse;
 import com.masil.course.support.AiUsageLimit;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
+import com.masil.user.support.UsageLimitKeys;
 
 import lombok.extern.slf4j.Slf4j;
 import tools.jackson.core.JacksonException;
@@ -37,16 +38,18 @@ public class TourSpotGuideService {
     private final TourSpotDao tourSpotDao;
     private final SpotGuideWriter writer;
     private final SpotTasteService tasteService;
+    private final UsageLimitKeys limitKeys;
     private final AiUsageLimit limit;
     private final JsonMapper json = JsonMapper.builder().build();
 
     public TourSpotGuideService(TourSpotService tourSpotService, TourSpotDao tourSpotDao, SpotGuideWriter writer,
-                                SpotTasteService tasteService,
+                                SpotTasteService tasteService, UsageLimitKeys limitKeys,
                                 @Value("${masil.claude.guide-daily-limit:300}") int dailyTotal) {
         this.tourSpotService = tourSpotService;
         this.tourSpotDao = tourSpotDao;
         this.writer = writer;
         this.tasteService = tasteService;
+        this.limitKeys = limitKeys;
         limit = new AiUsageLimit(DAILY_LIMIT, dailyTotal, MAX_RUNNING, MAX_RUNNING_PER_USER,
                 () -> LocalDate.now(ZoneId.of("Asia/Seoul")));
     }
@@ -76,8 +79,11 @@ public class TourSpotGuideService {
 
     private SpotGuide write(long userId, long spotId, TourSpotDetailResponse spot) {
         String overview = spot.getOverview();
-        if (!writer.isConfigured() || overview == null || overview.length() < MIN_OVERVIEW_LENGTH
-                || !limit.tryStart(userId)) {
+        if (!writer.isConfigured() || overview == null || overview.length() < MIN_OVERVIEW_LENGTH) {
+            throw new BusinessException(ErrorCode.PLACE_GUIDE_UNAVAILABLE);
+        }
+        String limitKey = limitKeys.of(userId);
+        if (!limit.tryStart(limitKey)) {
             throw new BusinessException(ErrorCode.PLACE_GUIDE_UNAVAILABLE);
         }
         try {
@@ -86,7 +92,7 @@ public class TourSpotGuideService {
             save(spotId, overview, guide);
             return guide;
         } finally {
-            limit.finish(userId, true);
+            limit.finish(limitKey, true);
         }
     }
 

@@ -13,6 +13,9 @@ import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
@@ -20,6 +23,7 @@ import com.masil.verification.dto.ReverseGeocodeResult;
 import com.sun.net.httpserver.HttpServer;
 
 /** 실제 TMAP 대신 같은 모양으로 답하는 가짜 서버에 요청을 보냅니다. */
+@ExtendWith(OutputCaptureExtension.class)
 class TmapReverseGeocodingClientTest {
     private static final BigDecimal LAT = new BigDecimal("37.5636");
     private static final BigDecimal LNG = new BigDecimal("126.9826");
@@ -144,6 +148,19 @@ class TmapReverseGeocodingClientTest {
 
         assertUnavailable(() -> noKey.reverseGeocode(LAT, LNG));
         assertThat(requestedUri).isNull();
+    }
+
+    /** 헤더에 넣을 수 없는 키는 예외 메시지에 그대로 담기므로, 쓰지 않고 키 이름만 남깁니다. */
+    @Test
+    void keysThatCannotBeSentAreTreatedAsMissing(CapturedOutput output) {
+        TmapReverseGeocodingClient badKey = new TmapReverseGeocodingClient("secret-한글", baseUrl());
+
+        assertUnavailable(() -> badKey.reverseGeocode(LAT, LNG));
+        assertThat(requestedUri).isNull();
+        assertThat(output).contains("TMAP_APP_KEY").doesNotContain("secret-한글");
+        response = "{\"addressInfo\":{\"city_do\":\"서울특별시\"}}";
+        new TmapReverseGeocodingClient(" test-key\n", baseUrl()).reverseGeocode(LAT, LNG);
+        assertThat(requestedKey).isEqualTo("test-key");
     }
 
     private String baseUrl() {

@@ -33,9 +33,13 @@ import com.masil.content.dto.TourSpotDetail;
 import com.masil.content.dto.TourSpotUsage;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
+import com.masil.user.dao.UserDao;
+import com.masil.user.domain.User;
+import com.masil.user.support.UsageLimitKeys;
 
 class TourSpotGuideServiceTest {
     private static final long USER = 1L;
+    private static final long REJOINED = 9L;
     private static final long SPOT = 21L;
     private static final String OVERVIEW = "섬을 한눈에 볼 수 있는 해안 전망 공원이다. ".repeat(3);
     private final TourSpotDao dao = mock(TourSpotDao.class);
@@ -116,6 +120,15 @@ class TourSpotGuideServiceTest {
     }
 
     @Test
+    void rejoiningDoesNotResetTheDailyLimit() {
+        for (int i = 0; i < TourSpotGuideService.DAILY_LIMIT; i++) {
+            assertGuide();
+        }
+        assertUnavailable(() -> service.getGuide(REJOINED, SPOT));
+        assertThat(service.getGuide(2L, SPOT).getHeadline()).isEqualTo(guide.getHeadline());
+    }
+
+    @Test
     void aFailedSaveOrABrokenSavedGuideStillShowsAGuide() {
         set("aiGuide", "[1]");
         doThrow(new DataAccessResourceFailureException("down")).when(dao)
@@ -153,7 +166,19 @@ class TourSpotGuideServiceTest {
     }
 
     private TourSpotGuideService service(int dailyTotal) {
-        return new TourSpotGuideService(new TourSpotService(dao, tourApi), dao, writer, tastes, dailyTotal);
+        return new TourSpotGuideService(new TourSpotService(dao, tourApi), dao, writer, tastes, limitKeys(),
+                dailyTotal);
+    }
+
+    /** 1번이 탈퇴하고 9번으로 다시 가입했습니다. 나머지는 번호마다 다른 계정입니다. */
+    private static UsageLimitKeys limitKeys() {
+        UserDao users = mock(UserDao.class);
+        when(users.findById(anyLong())).thenAnswer(call -> {
+            long id = call.getArgument(0);
+            return Optional.of(new User(id, "KAKAO", "social-" + (id == REJOINED ? USER : id), "회원", "USER", null, null, null,
+                    null));
+        });
+        return new UsageLimitKeys(users);
     }
 
     private void set(String field, Object value) {

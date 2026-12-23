@@ -33,7 +33,7 @@
         LIMIT #{limit}
     </select>
 
-    <!-- 이미 있는 값은 두고 빈 값만 채웁니다. 홈페이지가 없는 곳은 빈 문자열로 남겨 다시 묻지 않습니다. -->
+    <!-- 이미 있는 값은 두고 빈 값만 채웁니다. 설명이나 홈페이지가 없는 곳은 빈 문자열로 남겨 다시 묻지 않습니다. -->
     <update id="updateDetailIfEmpty">
         UPDATE tour_spots
         SET overview = COALESCE(overview, #{detail.overview}), homepage = COALESCE(homepage, #{detail.homepage}),

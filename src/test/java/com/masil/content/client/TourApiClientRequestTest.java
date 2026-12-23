@@ -22,6 +22,8 @@ class TourApiClientRequestTest {
     private final List<String> requests = new CopyOnWriteArrayList<>();
     private volatile int status = 200;
     private volatile String resultCode = "0000";
+    /** null이면 한 건짜리 답입니다. */
+    private volatile String emptyBody;
     private HttpServer server;
     private TourApiClient client;
 
@@ -36,6 +38,10 @@ class TourApiClientRequestTest {
                       "originimgurl":"https://a.kr/1_image2_1.jpg","overview":"설명<br>둘째 줄",
                       "homepage":"<a href=\\"https://example.com/?a=1&amp;b=2\\" target=\\"_blank\\">홈페이지</a>"}]}}}}
                     """.formatted(resultCode).getBytes(StandardCharsets.UTF_8);
+            if (emptyBody != null) {
+                body = "{\"response\":{\"header\":{\"resultCode\":\"%s\"},\"body\":%s}}".formatted(resultCode, emptyBody)
+                        .getBytes(StandardCharsets.UTF_8);
+            }
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.sendResponseHeaders(status, body.length);
             exchange.getResponseBody().write(body);
@@ -89,6 +95,23 @@ class TourApiClientRequestTest {
         resultCode = "22";
         assertThat(client.usage("126508", 12)).isEmpty();
         assertThat(client.photos("126508")).isEmpty();
+        assertThat(client.detail("126508")).isEmpty();
+    }
+
+    /** 0건이라고 분명히 답한 곳만 없는 것으로 저장합니다. 건수와 내용이 맞지 않는 답은 받지 못한 것으로 보고 다음에 다시 묻습니다. */
+    @Test
+    void noItemsMeansNoDetailOnlyWhenTheCountIsZero() {
+        emptyBody = "{\"items\":\"\",\"numOfRows\":0,\"pageNo\":1,\"totalCount\":0}";
+        assertThat(client.detail("126508")).get().satisfies(detail -> {
+            assertThat(detail.getOverview()).isNull();
+            assertThat(detail.getHomepage()).isEmpty();
+        });
+        for (String broken : List.of("{\"items\":\"\",\"totalCount\":1}", "{\"items\":\"\"}", "{}", "\"\"")) {
+            emptyBody = broken;
+            assertThat(client.detail("126508")).as(broken).isEmpty();
+        }
+        emptyBody = "{\"items\":\"\",\"totalCount\":0}";
+        resultCode = "22";
         assertThat(client.detail("126508")).isEmpty();
     }
 

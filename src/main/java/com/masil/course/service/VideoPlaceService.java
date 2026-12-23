@@ -28,6 +28,7 @@ import com.masil.course.support.RouteCache;
 import com.masil.course.support.YoutubeLink;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
+import com.masil.user.support.UsageLimitKeys;
 
 import lombok.AllArgsConstructor;
 
@@ -54,14 +55,18 @@ public class VideoPlaceService {
     private final TmapClient tmap;
     /** 같은 영상을 다시 분석하지 않습니다. TMAP이 실패해 다시 요청해도 AI는 부르지 않습니다. */
     private final RouteCache cache = new RouteCache(Duration.ofHours(24), 200, System::nanoTime);
+    /** 장소 찾기까지 끝난 응답입니다. 영상 하나에 TMAP을 30번까지 부르므로 다시 찾지 않습니다. TMAP이 실패하면 저장하지 않습니다. */
+    private final RouteCache found = new RouteCache(Duration.ofHours(24), 200, System::nanoTime);
+    private final UsageLimitKeys limitKeys;
     private final AiUsageLimit limit;
 
     /** 서버 전체의 하루 횟수는 팀이 함께 쓰는 Gemini 크레딧에 맞춰 설정으로 바꿀 수 있습니다. */
-    public VideoPlaceService(YoutubeClient youtube, GeminiClient gemini, TmapClient tmap,
+    public VideoPlaceService(YoutubeClient youtube, GeminiClient gemini, TmapClient tmap, UsageLimitKeys limitKeys,
                              @Value("${masil.gemini.daily-limit:50}") int dailyTotal) {
         this.youtube = youtube;
         this.gemini = gemini;
         this.tmap = tmap;
+        this.limitKeys = limitKeys;
         limit = new AiUsageLimit(DAILY_LIMIT, dailyTotal, MAX_RUNNING, 1,
                 () -> LocalDate.now(ZoneId.of("Asia/Seoul")));
     }
@@ -70,12 +75,20 @@ public class VideoPlaceService {
         String videoId = Optional.ofNullable(request).map(VideoPlaceRequest::getVideoUrl)
                 .flatMap(YoutubeLink::videoId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.INVALID_REQUEST));
+        return found.get(videoId, VideoPlacesResponse.class).orElseGet(() -> {
+            VideoPlacesResponse response = search(userId, videoId);
+            found.put(videoId, response);
+            return response;
+        });
+    }
+
+    private VideoPlacesResponse search(long userId, String videoId) {
         Analysis analysis = cache.get(videoId, Analysis.class).orElseGet(() -> analyze(userId, videoId));
         List<VideoPlaceResponse> places = new ArrayList<>();
-        Set<String> found = new HashSet<>();
+        Set<String> placeIds = new HashSet<>();
         for (VideoPlaceCandidate candidate : analysis.places) {
             TmapPlaceResponse place = match(candidate).orElse(null);
-            if (place == null || found.add(place.getExternalPlaceId())) {
+            if (place == null || placeIds.add(place.getExternalPlaceId())) {
                 places.add(new VideoPlaceResponse(candidate.getName(), candidate.getRegion(), candidate.getSeconds(),
                         place));
             }
@@ -91,7 +104,8 @@ public class VideoPlaceService {
             // 장소를 찾을 수 없으면 분석해도 쓸 수 없으므로 AI를 부르기 전에 멈춥니다.
             throw new BusinessException(ErrorCode.TMAP_UNAVAILABLE);
         }
-        if (!limit.tryStart(userId)) {
+        String limitKey = limitKeys.of(userId);
+        if (!limit.tryStart(limitKey)) {
             throw new BusinessException(ErrorCode.VIDEO_ANALYSIS_LIMITED);
         }
         boolean sent = false;
@@ -102,7 +116,7 @@ public class VideoPlaceService {
             cache.put(videoId, analysis);
             return analysis;
         } finally {
-            limit.finish(userId, sent);
+            limit.finish(limitKey, sent);
         }
     }
 

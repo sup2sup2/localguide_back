@@ -26,6 +26,9 @@ import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -90,6 +93,18 @@ class LocalVerificationServiceTest {
         assertThat(response.getExpired()).isFalse();
         assertThat(response.getRegionCode()).isEqualTo("11140");
         verify(tmap).reverseGeocode(new BigDecimal("37.5636"), new BigDecimal("126.9826"));
+    }
+
+    /** 인증에 성공한 지역은 회원의 현재 대략 위치이므로 로그에 남기지 않습니다. */
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void successIsLoggedWithoutTheRegion(CapturedOutput output) {
+        when(tmap.reverseGeocode(any(), any())).thenReturn(geo("서울특별시", "중구", "1114010100", ""));
+        when(dao.findStatusByUserId(USER)).thenReturn(Optional.of(row("11140", NOW, NOW.plusDays(90))));
+
+        service.verify(USER, request("37.5636", "126.9826", "11140"));
+
+        assertThat(output).contains("Local verification saved: userId=" + USER).doesNotContain("11140", "regionCode");
     }
 
     @Test

@@ -134,12 +134,15 @@ public class TourApiClient {
         return node.path(field).asString("").strip();
     }
 
-    /** 받지 못했거나 그 관광지가 TourAPI에 없으면 빈 값입니다. */
+    /**
+     * 받지 못했으면 빈 값입니다. 결과가 0건이면 설명과 홈페이지가 없는 값을 돌려주어, 저장한 뒤 다시 묻지 않게 합니다.
+     * 관광공사가 원본을 고치면 동기화가 저장한 값을 비워 다시 받습니다.
+     */
     public Optional<TourApiDetail> detail(String contentId) {
-        return items("/detailCommon2", contentId, Map.of()).filter(items -> !items.isEmpty()).map(items -> {
-            String overview = items.getFirst().path("overview").asString("");
-            return new TourApiDetail(overview.isBlank() ? null : overview,
-                    firstUrl(items.getFirst().path("homepage").asString("")));
+        return items("/detailCommon2", contentId, Map.of()).map(items -> {
+            JsonNode item = items.isEmpty() ? MissingNode.getInstance() : items.getFirst();
+            String overview = item.path("overview").asString("");
+            return new TourApiDetail(overview.isBlank() ? null : overview, firstUrl(item.path("homepage").asString("")));
         });
     }
 
@@ -175,6 +178,11 @@ public class TourApiClient {
                 return Optional.empty();
             }
             JsonNode item = response.path("body").path("items").path("item");
+            if (item.isEmpty() && response.path("body").path("totalCount").asInt(-1) != 0) {
+                // 건수가 0이 아닌데 내용이 없으면 잘못된 답입니다. "없음"으로 저장하면 원본이 바뀔 때까지 남으므로 버립니다.
+                log.warn("TourAPI {} request failed for {}: no items without a zero count", path, contentId);
+                return Optional.empty();
+            }
             return Optional.of(item.isArray() ? List.copyOf(item.values()) : item.isObject() ? List.of(item) : List.of());
         } catch (RestClientException ex) {
             // The exception message can contain the request URL with the service key, so log only the type.
