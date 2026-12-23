@@ -53,10 +53,29 @@ class FileNamesTest {
         assertThat(FileNames.clean("  ")).isNull();
     }
 
+    /** 방향을 바꾸는 글자가 있으면 "사진gpj.zip"이 "사진piz.jpg"처럼 보입니다. 이모지를 잇는 글자(U+200D)는 둡니다. */
+    @Test
+    void cleanRemovesCharactersThatChangeTheTextDirection() {
+        assertThat(FileNames.clean("사진\u202Egpj.zip")).isEqualTo("사진gpj.zip");
+        for (char mark : "\u061C\u200E\u200F\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069".toCharArray()) {
+            assertThat(FileNames.clean(mark + "a" + mark + ".png" + mark)).isEqualTo("a.png");
+        }
+        assertThat(FileNames.clean("\u202E")).isNull();
+        assertThat(FileNames.clean("👨\u200D👩.png")).isEqualTo("👨\u200D👩.png");
+    }
+
     @Test
     void longNameKeepsExtensionWithin255Characters() {
         String cleaned = FileNames.clean("가".repeat(300) + ".jpeg");
         assertThat(cleaned).hasSize(FileNames.MAX_ORIGINAL_NAME).endsWith(".jpeg");
+    }
+
+    @Test
+    void longNameIsNotCutInsideAnEmoji() {
+        // 자르는 자리(250)에 이모지의 앞 칸이 걸립니다.
+        String cleaned = FileNames.clean("a" + "😀".repeat(200) + ".jpeg");
+        assertThat(cleaned).isEqualTo("a" + "😀".repeat(124) + ".jpeg");
+        assertThat(FileNames.clean("😀".repeat(200) + ".jpeg")).isEqualTo("😀".repeat(125) + ".jpeg");
     }
 
     private static void assertUnsupported(String name, FileDomainType domainType) {

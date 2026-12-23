@@ -6,6 +6,7 @@ import java.util.Optional;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
+import com.masil.file.dto.ImageOrder;
 import com.masil.localpost.dto.LocalPostRow;
 import com.masil.localpost.dto.LocalPostUpdate;
 
@@ -24,9 +25,14 @@ public interface LocalPostDao {
 
     List<Long> findImageFileIds(@Param("postId") long postId);
 
+    List<ImageOrder> findImageOrders(@Param("postId") long postId);
+
     boolean existsImageOfOtherPost(@Param("postId") long postId, @Param("fileIds") List<Long> fileIds);
 
-    void deleteImages(@Param("postId") long postId);
+    void deleteImages(@Param("postId") long postId, @Param("fileIds") List<Long> fileIds);
 
-    void insertImages(@Param("postId") long postId, @Param("fileIds") List<Long> fileIds);
+    /** 새 순서 값은 이 글에서 쓰지 않은 값이어야 합니다({@link com.masil.file.domain.ImageChanges}). */
+    void updateImageOrders(@Param("postId") long postId, @Param("images") List<ImageOrder> images);
+
+    void insertImages(@Param("postId") long postId, @Param("images") List<ImageOrder> images);
 }

@@ -2,7 +2,6 @@ package com.masil.localpost.service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -16,9 +15,11 @@ import com.masil.content.dao.TourSpotDao;
 import com.masil.content.support.RegionResolver;
 import com.masil.course.service.CourseService;
 import com.masil.file.domain.FileDomainType;
+import com.masil.file.domain.ImageChanges;
 import com.masil.file.service.FileService;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
+import com.masil.global.text.VisibleText;
 import com.masil.localpost.dao.LikeDao;
 import com.masil.localpost.dao.LocalPostDao;
 import com.masil.localpost.dto.LocalPostIdResponse;
@@ -63,8 +64,8 @@ public class LocalPostService {
 
     /**
      * 인증한 시/군/구에만 쓸 수 있습니다. 인증이 없거나 만료됐거나 다른 지역이면 403 LOCAL_VERIFICATION_REQUIRED입니다.
-     * READ COMMITTED로 실행합니다. REPEATABLE READ에서는 사진 행이 없는 글의 사진을 지울 때 이웃 글이 들어갈 자리까지 잠겨
-     * 동시에 올리는 글끼리 교착하고, 파일 잠금을 기다리는 사이 다른 글에 붙은 사진도 보이지 않습니다.
+     * READ COMMITTED로 실행합니다. REPEATABLE READ에서는 파일 잠금을 기다리는 사이 다른 글에 붙은 사진이 보이지 않고,
+     * 사진 행을 고치거나 지울 때 이웃 글이 들어갈 자리까지 잠겨 동시에 저장하는 글끼리 교착합니다.
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public LocalPostIdResponse create(long userId, LocalPostRequest request) {
@@ -169,12 +170,16 @@ public class LocalPostService {
         if (!fileIds.isEmpty() && posts.existsImageOfOtherPost(postId, fileIds)) {
             throw invalid();
         }
-        List<Long> removed = new ArrayList<>(posts.findImageFileIds(postId));
-        removed.removeAll(fileIds);
-        files.markForDeletion(removed);
-        posts.deleteImages(postId);
-        if (!fileIds.isEmpty()) {
-            posts.insertImages(postId, fileIds);
+        ImageChanges changes = new ImageChanges(posts.findImageOrders(postId), fileIds);
+        if (!changes.getRemoved().isEmpty()) {
+            files.markForDeletion(changes.getRemoved());
+            posts.deleteImages(postId, changes.getRemoved());
+        }
+        if (!changes.getMoved().isEmpty()) {
+            posts.updateImageOrders(postId, changes.getMoved());
+        }
+        if (!changes.getAdded().isEmpty()) {
+            posts.insertImages(postId, changes.getAdded());
         }
     }
 
@@ -210,7 +215,7 @@ public class LocalPostService {
                 .placeSource(place.getSourceType())
                 .externalPlaceId(text(place.getExternalPlaceId(), 50))
                 .placeName(text(place.getPlaceName(), 150))
-                .address(place.getAddress() == null || place.getAddress().isBlank() ? null
+                .address(VisibleText.isBlank(place.getAddress()) ? null
                         : text(place.getAddress(), 255))
                 .lat(coordinate(place.getLat(), MAX_LAT))
                 .lng(coordinate(place.getLng(), MAX_LNG))
@@ -246,7 +251,7 @@ public class LocalPostService {
 
     private static String text(String value, int max) {
         String stripped = value == null ? "" : value.strip();
-        if (stripped.isEmpty() || stripped.codePointCount(0, stripped.length()) > max) {
+        if (VisibleText.isBlank(stripped) || stripped.codePointCount(0, stripped.length()) > max) {
             throw invalid();
         }
         return stripped;

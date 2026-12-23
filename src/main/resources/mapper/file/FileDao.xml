@@ -54,6 +54,26 @@
         LIMIT #{limit}
     </select>
 
+    <!--
+        올리기만 하고 쓰지 않은 파일입니다. created_at도 DB가 넣은 시각이라 DB의 현재 시각과 비교합니다.
+        files를 참조하는 테이블이 늘면 여기에도 더해야 합니다. 빠뜨리면 쓰고 있는 파일이 지워집니다(AbandonedFileCleanupTest가 확인).
+    -->
+    <select id="findAbandonedIds" resultType="long">
+        SELECT f.file_id
+        FROM files f
+        WHERE f.pending_delete_at IS NULL
+          AND f.created_at &lt; CURRENT_TIMESTAMP - INTERVAL 24 HOUR
+          AND NOT EXISTS (SELECT 1 FROM local_post_images i WHERE i.file_id = f.file_id)
+          AND NOT EXISTS (SELECT 1 FROM guide_recruit_images i WHERE i.file_id = f.file_id)
+          AND NOT EXISTS (SELECT 1 FROM chat_messages m WHERE m.file_id = f.file_id)
+        <if test="fileIds != null">
+          AND f.file_id IN
+          <foreach collection="fileIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+        </if>
+        ORDER BY f.file_id
+        LIMIT #{limit}
+    </select>
+
     <!-- 디스크 삭제를 마친 삭제 대기 파일만 지웁니다. -->
     <delete id="deletePending">
         DELETE FROM files WHERE file_id = #{fileId} AND pending_delete_at IS NOT NULL

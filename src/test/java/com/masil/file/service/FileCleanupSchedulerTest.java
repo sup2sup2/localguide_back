@@ -25,6 +25,18 @@ class FileCleanupSchedulerTest {
     }
 
     @Test
+    void abandonedCleanupFailureIsOnlyLoggedAndItRunsEveryHour() throws Exception {
+        when(cleanup.purgeAbandoned()).thenThrow(new IllegalStateException("db down")).thenReturn(3);
+
+        assertThatCode(scheduler::purgeAbandoned).doesNotThrowAnyException();
+        assertThatCode(scheduler::purgeAbandoned).doesNotThrowAnyException();
+
+        Scheduled schedule = FileCleanupScheduler.class.getMethod("purgeAbandoned").getAnnotation(Scheduled.class);
+        assertThat(schedule.scheduler()).isEqualTo(FileSchedulingConfig.SCHEDULER);
+        assertThat(schedule.fixedDelay()).isEqualTo(3_600_000);
+    }
+
+    @Test
     void runsOnItsOwnThreadSomeMinutesAfterStartup() throws Exception {
         Scheduled schedule = FileCleanupScheduler.class.getMethod("retryPendingDeletes").getAnnotation(Scheduled.class);
 

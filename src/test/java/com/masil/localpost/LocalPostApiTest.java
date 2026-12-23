@@ -2,6 +2,7 @@ package com.masil.localpost;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.within;
+import static org.awaitility.Awaitility.await;
 
 import java.io.IOException;
 import java.net.URI;
@@ -37,6 +38,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.masil.auth.service.AuthService;
 import com.masil.chat.ChatFixtures;
+import com.masil.file.ImageSamples;
 import com.masil.file.domain.FileDomainType;
 import com.masil.file.service.FileService;
 import com.masil.localpost.service.LikeService;
@@ -196,7 +198,7 @@ class LocalPostApiTest {
         // 순서를 바꾸고 하나를 새 사진으로 바꾸면, 빠진 사진은 파일까지 지워집니다.
         updated = data(send("PUT", path, owner, body("고친 글", "서울 종로구 사직로 1", first, third)));
         assertThat(imageIds(updated)).containsExactly(Long.toString(first), Long.toString(third));
-        assertThat(count("SELECT COUNT(*) FROM files WHERE file_id = " + second)).isZero();
+        await().untilAsserted(() -> assertThat(count("SELECT COUNT(*) FROM files WHERE file_id = " + second)).isZero());
 
         // 권한·검증
         assertError(send("PUT", path, null, body("비회원", "서울 종로구 사직로 1")), 401, "UNAUTHORIZED");
@@ -221,7 +223,7 @@ class LocalPostApiTest {
         // 삭제하면 사진 파일도 정리됩니다.
         assertThat(send("DELETE", path, owner, null).statusCode()).isEqualTo(200);
         assertError(send("GET", path, owner, null), 404, "NOT_FOUND");
-        assertThat(count("SELECT COUNT(*) FROM files WHERE uploader_id = " + ownerId)).isZero();
+        await().untilAsserted(() -> assertThat(count("SELECT COUNT(*) FROM files WHERE uploader_id = " + ownerId)).isZero());
         assertThat(count("SELECT COUNT(*) FROM local_post_images WHERE post_id = " + postId)).isZero();
     }
 
@@ -280,12 +282,12 @@ class LocalPostApiTest {
         // 글에 붙인 사진과 붙이지 않은 업로드 모두 행과 디스크 파일이 지워집니다.
         assertThat(count("SELECT COUNT(*) FROM users WHERE user_id = " + ownerId)).isZero();
         assertThat(count("SELECT COUNT(*) FROM local_posts WHERE post_id = " + postId)).isZero();
-        assertThat(count("SELECT COUNT(*) FROM files WHERE file_id IN (" + attached + "," + unattached + ")")).isZero();
+        await().untilAsserted(() -> assertThat(count("SELECT COUNT(*) FROM files WHERE file_id IN (" + attached + "," + unattached + ")")).isZero());
         assertThat(attachedPath).doesNotExist();
         assertThat(unattachedPath).doesNotExist();
 
         // 보내지 않은 채팅 첨부는 지우고, 1:1 방은 메시지·첨부를 남긴 채 읽기 전용이 됩니다. 남의 파일은 그대로입니다.
-        assertThat(count("SELECT COUNT(*) FROM files WHERE file_id = " + unsentChat)).isZero();
+        await().untilAsserted(() -> assertThat(count("SELECT COUNT(*) FROM files WHERE file_id = " + unsentChat)).isZero());
         assertThat(unsentChatPath).doesNotExist();
         JsonNode room = data(send("GET", "/api/v1/chat/rooms", partner, null)).path(0);
         assertThat(room.path("roomId").asString()).isEqualTo(roomId);
@@ -533,7 +535,7 @@ class LocalPostApiTest {
     }
 
     private long upload(long userId, FileDomainType domainType) {
-        var file = new MockMultipartFile("file", "photo.png", "image/png", new byte[] {(byte) 0x89, 'P', 'N', 'G'});
+        var file = new MockMultipartFile("file", "photo.png", "image/png", ImageSamples.plain("png"));
         long id = Long.parseLong(fileService.upload(userId, domainType, file).getFileId());
         fileIds.add(id);
         return id;

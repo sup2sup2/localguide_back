@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.masil.chat.service.ChatRoomCommandService;
 import com.masil.global.exception.BusinessException;
 import com.masil.global.exception.ErrorCode;
+import com.masil.global.text.VisibleText;
 import com.masil.guide.dao.GuideApplicationDao;
 import com.masil.guide.dao.GuideRecruitDao;
 import com.masil.guide.dto.GuideApplicationRequest;
@@ -171,7 +172,7 @@ public class GuideApplicationService {
     }
 
     private static String message(GuideApplicationRequest request) {
-        if (request == null || request.getMessage() == null || request.getMessage().isBlank()) {
+        if (request == null || VisibleText.isBlank(request.getMessage())) {
             return null;
         }
         String message = request.getMessage().strip();

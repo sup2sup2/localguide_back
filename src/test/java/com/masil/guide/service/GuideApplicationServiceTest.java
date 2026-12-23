@@ -119,6 +119,18 @@ class GuideApplicationServiceTest {
     }
 
     @Test
+    void messageWithNothingToSeeIsTreatedAsNoMessage() {
+        givenRecruit("OPEN", LocalDateTime.now().plusDays(1));
+        var request = new GuideApplicationRequest();
+        ReflectionTestUtils.setField(request, "message", "\u200B \u3164");
+
+        // 가짜 DAO에는 저장한 신청이 없어, 저장한 뒤 다시 읽을 때 NOT_FOUND로 끝납니다.
+        assertError(() -> service.apply(USER, RECRUIT, request), ErrorCode.NOT_FOUND);
+
+        verify(applications).insertApplication(RECRUIT, USER, null);
+    }
+
+    @Test
     void longRecruitTitleIsShortenedForTheRoomWithoutBreakingEmoji() {
         assertThat(GuideApplicationService.roomTitle("가".repeat(100))).hasSize(100).doesNotContain("…");
         assertThat(GuideApplicationService.roomTitle("가".repeat(101))).hasSize(100).endsWith("가…");

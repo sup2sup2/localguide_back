@@ -61,7 +61,11 @@ class GuideRecruitApiTest {
     @AfterEach
     void cleanUp() {
         // 모집 글·신청·코스는 회원을 지울 때 함께 지워지고, 채팅방은 남으므로 따로 지웁니다.
-        recruitIds.forEach(id -> jdbc.sql("DELETE FROM chat_rooms WHERE recruit_id = :id").param("id", id).update());
+        // 가이드가 탈퇴한 방은 recruit_id가 비므로 그룹방은 room_key로, 1:1 방은 회원 번호로 찾습니다.
+        recruitIds.forEach(id -> jdbc.sql("DELETE FROM chat_rooms WHERE room_key = :key").param("key", "group:" + id)
+                .update());
+        userIds.forEach(id -> jdbc.sql("DELETE FROM chat_rooms WHERE user_low_id = :id OR user_high_id = :id")
+                .param("id", id).update());
         userIds.forEach(id -> jdbc.sql("DELETE FROM users WHERE user_id = :id").param("id", id).update());
     }
 
@@ -77,6 +81,7 @@ class GuideRecruitApiTest {
         assertError(send("POST", RECRUITS, guide, body("지난 모임", 2).replace(MEETING.toString(), "2026-01-01T10:00:00")),
                 400, "INVALID_REQUEST");
         assertError(send("POST", RECRUITS, guide, body("정원 없음", 0)), 400, "INVALID_REQUEST");
+        assertError(send("POST", RECRUITS, guide, body("\u200B\u3164", 3)), 400, "INVALID_REQUEST");
 
         String first = create(guide, body("북촌 산책", 2));
         String second = create(guide, body("서촌 산책", 3));

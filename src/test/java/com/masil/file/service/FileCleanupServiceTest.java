@@ -34,7 +34,8 @@ class FileCleanupServiceTest {
     void setUp() {
         files = mock(FileDao.class);
         storage = new LocalFileStorageService(root.toString());
-        cleanup = new FileCleanupService(files, storage, mock(PlatformTransactionManager.class));
+        cleanup = new FileCleanupService(files, storage, mock(PlatformTransactionManager.class),
+                Runnable::run);
     }
 
     @Test
